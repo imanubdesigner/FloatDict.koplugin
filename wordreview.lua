@@ -54,6 +54,11 @@ local Screen = Device.screen
 
 local WordReview = {}
 
+-- Seed the PRNG once on module load so LuaJIT/Lua does not replay the same
+-- sequence across KOReader restarts when nothing else has seeded it.
+math.randomseed(os.time() + math.floor(os.clock() * 1e6))
+math.random()
+
 -------------------------------------------------------------------------------
 -- Kindle Vocabulary Builder-style UI kit
 -------------------------------------------------------------------------------
@@ -890,8 +895,10 @@ function WordReview:pickFromHistory(history)
 	local entries = {}
 	local keys = {}
 	for key, entry in pairs(history.words or {}) do
-		table.insert(entries, entry)
-		table.insert(keys, key)
+		if not entry.mastered then
+			table.insert(entries, entry)
+			table.insert(keys, key)
+		end
 	end
 
 	if #entries == 0 then
