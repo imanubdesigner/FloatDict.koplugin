@@ -30,17 +30,13 @@ KOReader's default dictionary opens a large window that pulls you out of the pag
 
 It also ships with **FastDict**, an in-process StarDict engine that answers exact-word lookups without spawning KOReader's external `sdcv` process, and **Word Review**, a per-book vocabulary review system.
 
-<!--
-  Add screenshots here (drop the files in docs/screenshots/ and uncomment):
-
-  <table align="center">
-    <tr>
-      <td align="center"><img src="docs/screenshots/classic.png" width="260"><br><sub>Classic</sub></td>
-      <td align="center"><img src="docs/screenshots/kobo.png" width="260"><br><sub>Kobo</sub></td>
-      <td align="center"><img src="docs/screenshots/kindle.png" width="260"><br><sub>Kindle</sub></td>
-    </tr>
-  </table>
--->
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/floatdict-classic.webp" alt="Classic popup style" width="240"><br><sub>Classic</sub></td>
+    <td align="center"><img src="docs/screenshots/floatdict-kobo.webp" alt="Kobo popup style" width="240"><br><sub>Kobo</sub></td>
+    <td align="center"><img src="docs/screenshots/floatdict-kindle.webp" alt="Kindle popup style" width="240"><br><sub>Kindle</sub></td>
+  </tr>
+</table>
 
 | Popup style | Description                                                                                            |
 | ----------- | ------------------------------------------------------------------------------------------------------ |
