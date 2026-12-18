@@ -3,7 +3,7 @@
 # Floating Dictionary Plus
 
 [![KOReader Plugin](https://img.shields.io/badge/KOReader-Plugin-2EA44F?style=for-the-badge)](https://koreader.rocks)
-[![Version](https://img.shields.io/badge/Version-6.2.0-1F6FEB?style=for-the-badge)](#whats-new-in-620)
+[![Version](https://img.shields.io/badge/Version-6.2.5-1F6FEB?style=for-the-badge)](#whats-new-in-625)
 [![Lua](https://img.shields.io/badge/Lua-LuaJIT-2C2D72?style=for-the-badge&logo=lua&logoColor=white)](https://luajit.org)
 [![Created by](https://img.shields.io/badge/Created_by-DisastrousPatience83-8957E5?style=for-the-badge)](#a-light-left-on-the-path)
 
@@ -15,7 +15,7 @@ Select a word and a floating card appears with its definition, dictionary source
 
 The plugin also includes a configurable selection menu, per-book word review, dictionary result navigation, cascade lookups, and **FastDict**, an in-process StarDict lookup engine.
 
-**Current version: 6.2.0**
+**Current version: 6.2.5**
 
 ---
 
@@ -33,7 +33,8 @@ The plugin also includes a configurable selection menu, per-book word review, di
 10. [Word Review](#word-review)
 11. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
 12. [Updating](#updating)
-13. [What's New in 6.2.0](#whats-new-in-620)
+13. [What's New in 6.2.5](#whats-new-in-625)
+14. [What's New in 6.2.0](#whats-new-in-620)
 
 ---
 
@@ -512,6 +513,27 @@ If you are using an older version, update to **6.2.0**. Version 6.2.0 fixes an i
 These options were removed in version **6.2.0**.
 
 See [What's New in 6.2.0](#whats-new-in-620).
+
+---
+
+## What's New in 6.2.5
+
+This is the first release of Floating Dictionary Plus.
+
+### Fixed
+
+- Word Review no longer shows the same words again and again. The random number generator is now seeded when the plugin loads.
+- Words marked as mastered are no longer chosen for the review card that appears when you open a book.
+- Plugin files are now loaded from the plugin folder under their own names. This prevents conflicts with other installed plugins that use common file names such as `updater.lua`.
+
+### Changed
+
+- The built-in updater now checks the Floating Dictionary Plus releases.
+- The README has a new look, with a dedication to the original author.
+
+### Added
+
+- A regression test for Word Review: `test/test_wordreview.lua`.
 
 ---
 
