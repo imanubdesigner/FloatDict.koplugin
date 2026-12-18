@@ -1,10 +1,14 @@
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
 local dictzip = require("dictzip")
 
 -- ground truth: rebuild the uncompressed .dict content exactly like make_fixture.py
 -- (sorted by stardict key; definitions concatenated). We read it via Python-generated
 -- fixture metadata instead: decompress whole file through the reader and compare
 -- against gzip CLI output.
-local dz_path = T.fixture_dir .. "/dz/fixture.dict.dz"
+local dz_path = T.fixtures .. "/dz/fixture.dict.dz"
 
 local function whole_plain()
     local p = io.popen(string.format("gzip -dc %q", dz_path))
@@ -13,21 +17,21 @@ local function whole_plain()
     return data
 end
 
-T.add("dictzip: open ok", function()
+T.case("dictzip: open ok", function()
     local r, err = dictzip.open(dz_path)
     T.eq(err, nil)
     assert(r, "no reader")
     r:close()
 end)
 
-T.add("dictzip: full-content parity with gzip -dc", function()
+T.case("dictzip: full-content parity with gzip -dc", function()
     local plain = whole_plain()
     local r = assert(dictzip.open(dz_path))
     T.eq(r:read(0, #plain), plain, "whole-file read differs")
     r:close()
 end)
 
-T.add("dictzip: chunk-spanning and boundary reads", function()
+T.case("dictzip: chunk-spanning and boundary reads", function()
     local plain = whole_plain()
     local r = assert(dictzip.open(dz_path))
     -- chlen is 64: these spans cross chunk boundaries
@@ -40,15 +44,15 @@ T.add("dictzip: chunk-spanning and boundary reads", function()
     r:close()
 end)
 
-T.add("dictzip: rejects non-dictzip files", function()
-    local r, err = dictzip.open(T.fixture_dir .. "/dz/fixture.idx")
+T.case("dictzip: rejects non-dictzip files", function()
+    local r, err = dictzip.open(T.fixtures .. "/dz/fixture.idx")
     T.eq(r, nil)
     assert(err ~= nil, "expected an error message")
 end)
 
-T.add("dictzip: rejects gzip without RA subfield (plain gzip)", function()
+T.case("dictzip: rejects gzip without RA subfield (plain gzip)", function()
     -- build a plain gzip file (no FEXTRA) from the fixture idx
-    local src = T.fixture_dir .. "/dz/fixture.idx"
+    local src = T.fixtures .. "/dz/fixture.idx"
     local dst = os.tmpname() .. ".gz"
     os.execute(string.format("gzip -c %q > %q", src, dst))
     local r, err = dictzip.open(dst)
@@ -57,7 +61,7 @@ T.add("dictzip: rejects gzip without RA subfield (plain gzip)", function()
     os.remove(dst)
 end)
 
-T.add("dictzip: rejects gzip with FEXTRA but no RA subfield", function()
+T.case("dictzip: rejects gzip with FEXTRA but no RA subfield", function()
     -- Construct a gzip file with FEXTRA but no RA subfield (some other subfield instead)
     local dst = os.tmpname() .. ".gz"
     local f = io.open(dst, "wb")
@@ -85,3 +89,5 @@ T.add("dictzip: rejects gzip with FEXTRA but no RA subfield", function()
     assert(err ~= nil, "expected an error message")
     os.remove(dst)
 end)
+
+T.finish("test_dictzip")

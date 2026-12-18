@@ -1,0 +1,16 @@
+# generated FastDict sidecar caches (recreated by tests/run.sh)
+*.fdx
+
+# release output and install archives
+dist/
+*.zip
+
+# logs and bytecode
+crash.log
+luac.out
+
+.DS_Store
+
+# agent indexes and project memory
+.codegraph/
+.projectmem/

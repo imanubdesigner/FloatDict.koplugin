@@ -1,10 +1,11 @@
 -- Dump engine lookup results in a TSV format for parity.py.
--- Usage: luajit test/parity_dump.lua <dict_dir> <words_file>
-package.path = "./?.lua;" .. package.path
+-- Usage: luajit tools/parity_dump.lua <dict_dir> <words_file>
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/../?.lua;" .. package.path
 local engine_mod = require("engine")
 
 local dir, words_file = arg[1], arg[2]
-assert(dir and words_file, "usage: parity_dump.lua <dict_dir> <words_file>")
+assert(dir and words_file, "usage: tools/parity_dump.lua <dict_dir> <words_file>")
 
 local words = {}
 for w in io.lines(words_file) do

@@ -14,7 +14,7 @@ local T           = require("ffi/util").template
 -- ---------------------------------------------------------------------------
 local GITHUB_OWNER = "imanubdesigner"
 local GITHUB_REPO  = "FloatDict.koplugin"
-local ASSET_NAME   = "floatingdictionary.koplugin.zip"
+local ASSET_NAME   = "FloatDict.koplugin.zip"
 
 -- Cache validity time in seconds. 0 = disable cache.
 local CACHE_TTL    = 3600  -- 1 hour

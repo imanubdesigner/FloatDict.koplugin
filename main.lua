@@ -10168,6 +10168,7 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	if not rd then
 		return
 	end
+	local InfoMessage = require("ui/widget/infomessage")
 	local info = InfoMessage:new({ text = _("FastDict: building dictionary index caches…") })
 	UIManager:show(info)
 	UIManager:forceRePaint()

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Runs the FloatDict test suite.
+#   ./run.sh                 uses `luajit` from PATH
+#   LUA=luajit ./run.sh      the interpreter KOReader actually ships
+#
+# The FastDict modules use LuaJIT's ffi and bit libraries, so plain
+# Lua 5.x cannot run these tests.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+LUA="${LUA:-luajit}"
+
+PLUGIN="${FLOATDICT_PLUGIN_DIR:-$(cd .. && pwd)}"
+export FLOATDICT_PLUGIN_DIR="$PLUGIN"
+
+if [ ! -f "$PLUGIN/main.lua" ]; then
+    echo "plugin not found: $PLUGIN" >&2
+    exit 1
+fi
+
+for name in dictzip stardict engine wordreview l10n; do
+    echo "=== test_${name}"
+    "$LUA" "test_${name}.lua"
+done
+
+if command -v luac5.1 >/dev/null 2>&1; then
+    echo "=== syntax check (luac5.1)"
+    for f in "$PLUGIN"/*.lua; do
+        luac5.1 -p "$f"
+    done
+    echo "OK"
+fi
+
+if command -v luacheck >/dev/null 2>&1 && [ -f "$PLUGIN/.luacheckrc" ]; then
+    echo "=== lint (luacheck)"
+    (cd "$PLUGIN" && luacheck -q .)
+fi
+
+echo "ALL GREEN"

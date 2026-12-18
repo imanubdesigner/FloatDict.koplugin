@@ -1,12 +1,16 @@
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
 local engine_mod = require("engine")
 
 local function new_engine()
     -- both fixture dicts in one "data dir" tree: pass the parent so the
     -- recursive .ifo scan finds dz/ and plain/
-    return engine_mod.new{ dict_dirs = { T.fixture_dir }, cache_dir = "/tmp" }
+    return engine_mod.new{ dict_dirs = { T.fixtures }, cache_dir = "/tmp" }
 end
 
-T.add("engine: lookup across dicts with per-word result arrays", function()
+T.case("engine: lookup across dicts with per-word result arrays", function()
     local e = new_engine()
     local res, err = e:lookup_words({ "apples", "cat", "nosuch" })
     assert(res, err)
@@ -19,7 +23,7 @@ T.add("engine: lookup across dicts with per-word result arrays", function()
     T.eq(#res[3], 0)
 end)
 
-T.add("engine: dict_names filters and orders dictionaries", function()
+T.case("engine: dict_names filters and orders dictionaries", function()
     local e = new_engine()
     -- only the x dict enabled: 'apples' must find nothing
     local res = assert(e:lookup_words({ "apples", "cat" }, { "Fixture fixture x" }))
@@ -33,7 +37,7 @@ T.add("engine: dict_names filters and orders dictionaries", function()
     T.eq(#res3[1], 1)
 end)
 
-T.add("engine: special query characters defer to sdcv", function()
+T.case("engine: special query characters defer to sdcv", function()
     local e = new_engine()
     local res, reason = e:lookup_words({ "ca*t" })
     T.eq(res, nil, "glob chars are sdcv regex territory")
@@ -44,7 +48,7 @@ T.add("engine: special query characters defer to sdcv", function()
     T.eq(e:lookup_words({ "back\\slash" }), nil)
 end)
 
-T.add("engine: broken dict is quarantined, call defers once", function()
+T.case("engine: broken dict is quarantined, call defers once", function()
     local e = new_engine()
     assert(e:lookup_words({ "cat" })) -- loads dicts
     -- simulate a dict whose lookup explodes
@@ -64,7 +68,7 @@ T.add("engine: broken dict is quarantined, call defers once", function()
     T.eq(e:lookup_words({ "cat" }), nil)
 end)
 
-T.add("engine: build_all and status", function()
+T.case("engine: build_all and status", function()
     local e = new_engine()
     assert(e:build_all())
     local st = e:status()
@@ -75,7 +79,7 @@ T.add("engine: build_all and status", function()
     end
 end)
 
-T.add("engine: rebuild_all clears quarantine and rebuilds caches", function()
+T.case("engine: rebuild_all clears quarantine and rebuilds caches", function()
     local e = new_engine()
     assert(e:lookup_words({ "cat" })) -- loads dicts
     local victim
@@ -96,7 +100,7 @@ T.add("engine: rebuild_all clears quarantine and rebuilds caches", function()
     f:close()
 end)
 
-T.add("engine: empty dict dir defers to sdcv", function()
+T.case("engine: empty dict dir defers to sdcv", function()
     local tmp = os.tmpname()
     os.remove(tmp)
     os.execute(string.format("mkdir -p %q", tmp))
@@ -106,3 +110,5 @@ T.add("engine: empty dict dir defers to sdcv", function()
     assert(reason, "must give a reason")
     os.execute(string.format("rmdir %q", tmp))
 end)
+
+T.finish("test_engine")
