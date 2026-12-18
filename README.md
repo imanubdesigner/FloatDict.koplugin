@@ -1,6 +1,6 @@
 <div align="center">
 
-# Floating Dictionary Plus
+# FloatDict
 
 [![KOReader Plugin](https://img.shields.io/badge/KOReader-Plugin-2EA44F?style=for-the-badge)](https://koreader.rocks)
 [![Version](https://img.shields.io/badge/Version-6.2.5-1F6FEB?style=for-the-badge)](#whats-new-in-625)
@@ -9,7 +9,7 @@
 
 </div>
 
-**Floating Dictionary Plus** is a KOReader plugin that replaces the standard dictionary window with a compact floating card.
+**FloatDict** is a KOReader plugin that replaces the standard dictionary window with a compact floating card.
 
 Select a word and a floating card appears with its definition, dictionary source, navigation controls, and configurable action buttons such as **Wikipedia**, **Translate**, **Highlight**, and **Save for review**.
 
@@ -55,6 +55,12 @@ The plugin also includes a configurable selection menu, per-book word review, di
 > Ideas, questions and issues are welcome here. This is a place for everyone who wants to keep the plugin growing.
 >
 > **Thank you for the words you gave us.**
+
+<div align="center">
+
+*FloatDict is built with the original author's blessing. It will always keep all of its features available to everyone.*
+
+</div>
 
 <div align="center">
 
@@ -518,7 +524,7 @@ See [What's New in 6.2.0](#whats-new-in-620).
 
 ## What's New in 6.2.5
 
-This is the first release of Floating Dictionary Plus.
+This is the first release of FloatDict.
 
 ### Fixed
 
@@ -528,7 +534,7 @@ This is the first release of Floating Dictionary Plus.
 
 ### Changed
 
-- The built-in updater now checks the Floating Dictionary Plus releases.
+- The built-in updater now checks the FloatDict releases.
 - The README has a new look, with a dedication to the original author.
 
 ### Added
