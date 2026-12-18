@@ -1,6 +1,15 @@
-# Floating Dictionary
+<div align="center">
 
-**Floating Dictionary** is a KOReader plugin that replaces the standard dictionary window with a compact floating card.
+# Floating Dictionary Plus
+
+[![KOReader Plugin](https://img.shields.io/badge/KOReader-Plugin-2EA44F?style=for-the-badge)](https://koreader.rocks)
+[![Version](https://img.shields.io/badge/Version-6.2.0-1F6FEB?style=for-the-badge)](#whats-new-in-620)
+[![Lua](https://img.shields.io/badge/Lua-LuaJIT-2C2D72?style=for-the-badge&logo=lua&logoColor=white)](https://luajit.org)
+[![Created by](https://img.shields.io/badge/Created_by-DisastrousPatience83-8957E5?style=for-the-badge)](#a-light-left-on-the-path)
+
+</div>
+
+**Floating Dictionary Plus** is a KOReader plugin that replaces the standard dictionary window with a compact floating card.
 
 Select a word and a floating card appears with its definition, dictionary source, navigation controls, and configurable action buttons such as **Wikipedia**, **Translate**, **Highlight**, and **Save for review**.
 
@@ -12,18 +21,45 @@ The plugin also includes a configurable selection menu, per-book word review, di
 
 ## Table of Contents
 
-1. [Features](#features)
-2. [Requirements](#requirements)
-3. [Installation](#installation)
-4. [First Steps](#first-steps)
-5. [Settings Reference](#settings-reference)
-6. [Popup Styles](#popup-styles)
-7. [Footer Buttons and Other Plugins](#footer-buttons-and-other-plugins)
-8. [Small Selection Menu](#small-selection-menu)
-9. [Word Review](#word-review)
-10. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
-11. [Updating](#updating)
-12. [What's New in 6.2.0](#whats-new-in-620)
+1. [A Light Left on the Path](#a-light-left-on-the-path)
+2. [Features](#features)
+3. [Requirements](#requirements)
+4. [Installation](#installation)
+5. [First Steps](#first-steps)
+6. [Settings Reference](#settings-reference)
+7. [Popup Styles](#popup-styles)
+8. [Footer Buttons and Other Plugins](#footer-buttons-and-other-plugins)
+9. [Small Selection Menu](#small-selection-menu)
+10. [Word Review](#word-review)
+11. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
+12. [Updating](#updating)
+13. [What's New in 6.2.0](#whats-new-in-620)
+
+---
+
+<div align="center">
+
+## A Light Left on the Path
+
+### With gratitude to DisastrousPatience83
+
+</div>
+
+> Every good tool begins as someone's idea, and a few of them become something more: a lantern left burning on the road for those who come after.
+>
+> **Floating Dictionary** was lit by **DisastrousPatience83**. It has helped many readers meet a new word and keep going.
+>
+> A book is never really finished while someone is still turning its pages. This project carries that same hope: to keep the light on, to leave room for new ideas, and to remember where the path began.
+>
+> Ideas, questions and issues are welcome here. This is a place for everyone who wants to keep the plugin growing.
+>
+> **Thank you for the words you gave us.**
+
+<div align="center">
+
+[![Where it began](https://img.shields.io/badge/Where_it_began-Original_Repository-8957E5?style=for-the-badge)](https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin)
+
+</div>
 
 ---
 
