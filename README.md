@@ -58,7 +58,7 @@ The plugin also includes a configurable selection menu, per-book word review, di
 
 <div align="center">
 
-*FloatDict is built with the original author's blessing. It will always keep all of its features available to everyone.*
+*FloatDict is built with the [original author's blessing](docs/about-me.png). It will always keep all of its features available to everyone.*
 
 </div>
 
