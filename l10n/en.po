@@ -606,3 +606,21 @@ msgstr "seen %1×"
 
 msgid "shown"
 msgstr "shown"
+
+msgid "About"
+msgstr "About"
+
+msgid "Version %1"
+msgstr "Version %1"
+
+msgid "Carrying forward the work of"
+msgstr "Carrying forward the work of"
+
+msgid "FloatDict is a floating dictionary for KOReader, born from the beautiful work of its previous developer. I created it to keep his memory alive."
+msgstr "FloatDict is a floating dictionary for KOReader, born from the beautiful work of its previous developer. I created it to keep his memory alive."
+
+msgid "Close"
+msgstr "Close"
+
+msgid "No published release found on GitHub yet."
+msgstr "No published release found on GitHub yet."

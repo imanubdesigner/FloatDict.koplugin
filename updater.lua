@@ -800,7 +800,13 @@ function M._doCheckForUpdates(current, use_beta)
         end
         if release.error then
             logger.err("floatingdictionary updater: check error:", release.error)
-            _toast(T(_("Could not check for updates: %1"), tostring(release.error)))
+            if release.error == "HTTP 404" then
+                -- GitHub answers 404 when the repo is private or when no
+                -- release has been published yet.
+                _toast(_("No published release found on GitHub yet."))
+            else
+                _toast(T(_("Could not check for updates: %1"), tostring(release.error)))
+            end
             return
         end
         _showUpdateDialog(release, current)

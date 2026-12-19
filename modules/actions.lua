@@ -1,0 +1,1005 @@
+local Event = require("ui/event")
+local Notification = require("ui/widget/notification")
+local T = require("ffi/util").template
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+local util = require("util")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
+local WordReview = requireLocal("wordreview")
+local C = requireLocal("modules/constants")
+local U = requireLocal("modules/utils")
+local FloatingDictAnim = requireLocal("modules/animation")
+local OverlayWidgets = requireLocal("modules/overlay_widgets")
+local FloatingActionMenu = OverlayWidgets.FloatingActionMenu
+
+local M = {}
+
+function M.attach(FloatingDictionary)
+
+-- Direct integration with KOReader's built-in Vocabulary Builder plugin
+-- (plugins/vocabbuilder.koplugin -- registers itself on the reader as
+-- self.ui.vocabulary_builder, see that plugin's own main.lua:
+-- `WidgetContainer:extend{ name = "vocabulary_builder", ... }`). This
+-- plugin has shipped as part of KOReader itself since October 2022, so on
+-- any reasonably current KOReader it is NOT something the user installs
+-- separately -- it's present whenever they have it switched on in Tools ->
+-- Plugin management, exactly as described in github issue #10.
+--
+-- BUG FIX (issue #10): this integration previously tried to reach a
+-- *different*, third-party plugin instead -- require("widget/
+-- vocabularyrepository"), which is the module path used by
+-- nbngoc93/vocabulary.koplugin, not the one bundled with KOReader. For
+-- anyone using the built-in plugin (almost everyone, since it's on by
+-- default) that require silently never resolved, so "Save destination:
+-- Vocabulary Builder" stayed permanently greyed out no matter what was
+-- actually installed. A one-time failed require was also being cached
+-- forever (vocabrepo_shared.tried), so even fixing detection later would
+-- still have needed KOReader restarted at exactly the right moment to
+-- pick it up.
+--
+-- The correct, supported integration point -- confirmed straight from that
+-- plugin's own source (vocab_main.lua) -- is the same one KOReader's own
+-- dictionary popup uses for its native "Add to vocabulary builder" button:
+-- fire a "WordLookedUp" event and let VocabBuilder:onWordLookedUp do the
+-- (correct, schema-aware) save itself. That also means this plugin no
+-- longer needs to know anything about Vocabulary Builder's database schema
+-- (word/book_title/prev_context/next_context/highlight) -- it just asks,
+-- the same way the stock button does.
+function FloatingDictionary:hasVocabBuilder()
+	return (self.ui and self.ui.vocabulary_builder) ~= nil
+end
+
+-- Best-effort mirror of one saved word into Vocabulary Builder, so it shows
+-- up in that plugin's "Learning" screen exactly as if the user had tapped
+-- its own "Add to vocabulary builder" button. Always non-fatal: any
+-- failure here (plugin off, event handler error, ...) is swallowed and
+-- logged, never surfaces as an error to the user, and never blocks the
+-- Word Review save this is called alongside.
+--
+-- is_manual is passed as true (the third "WordLookedUp" argument) so the
+-- word saves regardless of Vocabulary Builder's own "auto-add every
+-- lookup" setting -- see that plugin's onWordLookedUp: without is_manual,
+-- it silently no-ops whenever its auto-add setting is off, which would
+-- make this plugin's own explicit "Save for review" button appear to do
+-- nothing.
+--
+-- Deliberately does not pass a definition/context of its own: Vocabulary
+-- Builder captures prev/next context straight from the live selection on
+-- self.ui.highlight when it handles the event, the same as it would for
+-- its own button -- addSelectionToWordReview (the only caller) is careful
+-- not to have cleared that selection yet, so this arrives while it's still
+-- live.
+function FloatingDictionary:mirrorWordToVocabBuilder(word)
+	if not self:hasVocabBuilder() then
+		return false
+	end
+
+	local book_title = (self.ui.doc_props and self.ui.doc_props.display_title) or _("Dictionary lookup")
+
+	local ok, err = pcall(function()
+		self.ui:handleEvent(Event:new("WordLookedUp", word, book_title, true)) -- is_manual: true
+	end)
+	if not ok then
+		logger.warn("FloatingDictionary: mirroring word to vocabulary builder failed:", err)
+		return false
+	end
+
+	return true
+end
+
+-- Where a "Save for review" action stores the word: this plugin's own Word
+-- Review history, the Vocabulary Builder plugin's database, or both.
+-- Configurable ONLY through the settings menu (see WordReview:genMenu in
+-- wordreview.lua) -- never asked interactively at save time -- so tapping
+-- "Save for review" always stays a single, uninterrupted action.
+--
+-- Defaults to "both", matching this plugin's original (pre-setting)
+-- behavior, so upgrading users see no change until they deliberately pick
+-- something else.
+-- Returns the currently configured destination. Falls back to Word Review
+-- when the saved choice is "vocab_builder" but that plugin is no longer
+-- installed (e.g. removed after the setting was picked), so a save never
+-- silently goes nowhere.
+function FloatingDictionary:getSaveDestination()
+	local saved = G_reader_settings:readSetting(C.SETTING_SAVE_DESTINATION)
+	if type(saved) == "string" and C.VALID_SAVE_DESTINATIONS[saved] then
+		if saved == C.SAVE_DESTINATION_VOCAB_BUILDER and not self:hasVocabBuilder() then
+			return C.SAVE_DESTINATION_WORD_REVIEW
+		end
+		return saved
+	end
+	return C.SAVE_DESTINATION_BOTH
+end
+
+function FloatingDictionary:setSaveDestination(destination)
+	if not C.VALID_SAVE_DESTINATIONS[destination] then
+		destination = C.SAVE_DESTINATION_BOTH
+	end
+	G_reader_settings:saveSetting(C.SETTING_SAVE_DESTINATION, destination)
+end
+
+-- Shows the FloatingActionMenu "Highlight / Add Note" card for a phrase
+-- selection, anchored to the screen edge opposite the dictionary definition
+-- card (see shouldAnchorTop), so both can be visible together. Both buttons
+-- call directly into this plugin's own existing highlightSelection/
+-- addNoteForSelection helpers, which in turn call KOReader's native
+-- ReaderHighlight:showHighlightPrompt / ReaderHighlight:addNote -- no
+-- highlight/note logic of its own is reimplemented here.
+--
+-- dict_self is the ReaderDictionary instance showDict was called on (used
+-- only to reach dismissLookupInfo / the shared highlight instance, exactly
+-- like the rest of this file); dict_close_callback is whatever KOReader's
+-- own lookup machinery expects to be invoked once whichever action the user
+-- picks (Highlight/Add Note) is done with.
+function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
+	-- Snapshot the live selection now, same as the normal dictionary flow
+	-- does a little further down showDict: by the time the user actually
+	-- taps a button on this card, KOReader may already have cleared the
+	-- live highlight.selected_text (e.g. once the dictionary popup below it
+	-- opens/closes), so highlightSelection/addNoteForSelection restore from
+	-- this snapshot via restoreSelection rather than relying on it still
+	-- being live.
+	self:rememberSelection(dict_self)
+
+	-- Replace any action menu already on screen (e.g. from a previous
+	-- selection) rather than stacking a second one.
+	self:closeActionMenu()
+
+	local plugin = self
+
+	-- The word to actually save if the user taps "Save for review": the
+	-- resolved dictionary headword when one was found (e.g. "sensatez"
+	-- rather than the inflected "sensata" the user selected), same
+	-- resolution logic the (now-removed) automatic recorder used to use --
+	-- falls back to the raw selected text when there's no dictionary match
+	-- (e.g. a multi-word phrase with no headword of its own).
+	local review_word = word
+	if results and results[1] then
+		local ok_resolve, resolved = pcall(function()
+			return plugin:getResolvedLookupWord(word, results)
+		end)
+		if ok_resolve and resolved and resolved ~= "" then
+			review_word = resolved
+		end
+	end
+
+	-- Plain-text definition (HTML-stripped) of the top dictionary match, if
+	-- any -- passed through to "Save for review" so a mirrored Vocabulary
+	-- Builder entry gets the actual definition instead of just the word
+	-- repeated back. Explicitly excludes no-result placeholder entries
+	-- (result.no_result -- see buildPreviewResults elsewhere in this file
+	-- for the same check), whose "definition" is just a "No results."-style
+	-- placeholder string, not real content: mirroring that in would have
+	-- silently stored "No results." as the word's definition. nil (not an
+	-- empty string) when there's no real match, so addSelectionToWordReview
+	-- falls back to its own captured context instead.
+	local review_definition = nil
+	if results and results[1] and not results[1].no_result and results[1].definition then
+		review_definition = U.htmlToPlainText(results[1].definition, 500)
+	end
+
+	-- Buttons shown are entirely user-configurable (up to
+	-- SMALL_MENU_MAX_BUTTONS, in the user's chosen order) -- see
+	-- genSmallMenuButtonsMenu / getSmallMenuButtonIds. Every candidate is a
+	-- native KOReader action; none of them are reimplemented here, this just
+	-- wires each configured id to the plugin's existing handler.
+	--
+	-- results/boxes are threaded through to runSmallMenuAction so external
+	-- plugin buttons (ext:* ids) can be dispatched correctly: without the
+	-- full dict context available, an external button had no way to run its
+	-- own callback here and would silently do nothing. Ids are also
+	-- de-duplicated and re-capped at SMALL_MENU_MAX_BUTTONS on this side of
+	-- the boundary (the settings menu already enforces it, but a saved
+	-- table from an earlier version or a hand-edited setting must not be
+	-- able to sneak past the real render path).
+	local actions = {}
+	local seen_ids = {}
+	local function add_action(action_id)
+		if seen_ids[action_id] then
+			return
+		end
+		if #actions >= C.SMALL_MENU_MAX_BUTTONS then
+			return
+		end
+		local spec = self:getActionById(action_id)
+		if not spec then
+			return
+		end
+		seen_ids[action_id] = true
+		-- Buttons from other plugins show the user's own Button Text when one
+		-- is set (see genSmallMenuButtonsMenu > Other plugins); only the
+		-- visible text changes, never the id or the action it runs.
+		local button_text = spec.short_label or spec.label
+		if spec.kind == "external_button" then
+			button_text = self:getSmallMenuCustomLabel(action_id) or button_text
+		end
+		table.insert(actions, {
+			text = button_text,
+			callback = function()
+				plugin:runSmallMenuAction(
+					action_id, dict_self, word, review_word,
+					dict_close_callback, review_definition, results, boxes)
+			end,
+		})
+	end
+
+	for _, action_id in ipairs(self:getSmallMenuButtonIds()) do
+		add_action(action_id)
+	end
+
+	if #actions == 0 then
+		return false
+	end
+
+	local popup = FloatingActionMenu:new({
+		plugin = plugin,
+		anchor_top = not U.shouldAnchorTop(boxes),
+		boxes = boxes,
+		popup_position_mode = plugin:getPopupPositionMode(),
+		actions = actions,
+		-- Same visual configuration the dictionary card itself reads --
+		-- border thickness/color, font family, font size -- so both stay
+		-- perfectly in sync with no separate settings of their own.
+		style_id = self:getPopupStyle(),
+		border_thickness = self:getPopupBorderThickness(),
+		border_color = self:getPopupBorderColor(),
+		font_size = self:getPopupFontSize(),
+		close_callback = function()
+			plugin.action_menu_popup = nil
+		end,
+	})
+
+	self.action_menu_popup = popup
+
+	pcall(function()
+		FloatingDictAnim.animateShow(popup, false)
+	end)
+
+	return true
+end
+
+-- Dispatches a small-menu button tap to the plugin's existing native-action
+-- handlers. Kept as one place so genSmallMenuButtonsMenu's ids and this
+-- dispatch never drift apart, and so showFloatingActionMenuForSelection
+-- above doesn't need one hardcoded closure per possible action.
+--
+-- action_id can come from any of the three sources the small menu is built
+-- from (see genSmallMenuButtonsMenu): a plain text-button id from ACTIONS
+-- (e.g. ACTION_WIKIPEDIA, ACTION_TRANSLATE, ACTION_VOCABULARY,
+-- ACTION_SEARCH_BOOK), a small-menu-only id from SMALL_MENU_ACTIONS
+-- ("sm_*"), or an external-plugin id ("ext:*"). This function must handle
+-- all three -- previously it compared against SMALL_MENU_ACTION_WIKIPEDIA /
+-- SMALL_MENU_ACTION_TRANSLATE / SMALL_MENU_ACTION_WORD_REVIEW /
+-- SMALL_MENU_ACTION_SEARCH_BOOK constants which were never defined
+-- anywhere (nil), so every one of those branches was dead code and the
+-- small menu's Wikipedia/Translate/Save/Search taps silently did nothing
+-- (the small menu just closed and the underlying dictionary popup was left
+-- in a stale, half-active state -- the "stuck small menu" symptom).
+function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, review_word, dict_close_callback, review_definition, results, boxes)
+	-- Wikipedia / Translate need a working connection, same as runAction
+	-- above: don't close the small action menu until NetworkMgr:runWhenOnline
+	-- confirms we're actually online, so declining the "connect to wifi?"
+	-- prompt leaves the menu open instead of vanishing with nothing to show.
+	if action_id == C.ACTION_WIKIPEDIA then
+		local NetworkMgr = require("ui/network/manager")
+		NetworkMgr:runWhenOnline(function()
+			self:closeActionMenu()
+			self:lookupWikipedia(dict_self, word, dict_close_callback)
+		end)
+		return true
+	elseif action_id == C.ACTION_TRANSLATE then
+		local NetworkMgr = require("ui/network/manager")
+		NetworkMgr:runWhenOnline(function()
+			self:closeActionMenu()
+			-- Keep the selection/highlight state around: translating
+			-- doesn't consume the selection, and the translation viewer is
+			-- a separate popup layered on top, same reasoning as the
+			-- footer's own ACTION_TRANSLATE handling in runAction.
+			self:translateText(word)
+		end)
+		return true
+	end
+
+	-- External buttons registered by other dictionary plugins (ids of the
+	-- form "ext:<key>"). Reuses the exact same discoverExternalButtons
+	-- source "Other plugins" already uses -- no second detection path.
+	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+		local action = self:getActionById(action_id)
+		if not action or not action.ext_key then
+			self:closeActionMenu()
+			return true
+		end
+		local ext_specs = self:discoverExternalButtons(
+			dict_self, word, results and results[1], 1, results, boxes, nil)
+		local matched = false
+		for _, candidate in ipairs(ext_specs) do
+			if self:getExternalButtonKey(candidate) == action.ext_key then
+				if self:isAssistantButtonId(candidate.id) then
+					self:armAssistantHighlightCleanup(dict_self)
+				end
+				self:closeActionMenu()
+				local ok, err = pcall(candidate.callback)
+				if not ok then
+					logger.warn("FloatingDictionary: external small-menu button failed:", err)
+				end
+				matched = true
+				break
+			end
+		end
+		if not matched then
+			self:closeActionMenu()
+		end
+		return true
+	end
+
+	self:closeActionMenu()
+
+	if action_id == C.ACTION_HIGHLIGHT then
+		-- Do not clear the selection before highlighting -- ReaderHighlight
+		-- needs the original selected_text/hold_pos to create the annotation.
+		return self:highlightSelection(dict_self, dict_close_callback)
+	elseif action_id == C.SMALL_MENU_ACTION_ADD_NOTE then
+		return self:addNoteForSelection(dict_self, dict_close_callback)
+	elseif action_id == C.ACTION_VOCABULARY then
+		return self:addSelectionToWordReview(review_word or word, review_definition)
+	elseif action_id == C.ACTION_SEARCH_BOOK then
+		self.selection_snapshot = nil
+		self:clearOriginalHighlight(dict_self)
+		self:clearSelection()
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
+		return self:showSearchDialog(word)
+	end
+
+	return true
+end
+
+-- Best-effort "context" for a word about to be saved to Word Review: the
+-- sentence-ish snippet of surrounding text it was selected from, so the
+-- management screen (wordreview.lua:showManageWordsScreen) can later show
+-- the user *where* they saw this word, not just the word itself.
+--
+-- Relies on self.selection_snapshot already being populated (it always is
+-- by the time this runs -- see rememberSelection, called earlier in both
+-- the normal single-word lookup flow and showFloatingActionMenuForSelection)
+-- for the selection's pos0/pos1, and on the document's own
+-- getSelectedWordContext (implemented by both CreDocument/epub and
+-- PdfDocument, see credocument.lua/pdfdocument.lua) to fetch the words
+-- immediately before/after it. Deliberately word-count-based rather than
+-- true sentence-boundary detection, which KOReader only exposes for rolling
+-- (epub-like) documents -- this simpler approach works the same way for
+-- every document type the dictionary itself supports.
+--
+-- Returns a plain trimmed string, or nil if no context could be captured
+-- (no live selection position, unsupported document type, or the lookup
+-- failed for any reason) -- callers must treat a missing context as normal,
+-- not as an error, since plenty of legitimate saves (e.g. a fallback/typed
+-- lookup with no real text selection behind it) have none to give.
+
+function FloatingDictionary:getSelectionContext(word)
+	local snapshot = self.selection_snapshot
+	local selected_text = snapshot and snapshot.selected_text
+	if not selected_text or not selected_text.pos0 or not selected_text.pos1 then
+		return nil
+	end
+
+	local document = self.ui and self.ui.document
+	if not document or type(document.getSelectedWordContext) ~= "function" then
+		return nil
+	end
+
+	local ok, prev_context, next_context = pcall(function()
+		return document:getSelectedWordContext(
+			word, C.WORD_REVIEW_CONTEXT_SEARCH_WORDS, selected_text.pos0, selected_text.pos1, true)
+	end)
+	if not ok then
+		return nil
+	end
+
+	prev_context = U.trim(prev_context or "")
+	next_context = U.trim(next_context or "")
+
+	prev_context = U.trim(U.trimContextToSentenceStart(prev_context))
+	next_context = U.trim(U.trimContextToSentenceEnd(next_context))
+
+	local parts = {}
+	if prev_context ~= "" then table.insert(parts, prev_context) end
+	table.insert(parts, word)
+	if next_context ~= "" then table.insert(parts, next_context) end
+
+	-- Collapse whatever whitespace/line-break runs crengine/mupdf may have
+	-- left in the extracted text (they're not meant to be word-wrapped
+	-- prose at this point, just concatenated fragments).
+	local context = table.concat(parts, " "):gsub("%s+", " ")
+	context = U.trim(context)
+	if context == "" then
+		return nil
+	end
+
+	if #context > C.WORD_REVIEW_CONTEXT_MAX_CHARS then
+		context = context:sub(1, C.WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
+	end
+
+	return context
+end
+
+-- Manually saves one word, sending it to this book's Word Review list (see
+-- wordreview.lua), the Vocabulary Builder plugin's own database (see
+-- mirrorWordToVocabBuilder), or both, according to the user's configured
+-- save destination (see FloatingDictionary:getSaveDestination above -- set
+-- only via the settings menu, e.g. WordReview:genMenu's "Save destination"
+-- entry, never asked interactively here). This is the ONLY save action
+-- exposed anywhere in the UI (small menu's "Save" button, footer's "Save
+-- for review" button); which store(s) it actually reaches depends solely on
+-- that setting.
+--
+-- Deliberately does not clear the selection/highlight or invoke
+-- dict_close_callback: saving a word is a lightweight, non-destructive tag
+-- that shouldn't end the current lookup session.
+function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
+	word = U.trim(word or "")
+	if word == "" then
+		return self:notify(_("Nothing to save."))
+	end
+
+	local destination = self:getSaveDestination()
+	local want_word_review = destination ~= C.SAVE_DESTINATION_VOCAB_BUILDER
+	local want_vocab_builder = destination ~= C.SAVE_DESTINATION_WORD_REVIEW
+
+	-- Best-effort: a failure to capture context must never block saving the
+	-- word itself, so this is deliberately its own pcall, separate from the
+	-- recordLookup one below.
+	local ok_context, context = pcall(function()
+		return self:getSelectionContext(word)
+	end)
+	if not ok_context then
+		context = nil
+	end
+
+	local saved_to_word_review = false
+	if want_word_review then
+		local ok, err = pcall(function()
+			WordReview:recordLookup(self, word, context)
+		end)
+		if ok then
+			saved_to_word_review = true
+		else
+			logger.warn("FloatingDictionary: addSelectionToWordReview failed:", err)
+		end
+	end
+
+	-- Mirror into Vocabulary Builder, silently: best-effort and purely
+	-- additive, so an absent/failing vocab builder plugin never turns a
+	-- successful Word Review save into an error for the user.
+	local saved_to_vocab_builder = false
+	if want_vocab_builder then
+		saved_to_vocab_builder = self:mirrorWordToVocabBuilder(word)
+	end
+
+	if not saved_to_word_review and not saved_to_vocab_builder then
+		return self:notify(_("Could not save word for review."))
+	end
+
+	-- A single combined notification, worded to match exactly what landed
+	-- where, since from the user's point of view this is one save action.
+	if saved_to_word_review and saved_to_vocab_builder then
+		return self:notify(T(_("Added \"%1\" to Word Review and Vocabulary Builder."), word))
+	elseif saved_to_vocab_builder then
+		return self:notify(T(_("Added \"%1\" to Vocabulary Builder."), word))
+	end
+
+	return self:notify(T(_("Added \"%1\" to Word Review."), word))
+end
+
+-- "Add Note" counterpart to the existing highlightSelection above: restores
+-- the snapshotted selection and calls straight into KOReader's own
+-- ReaderHighlight:addNote, exactly the same native entry point the stock
+-- "Highlight / Add Note / Search" prompt itself uses for its own "Add Note"
+-- option, so note-taking behaves identically (same edit dialog, same
+-- storage) whether it was reached from there or from this card.
+function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
+	local highlight = self:restoreSelection(dict_self)
+
+	if not highlight then
+		return self:notify(_("No selection to annotate."))
+	end
+
+	if not highlight.selected_text
+		and highlight.hold_pos
+		and type(highlight.highlightFromHoldPos) == "function" then
+		pcall(function()
+			highlight:highlightFromHoldPos()
+		end)
+	end
+
+	if not (highlight.selected_text and highlight.selected_text.pos0 and highlight.selected_text.pos1) then
+		return self:notify(_("No selection to annotate."))
+	end
+
+	if type(highlight.addNote) ~= "function" then
+		return self:notify(_("No selection to annotate."))
+	end
+
+	-- Deferred by a tick, same as highlightSelection/lookupWikipedia
+	-- elsewhere in this file: addNote paints its own dialog, and calling it
+	-- synchronously from inside the showDict callstack (itself invoked from
+	-- deep inside the document engine's own event handling) can otherwise
+	-- race with KOReader's own hold-release cleanup.
+	UIManager:scheduleIn(0.05, function()
+		local ok, err = pcall(function()
+			highlight:addNote()
+		end)
+
+		self.selection_snapshot = nil
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
+
+		if not ok then
+			logger.warn("FloatingDictionary: addNoteForSelection failed:", err)
+		end
+	end)
+
+	return true
+end
+
+-- Reader interactions --------------------------------------------------------
+
+function FloatingDictionary:clearOriginalHighlight(dict_self)
+	local highlight = dict_self and dict_self.highlight
+	if not highlight then
+		return
+	end
+
+	local ok, clear_id = pcall(function()
+		return highlight:getClearId()
+	end)
+
+	if ok and clear_id then
+		pcall(function()
+			highlight:clear(clear_id)
+		end)
+	else
+		pcall(function()
+			highlight:clear()
+		end)
+	end
+
+	dict_self.highlight = nil
+end
+
+function FloatingDictionary:clearSelection()
+	if self.ui and self.ui.handleEvent then
+		pcall(function()
+			self.ui:handleEvent(Event:new("ClearSelection"))
+		end)
+	end
+end
+
+function FloatingDictionary:getSearchText(word, result)
+	result = result or {}
+	local text = word or result.word or ""
+
+	if type(text) == "table" then
+		text = text.text or text.word or ""
+	end
+
+	text = tostring(text or "")
+
+	if util and util.stripPunctuation then
+		local ok, stripped = pcall(function()
+			return util.stripPunctuation(text)
+		end)
+
+		if ok and stripped and stripped ~= "" then
+			text = stripped
+		end
+	end
+
+	return U.trim(text)
+end
+
+function FloatingDictionary:showSearchDialog(search_text)
+	search_text = U.trim(search_text)
+	if search_text == "" then
+		return true
+	end
+
+	local function openSearchInput()
+		if self.ui and self.ui.search and type(self.ui.search.onShowFulltextSearchInput) == "function" then
+			local ok, err = pcall(function()
+				self.ui.search:onShowFulltextSearchInput(search_text)
+			end)
+			if ok then
+				return true
+			end
+			logger.warn("FloatingDictionary: direct search input failed:", err)
+		end
+
+		if self.ui and self.ui.handleEvent then
+			local ok, err = pcall(function()
+				self.ui:handleEvent(Event:new("ShowFulltextSearchInput", search_text))
+			end)
+			if ok then
+				return true
+			end
+			logger.warn("FloatingDictionary: search input event failed:", err)
+		end
+
+		if self.ui and self.ui.search and type(self.ui.search.searchText) == "function" then
+			local ok, err = pcall(function()
+				self.ui.search:searchText(search_text)
+			end)
+			if ok then
+				return true
+			end
+			logger.warn("FloatingDictionary: direct search execution failed:", err)
+		end
+
+		if self.ui and self.ui.handleEvent then
+			local ok, err = pcall(function()
+				self.ui:handleEvent(Event:new("ShowSearchDialog", search_text, 0, false, true))
+			end)
+			if not ok then
+				logger.warn("FloatingDictionary: search dialog fallback failed:", err)
+			end
+		end
+
+		return true
+	end
+
+	local ok = pcall(function()
+		UIManager:scheduleIn(0.05, openSearchInput)
+	end)
+
+	if not ok then
+		openSearchInput()
+	end
+
+	return true
+end
+
+
+function FloatingDictionary:getActiveHighlight(dict_self)
+	-- Depending on the KOReader path that opened the dictionary, the active
+	-- ReaderHighlight instance may be stored on ReaderDictionary or only on
+	-- the reader UI. Prefer an instance that still has a live selection.
+	local candidates = {}
+	if dict_self and dict_self.highlight then
+		table.insert(candidates, dict_self.highlight)
+	end
+	if self.ui and self.ui.highlight then
+		table.insert(candidates, self.ui.highlight)
+	end
+	if dict_self and dict_self.ui and dict_self.ui.highlight then
+		table.insert(candidates, dict_self.ui.highlight)
+	end
+
+	local fallback
+	for _, highlight in ipairs(candidates) do
+		if highlight then
+			if highlight.selected_text or highlight.hold_pos then
+				return highlight
+			end
+
+			if not fallback
+				and (type(highlight.showHighlightPrompt) == "function"
+					or type(highlight.lookupWikipedia) == "function") then
+				fallback = highlight
+			end
+		end
+	end
+
+	return fallback
+end
+
+function FloatingDictionary:rememberSelection(dict_self)
+	local highlight = self:getActiveHighlight(dict_self)
+	if not highlight then
+		self.selection_snapshot = nil
+		return nil
+	end
+
+	-- In the dictionary-on-single-word flow, KOReader may later clear the
+	-- live selection when the dictionary lookup UI is dismissed. Store a copy
+	-- now so the configurable Highlight action can restore it when pressed.
+	if not highlight.selected_text
+		and highlight.hold_pos
+		and type(highlight.highlightFromHoldPos) == "function" then
+		pcall(function()
+			highlight:highlightFromHoldPos()
+		end)
+	end
+
+	self.selection_snapshot = {
+		highlight = highlight,
+		selected_text = U.copyTable(highlight.selected_text),
+		hold_pos = U.copyTable(highlight.hold_pos),
+		selected_link = U.copyTable(highlight.selected_link),
+		is_word_selection = highlight.is_word_selection,
+	}
+
+	return self.selection_snapshot
+end
+
+function FloatingDictionary:restoreSelection(dict_self)
+	local snapshot = self.selection_snapshot
+	local highlight = snapshot and snapshot.highlight or self:getActiveHighlight(dict_self)
+
+	if not highlight then
+		return nil
+	end
+
+	if snapshot then
+		if snapshot.selected_text then
+			highlight.selected_text = U.copyTable(snapshot.selected_text)
+		end
+		if snapshot.hold_pos then
+			highlight.hold_pos = U.copyTable(snapshot.hold_pos)
+		end
+		if snapshot.selected_link then
+			highlight.selected_link = U.copyTable(snapshot.selected_link)
+		end
+
+		-- The original lookup may have been a single-word dictionary lookup.
+		-- For the highlight action we need to treat the restored selection as a
+		-- highlightable text selection, not as another dictionary lookup trigger.
+		highlight.is_word_selection = false
+	end
+
+	if not highlight.selected_text
+		and highlight.hold_pos
+		and type(highlight.highlightFromHoldPos) == "function" then
+		pcall(function()
+			highlight:highlightFromHoldPos()
+		end)
+	end
+
+	return highlight
+end
+
+function FloatingDictionary:hasHighlightSelection(highlight)
+	return highlight and (highlight.selected_text or highlight.hold_pos) ~= nil
+end
+
+function FloatingDictionary:notify(message)
+	UIManager:show(Notification:new({ text = message }))
+	return true
+end
+
+function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
+	local highlight = self:restoreSelection(dict_self)
+
+	if not highlight then
+		return self:notify(_("No selection to highlight."))
+	end
+
+	if not highlight.selected_text
+		and highlight.hold_pos
+		and type(highlight.highlightFromHoldPos) == "function" then
+		pcall(function()
+			highlight:highlightFromHoldPos()
+		end)
+	end
+
+	if not (highlight.selected_text and highlight.selected_text.pos0 and highlight.selected_text.pos1) then
+		return self:notify(_("No selection to highlight."))
+	end
+
+	UIManager:scheduleIn(0.05, function()
+		local ok, err = pcall(function()
+			if type(highlight.showHighlightPrompt) == "function" then
+				highlight:showHighlightPrompt(function(...)
+					self.selection_snapshot = nil
+					if dict_close_callback then
+						pcall(dict_close_callback, ...)
+					end
+				end)
+			elseif type(highlight.saveHighlight) == "function" then
+				local index = highlight:saveHighlight(true)
+				if type(highlight.clear) == "function" then
+					highlight:clear()
+				end
+				self.selection_snapshot = nil
+				if dict_close_callback then
+					pcall(dict_close_callback, index)
+				end
+			end
+		end)
+
+		if not ok then
+			logger.warn("FloatingDictionary: highlight action failed:", err)
+		end
+	end)
+
+	return true
+end
+
+-- Hands the current selection over to KOReader's Wikipedia lookup, then ends
+-- this plugin's lookup session (issue #19).
+function FloatingDictionary:lookupWikipedia(dict_self, search_text, dict_close_callback)
+	local highlight = self:restoreSelection(dict_self)
+
+	-- Guard so this only runs once: fireLookupEvent's own close_callback and
+	-- the "couldn't even fire the lookup" fallback below could otherwise both
+	-- call it.
+	local ended = false
+	local function endLookupSession()
+		if ended then
+			return
+		end
+		ended = true
+		self.selection_snapshot = nil
+		-- Both calls are idempotent: dict_self.highlight and `highlight`
+		-- are normally the same ReaderHighlight instance.
+		self:clearOriginalHighlight(dict_self)
+		if highlight and type(highlight.clear) == "function" then
+			pcall(function()
+				highlight:clear()
+			end)
+		end
+		self:clearSelection()
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
+	end
+
+	-- Fires the same "LookupWikipedia" event KOReader's own DictQuickLookup
+	-- fires (word, is_sane, box, get_fullpage, forced_lang, dict_close_callback)
+	-- -- crucially with our own close callback threaded through as the 6th
+	-- argument, instead of calling ReaderHighlight:lookupWikipedia() (which
+	-- has no close_callback parameter at all) or firing the event with just
+	-- a word. ReaderWikipedia only calls that callback once the Wikipedia
+	-- popup itself is closed by the user, so the highlight/selection now
+	-- stays until then instead of being cleared the instant Wikipedia opens
+	-- -- fixes github issue #19 (word still highlighted after closing
+	-- Wikipedia, and a stray new floating dictionary popup on top of it).
+	local function fireLookupEvent(word, box)
+		word = U.trim(word)
+		if word == "" or not (self.ui and self.ui.handleEvent) then
+			return false
+		end
+		self.ui:handleEvent(Event:new("LookupWikipedia", word, false, box, false, nil, endLookupSession))
+		return true
+	end
+
+	if highlight and self:hasHighlightSelection(highlight) then
+		if not highlight.selected_text
+			and highlight.hold_pos
+			and type(highlight.highlightFromHoldPos) == "function" then
+			pcall(function()
+				highlight:highlightFromHoldPos()
+			end)
+		end
+
+		local selected = highlight.selected_text
+		local word = selected and selected.text or search_text
+		if type(word) == "string" then
+			word = util.cleanupSelectedText(word)
+		end
+		local box = selected and selected.sboxes
+
+		if fireLookupEvent(word, box) then
+			return true
+		end
+		-- Couldn't build a query from the restored selection; fall through to
+		-- the plain search_text path below.
+	end
+
+	if fireLookupEvent(search_text, nil) then
+		return true
+	end
+
+	endLookupSession()
+	return self:notify(_("No selection to look up."))
+end
+
+-- Translates the looked-up word/phrase using KOReader's own built-in
+-- translator (frontend/ui/translator.lua). This is a core module present in
+-- every KOReader install -- not a separate plugin file -- so there is
+-- nothing extra to import: it already knows the user's configured source/
+-- target languages (Settings > Dictionary/Translation > Translate settings,
+-- the same menu the stock "Translate" button in the original dictionary
+-- popup uses), and shows its results in KOReader's own translation viewer
+-- popup layered on top of this one.
+function FloatingDictionary:translateText(search_text)
+	search_text = U.trim(search_text)
+	if search_text == "" then
+		return self:notify(_("No text to translate."))
+	end
+
+	local ok, err = pcall(function()
+		local Translator = require("ui/translator")
+		-- (text, detailed_view, source_lang, target_lang, from_highlight, index)
+		-- Leaving source/target nil makes it fall back to the user's saved
+		-- translator_from_language / translator_to_language settings.
+		Translator:showTranslation(search_text, true, nil, nil, false)
+	end)
+
+	if not ok then
+		logger.warn("FloatingDictionary: translate action failed:", err)
+		return self:notify(_("Could not translate this word."))
+	end
+
+	return true
+end
+
+function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_close_callback, definition_text)
+	-- The card that triggered this was already closed by onActionButton;
+	-- any cards still stacked underneath it are no longer needed either,
+	-- since choosing an action (Highlight, Wikipedia, Search, ...) ends the
+	-- whole lookup session. Their own dict_close_callbacks are skipped since
+	-- dict_close_callback (this action's own) is about to run instead.
+	local function proceed()
+		self:closeAllCards(false)
+
+		if action_id == C.ACTION_HIGHLIGHT then
+			-- Do not clear the selection before highlighting. ReaderHighlight
+			-- needs the original selected_text/hold_pos to create the
+			-- annotation.
+			return self:highlightSelection(dict_self, dict_close_callback)
+		elseif action_id == C.ACTION_WIKIPEDIA then
+			return self:lookupWikipedia(dict_self, search_text, dict_close_callback)
+		elseif action_id == C.ACTION_VOCABULARY then
+			-- "Save for review": records the word in Word Review and, as part
+			-- of the same save, mirrors it into Vocabulary Builder when
+			-- available, using definition_text (the current dictionary
+			-- result's own definition, already HTML-stripped by the caller)
+			-- when one was passed in (see addSelectionToWordReview). Keep the
+			-- selection/highlight state around: unlike Highlight/Search,
+			-- saving doesn't consume the selection.
+			local result = self:addSelectionToWordReview(search_text, definition_text)
+			return result
+		elseif action_id == C.ACTION_TRANSLATE then
+			-- Keep the selection/highlight state around, same reasoning as
+			-- ACTION_VOCABULARY: translating doesn't consume the selection,
+			-- and the translation viewer is a separate popup layered on top.
+			return self:translateText(search_text)
+		end
+
+		-- Default: fulltext search in the book.
+		self.selection_snapshot = nil
+		self:clearOriginalHighlight(dict_self)
+		self:clearSelection()
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
+		return self:showSearchDialog(search_text)
+	end
+
+	-- Wikipedia and Translate are the only two actions here that need a
+	-- working connection. Gate them behind NetworkMgr:runWhenOnline so the
+	-- card (and any cards stacked under it) is only closed once the lookup
+	-- can actually happen. If wifi is off and the user says "no" to the
+	-- "connect to wifi?" prompt NetworkMgr shows, `proceed` above is simply
+	-- never called -- so this card stays open with the word still selected,
+	-- instead of closing while leaving the word marked with no dictionary
+	-- popup to show for it.
+	if action_id == C.ACTION_WIKIPEDIA or action_id == C.ACTION_TRANSLATE then
+		local NetworkMgr = require("ui/network/manager")
+		NetworkMgr:runWhenOnline(proceed)
+		return true
+	end
+
+	return proceed()
+end
+
+end
+
+return M

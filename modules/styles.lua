@@ -1,0 +1,501 @@
+local Device = require("device")
+local Blitbuffer = require("ffi/blitbuffer")
+local Font = require("ui/font")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
+local C = requireLocal("modules/constants")
+local U = requireLocal("modules/utils")
+local Screen = Device.screen
+
+local Styles = {}
+
+-- =============================================================================
+-- Popup style (presentation layer) -------------------------------------------
+--
+-- Everything above/below this block (cascade logic, button actions,
+-- dictionary ordering, FastDict, word review, ...) is pure plugin *logic*
+-- and stays completely style-agnostic: it never changes based on which popup
+-- style is active. Only two things vary per style, both consulted at render
+-- time by FloatingDictionaryPopup/getBaseCss/getDictionaryPanelCss:
+--
+--   1. LAYOUT  -- native-widget geometry constants (paddings, separator
+--      thickness, card radius, breadcrumb treatment, ...), read via
+--      getPopupStyleLayout() instead of the old fixed module-level
+--      constants.
+--   2. CSS     -- the .floatingdictionary-word/-meta/-separator rules
+--      injected into the (already-existing) HTML header block, read via
+--      getPopupStyleHeaderCss().
+--
+-- Every current and future popup feature (custom icons/SVGs, letter
+-- fallback, button rename/reorder/show-hide, font size, card height, border
+-- thickness/darkness, breadcrumb cascade, font family override, ...) is
+-- implemented exactly once, upstream of this block, and automatically works
+-- under any style: styles only ever change how the same data is drawn, never
+-- what data is shown or how it behaves.
+-- =============================================================================
+
+-- Order here is also the order styles are listed in the settings menu.
+local POPUP_STYLES = {
+	{ id = C.POPUP_STYLE_CLASSIC, text = _("Classic") },
+	{ id = C.POPUP_STYLE_KOBO, text = _("Kobo") },
+	{ id = C.POPUP_STYLE_KINDLE, text = _("Kindle") },
+}
+
+-- Per-style native-widget layout constants. "classic" reproduces the
+-- previous fixed module-level constants exactly (same numbers, just moved
+-- into this table), so existing users see zero visual change unless they
+-- explicitly switch to Kobo.
+local POPUP_STYLE_LAYOUT = {
+	[C.POPUP_STYLE_CLASSIC] = {
+		panel_padding_top = Screen:scaleBySize(10),
+		panel_padding_bottom = Screen:scaleBySize(6),
+		text_button_gap = Screen:scaleBySize(6),
+		button_row_separator_width = math.max(1, Screen:scaleBySize(1.5)),
+		button_row_separator_gap = 0,
+		content_padding_left = Screen:scaleBySize(18),
+		content_padding_right = Screen:scaleBySize(14),
+		card_outer_side_margin = Screen:scaleBySize(10),
+		card_outer_bottom_margin = Screen:scaleBySize(10),
+		card_radius = Screen:scaleBySize(14),
+		breadcrumb_font_size = 15,
+		breadcrumb_gap = Screen:scaleBySize(4),
+		breadcrumb_bottom_margin = Screen:scaleBySize(4),
+		breadcrumb_separator_color = Blitbuffer.COLOR_GRAY,
+		body_separator_color = Blitbuffer.COLOR_GRAY,
+		-- Classic footer: buttons stretch to justify/fill the whole row
+		-- width, exactly as before.
+		button_layout_mode = "justify",
+	},
+	[C.POPUP_STYLE_KOBO] = {
+		-- Kobo's reference layout: tight/flush margins, a hairline rule
+		-- directly under the headword block, a fully square (radius 0) card,
+		-- and a rule sitting flush against the icon toolbar so the vertical
+		-- button separators visually continue it (same "flush divider"
+		-- technique the classic style already uses, just with Kobo's own
+		-- metrics).
+		panel_padding_top = Screen:scaleBySize(8),
+		panel_padding_bottom = Screen:scaleBySize(2),
+		text_button_gap = Screen:scaleBySize(8),
+		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
+		button_row_separator_gap = 0,
+		content_padding_left = Screen:scaleBySize(20),
+		content_padding_right = Screen:scaleBySize(18),
+		card_outer_side_margin = Screen:scaleBySize(6),
+		card_outer_bottom_margin = Screen:scaleBySize(6),
+		-- Fully rectangular card: no rounded corners at all.
+		card_radius = 0,
+		breadcrumb_font_size = 14,
+		breadcrumb_gap = Screen:scaleBySize(6),
+		breadcrumb_bottom_margin = Screen:scaleBySize(2),
+		breadcrumb_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		-- Kobo's reference footer: small, natural-sized icon buttons packed
+		-- together and left-aligned, with empty space left over on the
+		-- right, instead of stretching to fill the row (see
+		-- button_layout_mode == "compact_left" in makeButtons).
+		button_layout_mode = "compact_left",
+		-- Kobo's buttons read noticeably smaller/tighter than Classic's.
+		button_height_scale = 0.72,
+		button_icon_scale = 0.8,
+		-- Horizontal gap between compact buttons (Classic instead uses a
+		-- full-height hairline separator between every button; Kobo has no
+		-- separators at all in the reference image, just even spacing).
+		button_compact_gap = Screen:scaleBySize(14),
+	},
+	[C.POPUP_STYLE_KINDLE] = {
+		-- Roomier top padding than Classic/Kobo: the reference screenshot
+		-- gives the headword its own clear band before the definition
+		-- starts, with no visible rule directly under it (the separator
+		-- between word and body is effectively invisible -- see
+		-- getPopupStyleHeaderCss below -- only the one above the source
+		-- citation at the very bottom is actually drawn).
+		panel_padding_top = Screen:scaleBySize(12),
+		panel_padding_bottom = Screen:scaleBySize(6),
+		text_button_gap = Screen:scaleBySize(8),
+		button_row_separator_width = math.max(1, Screen:scaleBySize(1.5)),
+		button_row_separator_gap = 0,
+		content_padding_left = Screen:scaleBySize(20),
+		content_padding_right = Screen:scaleBySize(18),
+		-- Full-bleed, screen-edge-docked panel (see the reference
+		-- screenshot): no side/bottom inset at all, unlike Classic/Kobo's
+		-- floating card. Combined with getPopupPositionMode() forcing
+		-- "screen_edge" for this style, and top_border_only below (a single
+		-- rule along the top edge instead of a border on all four sides),
+		-- this reads as a bottom-docked sheet spanning the full screen
+		-- width rather than a card floating near the selection.
+		card_outer_side_margin = 0,
+		card_outer_bottom_margin = 0,
+		-- Square corners, like the reference screenshot's card.
+		card_radius = 0,
+		-- Draw only a single rule along the very top edge instead of a
+		-- border on all four sides (see the FrameContainer construction in
+		-- FloatingDictionaryPopup:init, which reads this flag).
+		top_border_only = true,
+		breadcrumb_font_size = 14,
+		breadcrumb_gap = Screen:scaleBySize(4),
+		breadcrumb_bottom_margin = Screen:scaleBySize(2),
+		breadcrumb_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		-- Footer buttons kept exactly as configured by the user (icons,
+		-- order, external-plugin buttons, ...); the reference image's own
+		-- footer is a fixed tab bar with no equivalent in this plugin's
+		-- button system, so this style only changes typography/ordering,
+		-- never the footer's behavior. Classic's stretch-to-fill layout
+		-- reads closest to the reference's flush-left/flush-right feel.
+		button_layout_mode = "justify",
+	},
+}
+
+local function getPopupStyleLayout(style_id)
+	return POPUP_STYLE_LAYOUT[style_id] or POPUP_STYLE_LAYOUT[C.POPUP_STYLE_DEFAULT]
+end
+
+-- Per-style CSS for the header block (.floatingdictionary-word/-meta/
+-- -separator) that buildPreviewPayload already generates as HTML -- this is
+-- the *only* place the popup's word/dictionary-name/definition typography
+-- differs between styles; the surrounding HTML/data pipeline is identical.
+local function getPopupStyleHeaderCss(style_id)
+	if style_id == C.POPUP_STYLE_KOBO then
+		return [[
+.floatingdictionary-word {
+    font-size: 1.55em;
+    font-weight: bold;
+    line-height: 1.2;
+    font-style: italic;
+}
+.floatingdictionary-word-counter {
+    font-size: 0.6em;
+    font-weight: normal;
+    font-style: normal;
+    color: #666;
+    margin-left: 0.2em;
+}
+.floatingdictionary-separator {
+    border-top: 1px solid #bbb;
+    margin: 0.15em 0 0.5em 0;
+}
+.floatingdictionary-meta {
+    margin-top: 0.9em;
+    font-size: 0.68em;
+    color: black;
+    font-style: italic;
+    letter-spacing: 0.01em;
+}
+]]
+	end
+
+	if style_id == C.POPUP_STYLE_KINDLE then
+		return [[
+.floatingdictionary-word {
+    /* Same size as the definition body -- not enlarged -- matching the
+       reference screenshot, where the bold headword reads at the same
+       "porte" (size) as the rest of the entry. */
+    font-size: 1em;
+    font-weight: bold;
+    line-height: 1.3;
+}
+.floatingdictionary-word-pron {
+    /* The phonetic pronunciation (e.g. "/ˌəndərˈgō/"), pulled out of the
+       dictionary's own entry (see extractLeadingPronunciation) and placed
+       right after the headword, on the same line, exactly like the
+       reference screenshot -- normal weight, not italic, slightly muted. */
+    font-weight: normal;
+    font-style: normal;
+    font-size: 0.85em;
+    color: #444;
+    margin-left: 0.5em;
+}
+.floatingdictionary-word-counter {
+    font-size: 0.6em;
+    font-weight: normal;
+    font-style: normal;
+    color: #666;
+    margin-left: 0.2em;
+}
+/* No visible rule between the headword and the definition body, matching
+   the reference screenshot (the only rule Kindle draws sits above the
+   source citation at the very bottom -- see .floatingdictionary-meta). */
+.floatingdictionary-separator {
+    border-top: none;
+    margin: 0.2em 0 0.3em 0;
+}
+/* Dictionary-source citation, pushed to the very end of the card (same
+   word/definition/meta ordering as Kobo -- see buildPreviewPayload), styled
+   as a small plain byline with a hairline rule above it, flush left, the
+   way the reference screenshot cites "Oxford Dictionary of English" under
+   the definition -- no italics, no underline. */
+.floatingdictionary-meta {
+    margin-top: 0.8em;
+    padding-top: 0.5em;
+    border-top: 1px solid #ccc;
+    font-size: 0.72em;
+    font-style: normal;
+    text-decoration: none;
+    color: #333;
+}
+/* Definition body: part-of-speech labels (adj./n./v., already marked up by
+   most dictionaries as <b> or <i>) read as bold italic; ordinary body text
+   is italic throughout, and nested sub-senses get a small indent -- the
+   overall serif/italic "print dictionary" feel of the reference image. */
+.floatingdictionary-body, .floatingdictionary-body p, .floatingdictionary-body li {
+    font-style: italic;
+}
+.floatingdictionary-body b, .floatingdictionary-body strong {
+    font-style: italic;
+}
+.floatingdictionary-body ol, .floatingdictionary-body ul {
+    margin: 0.2em 0 0.2em 1.1em;
+    padding: 0;
+}
+.floatingdictionary-body li {
+    margin-bottom: 0.35em;
+}
+.floatingdictionary-body li li {
+    margin-left: 0.6em;
+    font-size: 0.95em;
+}
+]]
+	end
+
+	-- Classic (default): identical to the CSS previously hardcoded directly
+	-- inside getBaseCss/getDictionaryPanelCss.
+	return [[
+.floatingdictionary-word {
+    font-size: 1.18em;
+    font-weight: bold;
+    line-height: 1.15;
+}
+.floatingdictionary-meta {
+    margin-top: 0.08em;
+    font-size: 0.78em;
+    color: black;
+    font-style: italic;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+.floatingdictionary-separator {
+    border-top: 1px solid #ddd;
+    margin: 0.35em 0 0.4em 0;
+}
+]]
+end
+
+-- CSS ------------------------------------------------------------------------
+
+-- Mirrors the approach used by xray_ui.lua: prefer the font family of the
+-- book currently open (as tracked by ReaderFont), then fall back to the
+-- user's global CRE font setting, and finally to our own UI default.
+local function getDocFontFamily(plugin)
+	if G_reader_settings then
+		local override = G_reader_settings:readSetting(C.SETTING_FONT_FAMILY)
+		if override and override ~= "" then
+			return override
+		end
+	end
+	if plugin and plugin.ui and plugin.ui.font then
+		local family = plugin.ui.font.font_face
+		if family and family ~= "" then
+			return family
+		end
+	end
+	if G_reader_settings then
+		local family = G_reader_settings:readSetting("cre_font_family")
+		if family and family ~= "" then
+			return family
+		end
+	end
+	return nil
+end
+
+-- Resolves the book's font family to an actual Font face object, for widgets
+-- that need a real bitmap face (e.g. TextWidget-based buttons) rather than a
+-- CSS font-family string. Mirrors the getFontSafe() approach in xray_ui.lua.
+local function getDocFontFace(plugin, size)
+	local font_family = getDocFontFamily(plugin)
+
+	if font_family and font_family ~= "" then
+		local ok, credoc = pcall(require, "document/credocument")
+		if ok and credoc and credoc.engineInit then
+			local ok2, cre = pcall(credoc.engineInit, credoc)
+			if ok2 and cre and cre.getFontFaceFilenameAndFaceIndex then
+				local filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family)
+				if not filename then
+					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, nil, true)
+				end
+				if filename then
+					local face_ok, face = pcall(Font.getFace, Font, filename, size, faceindex)
+					if face_ok and face then
+						return face
+					end
+				end
+			end
+		end
+	end
+
+	return Font:getFace("cfont", size)
+end
+
+-- MuPDF (which renders our HTML popup body) silently ignores a plain
+-- `font-family: 'Some Font'` CSS rule unless that exact name happens to be
+-- one MuPDF already knows internally — this is a documented MuPDF
+-- limitation (naming a system font by name in CSS doesn't work), confirmed
+-- against KOReader's own HtmlBoxWidget behaviour. The only reliable way to
+-- get an arbitrary CRE-known font to actually render is to declare it via
+-- @font-face with `src: url(...)` pointing straight at its file on disk,
+-- then reference that alias instead of the real font name. Same technique
+-- the community's 2-custom-ui-fonts.lua patch uses for dictionary popups.
+local FONT_FACE_ALIAS = "FloatingDictionaryFace"
+
+local function buildFontFaceCss(font_family)
+	if not font_family or font_family == "" then
+		return nil
+	end
+
+	local ok, credoc = pcall(require, "document/credocument")
+	if not ok or not credoc or not credoc.engineInit then
+		return nil
+	end
+	local ok2, cre = pcall(credoc.engineInit, credoc)
+	if not ok2 or not cre or not cre.getFontFaceFilenameAndFaceIndex then
+		return nil
+	end
+
+	local ok3, base_filename = pcall(cre.getFontFaceFilenameAndFaceIndex, font_family)
+	if not ok3 or not base_filename then
+		ok3, base_filename = pcall(cre.getFontFaceFilenameAndFaceIndex, font_family, nil, true)
+	end
+	if not ok3 or not base_filename then
+		return nil
+	end
+
+	local seen = { [base_filename] = true }
+	local css = "@font-face { font-family: '" .. FONT_FACE_ALIAS .. "'; src: url('" .. base_filename .. "') }\n"
+
+	-- Also register the bold/italic/bold-italic variants under the same
+	-- alias when CRE actually has separate files for them, so the popup's
+	-- bold word title and any <em>/<strong> in the definition still look
+	-- right instead of only ever using the regular weight.
+	local variants = {
+		{ bold = false, italic = true, style = "; font-style: italic" },
+		{ bold = true, italic = false, style = "; font-weight: bold" },
+		{ bold = true, italic = true, style = "; font-weight: bold; font-style: italic" },
+	}
+	for _, v in ipairs(variants) do
+		local ok4, path = pcall(cre.getFontFaceFilenameAndFaceIndex, font_family, v.bold, v.italic)
+		if ok4 and path and not seen[path] then
+			seen[path] = true
+			css = css .. "@font-face { font-family: '" .. FONT_FACE_ALIAS .. "'; src: url('" .. path .. "')" .. v.style .. " }\n"
+		end
+	end
+
+	return css
+end
+
+-- Resolves a font family name to what should actually be written into CSS
+-- `font-family` rules: the @font-face block (or "" if none could be built)
+-- plus the name to reference (the alias if the block was built, otherwise
+-- the original name/fallback, which at least keeps prior behaviour for
+-- whatever cases buildFontFaceCss can't resolve).
+local function resolveCssFont(font_family)
+	local face_css = buildFontFaceCss(font_family)
+	if face_css then
+		return face_css, FONT_FACE_ALIAS
+	end
+	return "", font_family or C.UI_FONT_FACE
+end
+
+local function getBaseCss(font_family, style_id)
+	local face_css, face = resolveCssFont(font_family)
+	return face_css .. [[
+@page {
+    margin: 0;
+    font-family: ']] .. face .. [[';
+}
+body {
+    margin: 0;
+    padding: 0;
+    line-height: 1.3;
+    font-family: ']] .. face .. [[';
+}
+p, h1, h2, h3, h4, h5, h6, ol, ul, dl, dd {
+    margin: 0;
+}
+ul, ol {
+    padding-left: 1.1em;
+}
+a {
+    color: black;
+}
+]] .. getPopupStyleHeaderCss(style_id)
+end
+
+local FALLBACK_CSS = getBaseCss(nil, C.POPUP_STYLE_DEFAULT)
+
+local function hasDictionaryCss(result)
+	return result and result.css and result.css ~= "" and U.looksLikeHtml(result.definition)
+end
+
+local function getDictionaryPanelCss(result, font_family, style_id)
+	local css_justify = G_reader_settings:nilOrTrue("dict_justify") and "text-align: justify;" or ""
+	local face_css, face = resolveCssFont(font_family)
+
+	local css = face_css .. [[
+@page {
+    margin: 0;
+    font-family: ']] .. face .. [[';
+}
+body {
+    margin: 0;
+    padding: 0;
+    line-height: 1.3;
+    font-family: ']] .. face .. [[';
+]] .. css_justify .. [[
+}
+blockquote, dd {
+    margin: 0 1em;
+}
+ol, ul, menu {
+    margin: 0;
+    padding: 0 1.7em;
+}
+a {
+    color: black;
+}
+]] .. getPopupStyleHeaderCss(style_id)
+
+	if result and result.css and result.css ~= "" then
+		css = css .. "\n" .. result.css
+	end
+
+	return css
+end
+
+Styles.POPUP_STYLES = POPUP_STYLES
+Styles.POPUP_STYLE_LAYOUT = POPUP_STYLE_LAYOUT
+Styles.getPopupStyleLayout = getPopupStyleLayout
+Styles.getPopupStyleHeaderCss = getPopupStyleHeaderCss
+Styles.getDocFontFamily = getDocFontFamily
+Styles.getDocFontFace = getDocFontFace
+Styles.FONT_FACE_ALIAS = FONT_FACE_ALIAS
+Styles.buildFontFaceCss = buildFontFaceCss
+Styles.resolveCssFont = resolveCssFont
+Styles.getBaseCss = getBaseCss
+Styles.FALLBACK_CSS = FALLBACK_CSS
+Styles.hasDictionaryCss = hasDictionaryCss
+Styles.getDictionaryPanelCss = getDictionaryPanelCss
+
+return Styles

@@ -1,0 +1,1158 @@
+local Device = require("device")
+local Blitbuffer = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local LineWidget = require("ui/widget/linewidget")
+local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
+local Size = require("ui/size")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local C = requireLocal("modules/constants")
+local Styles = requireLocal("modules/styles")
+local ButtonWidgets = requireLocal("modules/button_widgets")
+local PreviewButton = ButtonWidgets.PreviewButton
+local BreadcrumbWord = ButtonWidgets.BreadcrumbWord
+local Screen = Device.screen
+
+-- Preview popup --------------------------------------------------------------
+
+local FloatingDictionaryPopup = InputContainer:extend({
+	-- KOReader's UIManager:sendEvent only ever delivers a gesture event to
+	-- the single topmost window in the stack, PLUS any widget flagged
+	-- is_always_active (checked next, top to bottom) -- everything else
+	-- never sees the event at all, no matter what the topmost widget's own
+	-- handler returns. Since FloatingActionMenu (the small "Highlight / Add
+	-- Note" style menu) is shown as its own separate top-level window
+	-- *above* this one whenever it's visible, this dictionary card would
+	-- otherwise never receive swipe-to-change-dictionary or
+	-- hold-to-select-text gestures while that menu is open. Flagging this
+	-- is_always_active is the mechanism KOReader itself provides for
+	-- exactly this ("listen for events even when not on top"; see e.g.
+	-- VirtualKeyboard) and has no effect at all in the common case where
+	-- this popup already IS the topmost window (it's handled on the first,
+	-- normal pass then, before this flag would ever come into play).
+	is_always_active = true,
+	html_body = nil,
+	css = nil,
+	html_resource_directory = nil,
+	dialog = nil,
+	doc_font_size = Screen:scaleBySize(18),
+	button_face = nil, -- resolved Font face matching the book's typeface, used for text-fallback buttons
+	button_icon_size = nil, -- scaled with A+/A-; falls back to KOREADER_ICON_SIZE
+	button_row_height = nil, -- scaled with A+/A-; falls back to BUTTON_HEIGHT
+	open_button_settings_callback = nil, -- called after closing, from the gear button
+	open_callback = nil,
+	actions = nil, -- ordered list of { spec = {icon|icon_file|text}, callback = function() ... end }
+	prev_callback = nil,
+	next_callback = nil,
+	close_preview_callback = nil,
+	result_count = 1,
+	anchor_top = false, -- true when the selection sits low on screen and the
+	                    -- panel would otherwise cover it; anchors to the top instead.
+	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord
+	                    -- receive) -- lets the card hug the selection itself, the
+	                    -- same way FloatingActionMenu (the small menu) already does,
+	                    -- instead of anchoring flush to the screen edge.
+	popup_position_mode = nil, -- "near_word" (default, hug the selection -- see
+	                    -- boxes above) or "screen_edge" (always anchor flush to
+	                    -- the top/bottom screen edge instead, ignoring boxes);
+	                    -- user-configurable, see FloatingDictionary
+	                    -- :getPopupPositionMode. Only meaningful when
+	                    -- center_on_screen is false.
+	center_on_screen = false, -- true to center the card both horizontally and
+	                    -- vertically instead of anchoring to top/bottom (used
+	                    -- by the word-review popup); takes priority over
+	                    -- anchor_top, since the two are mutually exclusive
+	                    -- positioning modes.
+	card_height_ratio = nil, -- fraction of screen height for the card's max
+	                         -- height, as chosen by the user in the KOReader
+	                         -- settings menu; falls back to PANEL_MAX_HEIGHT_RATIO.
+	border_thickness = nil, -- popup border thickness in pixels, as chosen by
+	                         -- the user in the settings menu; falls back to
+	                         -- POPUP_BORDER_THICKNESS_DEFAULT.
+	border_color = nil, -- popup border color (Blitbuffer color), derived from
+	                     -- the user's configured border darkness; falls back
+	                     -- to POPUP_BORDER_DARKNESS_DEFAULT's color.
+	breadcrumb_labels = nil, -- ordered list of strings for the cascade trail; nil/short = hidden
+	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
+	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
+	custom_title = nil, -- string; when set, replaces the breadcrumb strip with a
+	                    -- plain left-aligned title (used by the word-review
+	                    -- popup instead of the cascade breadcrumb/navigation).
+	kindle_tabs = nil, -- Kindle style only: ordered list of
+	                   -- { label = string, active = boolean, callback = function|nil }
+	                   -- rendered as a full-width row of text tabs ("Dictionary
+	                   -- / Wikipedia / Translate / Search", matching the
+	                   -- reference screenshot) in place of the cascade
+	                   -- breadcrumb strip. Built by showResult (see
+	                   -- FloatingDictionary:showDict) only when the active
+	                   -- style is Kindle; nil under every other style, or
+	                   -- whenever a real cascade trail (2+ deep) needs to be
+	                   -- shown instead, so back-navigation isn't lost.
+	style_id = nil, -- popup presentation style id (POPUP_STYLE_CLASSIC/
+	                -- POPUP_STYLE_KOBO/...), as chosen by the user in the
+	                -- settings menu; falls back to POPUP_STYLE_DEFAULT. Only
+	                -- ever affects layout constants and header CSS (see
+	                -- getPopupStyleLayout/getPopupStyleHeaderCss) -- never
+	                -- plugin logic or data.
+})
+
+function FloatingDictionaryPopup:init()
+	-- ScrollHtmlWidget/HtmlBoxWidget (built below via makeHtmlWidget) keeps
+	-- its own reference to `dialog` and uses it internally on every
+	-- swipe-to-change-dictionary and scroll/pan-a-long-definition gesture
+	-- (to trigger its own redraw/dirty handling). The real, normal-lookup
+	-- popup always supplies a live widget here (dialog = dict_self.dialog);
+	-- the word-review popup, which has no real dict_self/lookup context
+	-- behind it, was being built with dialog = nil, and those exact two
+	-- gestures crashing the whole reader traced back to that nil reference.
+	-- Falling back to the popup itself -- it's the actual top-level widget
+	-- that ends up shown via UIManager:show(), so it's just as live and
+	-- valid a reference as dict_self.dialog is for the normal popup -- fixes
+	-- this at the source, for every construction site, current and future.
+	self.dialog = self.dialog or self
+
+	-- Resolve this popup's presentation style once, up front: every layout
+	-- constant below reads from this table instead of a fixed module-level
+	-- constant, so switching styles never requires touching any of the
+	-- logic that follows (dynamic height math, cascade breadcrumb, button
+	-- row construction, ...). See the "Popup style" block near the top of
+	-- this file for what each style actually configures.
+	local layout = Styles.getPopupStyleLayout(self.style_id)
+	self._layout = layout
+
+	local screen_width = Screen:getWidth()
+	local screen_height = Screen:getHeight()
+
+	-- All cascade cards now share the exact same position and size (no
+	-- per-depth inset/peek-behind effect); a new card fully replaces the
+	-- previous one visually instead of nesting inside it.
+	local side_margin = layout.card_outer_side_margin
+	local edge_margin = layout.card_outer_bottom_margin
+
+	-- Inset the card from the screen edges so the rounded corners read as a
+	-- floating card rather than a full-bleed bar.
+	self.width = screen_width - 2 * side_margin
+
+	local height_ratio = self.card_height_ratio or C.PANEL_MAX_HEIGHT_RATIO
+	local max_popup_height = math.floor(screen_height * height_ratio) - edge_margin
+
+	if Device:isTouchDevice() then
+		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
+		self.ges_events = {
+			TapClose = { GestureRange:new({ ges = "tap", range = range }) },
+			SwipeFollow = { GestureRange:new({ ges = "swipe", range = range }) },
+			HoldStartText = { GestureRange:new({ ges = "hold", range = range }) },
+			HoldPanText = { GestureRange:new({ ges = "hold_pan", range = range }) },
+			HoldReleaseText = { GestureRange:new({ ges = "hold_release", range = range }) },
+		}
+	end
+
+	if Device:hasKeys() then
+		self.key_events = {
+			Close = { { Device.input.group.Back } },
+			Follow = { { "Press" } },
+		}
+	end
+
+	local content_width = math.max(C.MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
+	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT))
+	local buttons = self:makeButtons(buttons_full_width)
+	local buttons_height = self:getWidgetHeight(buttons, self.button_row_height or C.BUTTON_HEIGHT)
+
+	-- Breadcrumb strip: only built (and only takes up space) when there's an
+	-- actual cascade trail (2+ steps) to show. Sits glued to the top of the
+	-- card, above the word/definition area, with its own thin separator line.
+	--
+	-- custom_title (used by the word-review popup) reuses this exact same
+	-- slot -- same height accounting, same separator line below it -- but
+	-- renders a plain left-aligned label instead of the tappable cascade
+	-- trail, and is never combined with an actual breadcrumb (a review card
+	-- never has cascade history of its own).
+	--
+	-- Kindle's own tab row (self.kindle_tabs, see the field comment above)
+	-- reuses this exact same slot too, and only when there's no real
+	-- cascade trail to show instead -- a genuine 2+-deep breadcrumb (the
+	-- user tapped a cross-reference link) still takes priority, so
+	-- back-navigation through the chain is never lost under Kindle style.
+	local breadcrumb = not self.custom_title and self:makeBreadcrumb(content_width) or nil
+	local title_widget = self.custom_title and TextWidget:new({
+		text = self.custom_title,
+		face = Font:getFace("cfont", layout.breadcrumb_font_size),
+		bold = true,
+	}) or nil
+	local kindle_tabs_widget
+	if not self.custom_title and type(self.kindle_tabs) == "table" and #self.kindle_tabs > 0 then
+		kindle_tabs_widget = self:makeKindleTabsRow(content_width)
+	end
+	local breadcrumb_rows = {}
+	local breadcrumb_extra_height = 0
+	local top_widgets = {}
+	-- The cascade breadcrumb (or custom title) sits on top; Kindle's button
+	-- row (Dictionary | buttons...) always stays, right under the breadcrumb
+	-- when there is one, so navigating through links never drops the buttons.
+	if breadcrumb or title_widget then
+		table.insert(top_widgets, breadcrumb or title_widget)
+	end
+	if kindle_tabs_widget then
+		table.insert(top_widgets, kindle_tabs_widget)
+	end
+	if #top_widgets > 0 then
+		local top_height = 0
+		local row_gap = Screen:scaleBySize(6)
+		for top_index, top_widget in ipairs(top_widgets) do
+			local widget_height = self:getWidgetHeight(top_widget, Screen:scaleBySize(layout.breadcrumb_font_size + 6))
+			-- Pad each row out to the exact same total width as the other rows
+			-- in the card (html body, separator, buttons) with a trailing
+			-- filler span, so it stays flush left instead of being re-centered.
+			local top_widget_width = (top_widget:getSize() and top_widget:getSize().w) or 0
+			local top_filler = math.max(0, content_width - top_widget_width)
+			if top_index > 1 then
+				table.insert(breadcrumb_rows, VerticalSpan:new({ width = row_gap }))
+				top_height = top_height + row_gap
+			end
+			table.insert(breadcrumb_rows, HorizontalGroup:new({
+				HorizontalSpan:new({ width = layout.content_padding_left }),
+				top_widget,
+				HorizontalSpan:new({ width = top_filler }),
+				HorizontalSpan:new({ width = layout.content_padding_right }),
+			}))
+			top_height = top_height + widget_height
+		end
+		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_gap }))
+		table.insert(breadcrumb_rows, LineWidget:new({
+			background = layout.breadcrumb_separator_color,
+			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT)), h = layout.button_row_separator_width }),
+		}))
+		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
+		breadcrumb_extra_height = top_height + layout.breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
+	end
+
+	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
+	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
+	-- top_border_only (Kindle): only the top edge gets a border-thickness
+	-- worth of extra height (a single rule); Classic/Kobo reserve
+	-- border_thickness on both the top and bottom edge, since their
+	-- FrameContainer draws a real border on all four sides.
+	local border_height_allowance = layout.top_border_only and border_thickness or (2 * border_thickness)
+	-- Kindle with the card docked at the TOP of the screen: its top rule
+	-- would sit at the screen edge and is useless, so that same black rule
+	-- (same color/thickness/renderer as the one shown when the card is at
+	-- the bottom) is used as the separator under the dictionary name instead
+	-- of the gray hairline. The card never shows both at once.
+	local kindle_top_docked = (layout.top_border_only and self.anchor_top) and true or false
+	local body_sep_h = layout.button_row_separator_width
+	local body_sep_color = layout.body_separator_color
+	local kindle_end_line_h = 0
+	if layout.top_border_only then
+		-- Kindle: the gray hairline above the footer is not drawn at all
+		-- (it showed up as an unwanted gray line at the screen's bottom).
+		body_sep_h = 0
+	end
+	if kindle_top_docked then
+		-- Card at the top: one clean black line as the very last row of the
+		-- card, so nothing white sits below it -- just the book page.
+		border_height_allowance = 0
+		kindle_end_line_h = math.max(1, border_thickness)
+	end
+
+	local fixed_height = layout.panel_padding_top + breadcrumb_extra_height + layout.text_button_gap
+		+ body_sep_h + layout.button_row_separator_gap + buttons_height
+		+ layout.panel_padding_bottom + border_height_allowance + kindle_end_line_h
+	local min_html_height = Screen:scaleBySize(40)
+	local max_html_height = math.max(max_popup_height - fixed_height, min_html_height)
+
+	-- Dynamic height: `max_html_height` (derived from the user's configured
+	-- max-height setting, card_height_ratio) is now a ceiling, not a fixed
+	-- size. We first build the html widget at that ceiling -- this is also
+	-- the final widget used whenever we can't safely tell how tall the
+	-- content actually is -- and then, when possible, measure the content's
+	-- own natural height and shrink down to it so short
+	-- definitions/translations/synonyms/error messages ("No hay
+	-- coincidencias", etc.) don't leave a big empty gap under the text.
+	-- Content taller than the ceiling is left exactly as before: clamped to
+	-- max_html_height with the html widget's own scrolling (swipe/tap or the
+	-- scroll bar), unchanged.
+	self.htmlwidget = self:makeHtmlWidget(content_width, max_html_height, self.html_body)
+	local html_height = max_html_height
+
+	local natural_height = self:getHtmlContentHeight(self.htmlwidget)
+		or self:estimateHtmlContentHeight(content_width, self.html_body)
+	if natural_height and natural_height < max_html_height then
+		html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(4))
+		html_height = math.min(html_height, max_html_height)
+		if html_height < max_html_height then
+			-- Rebuild at the tighter height so the frame and the
+			-- scrollable viewport actually match the shorter content,
+			-- instead of just visually cropping a taller widget.
+			self.htmlwidget = self:makeHtmlWidget(content_width, html_height, self.html_body)
+		end
+	end
+
+	self.height = fixed_height + html_height
+
+	local body_rows = {}
+	-- top_border_only (Kindle style): a single rule along the very top
+	-- edge instead of a border on all four sides -- see the layout comment
+	-- above. The FrameContainer itself gets bordersize 0 below, so this is
+	-- the *only* border drawn.
+	local frame_bordersize = border_thickness
+	if layout.top_border_only then
+		frame_bordersize = 0
+	end
+	if layout.top_border_only and not kindle_top_docked then
+		table.insert(body_rows, LineWidget:new({
+			background = border_color,
+			dimen = Geom:new({ w = self.width, h = math.max(1, border_thickness) }),
+		}))
+	end
+	table.insert(body_rows, VerticalSpan:new({ width = layout.panel_padding_top }))
+	for _, row in ipairs(breadcrumb_rows) do
+		table.insert(body_rows, row)
+	end
+	table.insert(body_rows, HorizontalGroup:new({
+		HorizontalSpan:new({ width = layout.content_padding_left }),
+		self.htmlwidget,
+		HorizontalSpan:new({ width = layout.content_padding_right }),
+	}))
+	table.insert(body_rows, VerticalSpan:new({ width = layout.text_button_gap }))
+	if body_sep_h > 0 then
+		table.insert(body_rows, LineWidget:new({
+			background = body_sep_color,
+			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
+		}))
+	end
+	table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
+	table.insert(body_rows, buttons)
+	table.insert(body_rows, VerticalSpan:new({ width = layout.panel_padding_bottom }))
+	if kindle_end_line_h > 0 then
+		table.insert(body_rows, LineWidget:new({
+			background = border_color,
+			dimen = Geom:new({ w = self.width, h = kindle_end_line_h }),
+		}))
+	end
+
+	self.container = FrameContainer:new({
+		background = Blitbuffer.COLOR_WHITE,
+		bordersize = frame_bordersize,
+		color = border_color,
+		radius = layout.card_radius,
+		margin = 0,
+		padding = 0,
+		VerticalGroup:new(body_rows),
+	})
+
+	local card_row = HorizontalGroup:new({
+		HorizontalSpan:new({ width = side_margin }),
+		self.container,
+		HorizontalSpan:new({ width = side_margin }),
+	})
+
+	if self.center_on_screen then
+		-- Word-review popup: centered exactly in the middle of the screen,
+		-- both horizontally and vertically, instead of anchored to an edge.
+		self[1] = CenterContainer:new({
+			dimen = Screen:getSize(),
+			card_row,
+		})
+	else
+		-- Hug the card as close as possible to the actual selection, the
+		-- same way the small "Highlight / Add Note" menu (FloatingActionMenu)
+		-- already does: just above or just below the selection's own
+		-- bounding box, rather than flush against the top/bottom screen
+		-- edge. anchor_top (from shouldAnchorTop) still decides which side
+		-- is preferred; if that preferred side doesn't actually have room,
+		-- fall back to whichever side does, and only fall back to the plain
+		-- edge-anchored position when no selection boxes are available at
+		-- all (shouldn't normally happen), OR when the user has explicitly
+		-- chosen "screen_edge" positioning mode (see
+		-- FloatingDictionary:getPopupPositionMode) -- in which case this
+		-- skips straight to that same edge-anchored fallback on purpose,
+		-- ignoring self.boxes entirely, for a fixed/predictable spot.
+		local gap = Screen:scaleBySize(8)
+		local sel_top, sel_bottom
+		if self.popup_position_mode ~= C.POPUP_POSITION_SCREEN_EDGE then
+			for _, box in ipairs(self.boxes or {}) do
+				if type(box) == "table" and box.y and box.h then
+					local y0, y1 = box.y, box.y + box.h
+					sel_top = sel_top and math.min(sel_top, y0) or y0
+					sel_bottom = sel_bottom and math.max(sel_bottom, y1) or y1
+				end
+			end
+		end
+
+		local target_y
+		if sel_top and sel_bottom then
+			local top_candidate = sel_top - gap - self.height
+			local bottom_candidate = sel_bottom + gap
+			local fits_top = top_candidate >= edge_margin
+			local fits_bottom = (bottom_candidate + self.height) <= (screen_height - edge_margin)
+
+			if self.anchor_top and fits_top then
+				target_y = top_candidate
+			elseif not self.anchor_top and fits_bottom then
+				target_y = bottom_candidate
+			elseif fits_top then
+				target_y = top_candidate
+			elseif fits_bottom then
+				target_y = bottom_candidate
+			else
+				-- Neither side has room without running off screen: clamp
+				-- fully on screen, closest to the preferred side, rather
+				-- than letting the card fall off the edge.
+				target_y = self.anchor_top and top_candidate or bottom_candidate
+				target_y = math.max(edge_margin, math.min(target_y, screen_height - self.height - edge_margin))
+			end
+		else
+			-- No usable selection boxes: fall back to the old plain
+			-- edge-anchored behavior.
+			target_y = self.anchor_top and edge_margin or (screen_height - self.height - edge_margin)
+		end
+
+		self[1] = VerticalGroup:new({
+			VerticalSpan:new({ width = math.max(0, math.floor(target_y)) }),
+			card_row,
+		})
+	end
+end
+
+-- Builds the cascade breadcrumb strip (e.g. "... -> Patas -> Pelo -> ADN ->
+-- Vivo -> Hidrocarburo"), or returns nil when there's nothing to show (fewer
+-- than 2 steps in the trail). Words are built from the *end* backwards so the
+-- most recent lookup (always kept, always bold) is guaranteed to fit; older
+-- words are added while there's still room, and a leading "..." replaces
+-- whatever didn't fit. The whole thing never exceeds `width`.
+function FloatingDictionaryPopup:makeBreadcrumb(width)
+	local labels = self.breadcrumb_labels
+	if type(labels) ~= "table" or #labels <= 1 then
+		return nil
+	end
+
+	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
+	local face = Font:getFace("cfont", layout.breadcrumb_font_size)
+	local count = #labels
+
+	local function measure(text, bold)
+		local probe = TextWidget:new({ text = text, face = face, bold = bold })
+		local w = probe:getSize().w
+		probe:free()
+		return w
+	end
+
+	local arrow_w = measure(C.BREADCRUMB_ARROW_TEXT, false)
+	local ellipsis_w = measure(C.BREADCRUMB_ELLIPSIS_TEXT, false)
+
+	-- Walk backwards from the last (current, bold) word, greedily including
+	-- older steps while they still fit alongside their arrow.
+	local included_from = count + 1 -- lowest index included so far (exclusive bound)
+	local used_width = 0
+
+	for i = count, 1, -1 do
+		local is_last = (i == count)
+		local word_w = measure(labels[i], is_last)
+		local arrow_cost = is_last and 0 or arrow_w
+		local candidate_width = used_width + word_w + arrow_cost
+
+		-- Reserve room for a leading "... -> " unless this is already word 1
+		-- (in which case there's nothing left to truncate, so no ellipsis
+		-- needed and the full trail is used as-is).
+		local reserve = (i > 1) and (ellipsis_w + arrow_w) or 0
+
+		if i < count and candidate_width + reserve > width then
+			break
+		end
+
+		used_width = candidate_width
+		included_from = i
+	end
+
+	-- Degenerate case: even the single last word doesn't fit the width on its
+	-- own. Show just the word (unbounded), rather than nothing at all.
+	if included_from > count then
+		included_from = count
+	end
+
+	local widgets = {}
+	local truncated = included_from > 1
+
+	if truncated then
+		table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ELLIPSIS_TEXT, face = face }))
+		table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ARROW_TEXT, face = face }))
+	end
+
+	for i = included_from, count do
+		local is_last = (i == count)
+		if is_last then
+			table.insert(widgets, TextWidget:new({ text = labels[i], face = face, bold = true }))
+		else
+			table.insert(widgets, BreadcrumbWord:new({
+				text = labels[i],
+				face = face,
+				bold = false,
+				callback = self.breadcrumb_callback and function()
+					self.breadcrumb_callback(i)
+				end,
+			}))
+			table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ARROW_TEXT, face = face }))
+		end
+	end
+
+	return HorizontalGroup:new(widgets)
+end
+
+-- Kindle style only: renders self.kindle_tabs (see the field comment above)
+-- as a left-packed row of plain text tabs, one after another (never
+-- stretched to fill the row like the footer's "justify" buttons), matching
+-- the reference screenshot's "Dictionary  Wikipedia  Translate  Search"
+-- line. "Dictionary" is always first; every other entry is a button the
+-- user configured (text buttons AND buttons from other plugins), in exactly
+-- the order the user set. Reuses BreadcrumbWord (a bare tappable label, no
+-- border/background/padding of its own) instead of PreviewButton
+-- specifically so the first tab's text lines up exactly flush with the
+-- definition body's own left margin. The active tab (always "Dictionary")
+-- is bold/black, carries a relatively thick bar underneath it, and is not
+-- tappable; the others are plain-weight, gray, sit flush with the active
+-- tab's baseline, and each tap directly runs that action.
+--
+-- Labels are NEVER truncated: every tab is exactly as wide as its own full
+-- text (there is no max_width / ellipsis anywhere in this row). If the whole
+-- row would be wider than the popup, the gap between tabs shrinks first and,
+-- only if that still isn't enough, the font size is reduced a step at a time
+-- until every full label fits on the one row.
+function FloatingDictionaryPopup:makeKindleTabsRow(width)
+	local tabs = self.kindle_tabs
+	if type(tabs) ~= "table" or #tabs == 0 then
+		return HorizontalGroup:new({})
+	end
+
+	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
+	local base_font_size = layout.breadcrumb_font_size + 2
+	local min_font_size = math.max(8, base_font_size - 8)
+	local base_gap = Screen:scaleBySize(20)
+	local min_gap = Screen:scaleBySize(8)
+	local bar_thickness = Screen:scaleBySize(3)
+	local bar_gap = Screen:scaleBySize(3)
+	local gap_count = #tabs - 1
+
+	-- Total width of all the (full, untruncated) labels at a given font size.
+	local function measureLabels(font_size)
+		local face = Font:getFace("cfont", font_size)
+		local total = 0
+		for _, tab in ipairs(tabs) do
+			local probe = TextWidget:new({
+				text = tab.label or "",
+				face = face,
+				bold = tab.active and true or false,
+			})
+			local size = probe:getSize()
+			total = total + (size and size.w or 0)
+			probe:free()
+		end
+		return face, total
+	end
+
+	local function computeGap(labels_total)
+		if gap_count <= 0 then
+			return 0
+		end
+		local free = math.floor((width - labels_total) / gap_count)
+		return math.max(min_gap, math.min(base_gap, free))
+	end
+
+	local font_size = base_font_size
+	local face, labels_total = measureLabels(font_size)
+	local gap = computeGap(labels_total)
+	while font_size > min_font_size and labels_total + gap * gap_count > width do
+		font_size = font_size - 1
+		face, labels_total = measureLabels(font_size)
+		gap = computeGap(labels_total)
+	end
+
+	local widgets = {}
+	for index, tab in ipairs(tabs) do
+		if index > 1 then
+			table.insert(widgets, HorizontalSpan:new({ width = gap }))
+		end
+
+		local label = BreadcrumbWord:new({
+			text = tab.label,
+			face = face,
+			bold = tab.active and true or false,
+			-- Explicit pure black for the active tab (rather than leaving
+			-- fgcolor nil) so it never reads as a lighter default/gray on
+			-- devices where "unset" isn't quite black.
+			fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
+			callback = tab.callback,
+		})
+		local label_width = label:getSize() and label:getSize().w or 0
+
+		-- Underline indicator: a solid bar under the active tab only, the
+		-- same width as its label. Inactive tabs get an invisible spacer of
+		-- identical height so every tab's label still lines up on the same
+		-- baseline regardless of which one is active.
+		local indicator
+		if tab.active then
+			indicator = LineWidget:new({
+				background = Blitbuffer.COLOR_BLACK,
+				dimen = Geom:new({ w = label_width, h = bar_thickness }),
+			})
+		else
+			indicator = VerticalSpan:new({ width = bar_thickness })
+		end
+
+		table.insert(widgets, VerticalGroup:new({
+			align = "left",
+			label,
+			VerticalSpan:new({ width = bar_gap }),
+			indicator,
+		}))
+	end
+
+	return HorizontalGroup:new(widgets)
+end
+
+-- Builds the footer row of buttons.
+--
+-- IMPORTANT (issue: custom Button Text getting truncated like "Traduc..."):
+-- in the "justify" layout mode (Classic/Kindle) each button now measures
+-- the natural width its own label needs -- using the exact same face/bold
+-- settings the button will render with -- and only then distributes any
+-- leftover horizontal space evenly between the buttons. When the sum of
+-- the natural widths already exceeds the available row width, the buttons
+-- are shrunk proportionally but never below their own measured minimum, so
+-- a fully visible (non-truncated) label is the preferred outcome in every
+-- case. TextWidget's own max_width/ellipsis path is only ever hit as a last
+-- resort when the sum genuinely cannot fit even at minimum size.
+function FloatingDictionaryPopup:makeButtons(width)
+	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
+	local button_height = self.button_row_height or C.BUTTON_HEIGHT
+	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
+	local separator_width = layout.button_row_separator_width
+	local separator_color = layout.body_separator_color
+	local button_specs = {}
+
+	-- Dictionary-navigation (prev/next) and external-plugin buttons now
+	-- arrive as ordinary entries inside self.actions, in whatever order and
+	-- visibility the user picked from the KOReader settings menu, so they
+	-- aren't hardcoded here anymore. The settings gear button has been
+	-- removed from this popup; all configuration is managed exclusively
+	-- from the KOReader menu.
+	for index, action in ipairs(self.actions or {}) do
+		table.insert(button_specs, {
+			spec = action.spec or { icon = C.ICON_SEARCH },
+			callback = function()
+				return self:onActionButton(index)
+			end,
+		})
+	end
+
+	local button_count = #button_specs
+	if button_count == 0 then
+		-- No footer actions to show at all: render an empty, zero-height
+		-- row instead of dividing by zero below.
+		return HorizontalGroup:new({})
+	end
+
+	-- Kobo's reference footer: small, natural-width icon buttons packed
+	-- together and pinned to the left, with the rest of the row left empty
+	-- -- never stretched/justified to fill the full width like Classic.
+	if layout.button_layout_mode == "compact_left" then
+		local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
+		local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+		local gap = layout.button_compact_gap or 0
+
+		local function makeCompactButton(spec, callback)
+			spec = spec or {}
+			return PreviewButton:new({
+				text = spec.text,
+				icon = spec.icon,
+				icon_file = spec.icon_file,
+				face = self.button_face,
+				disabled = spec.disabled,
+				width = nil,
+				auto_width = true, -- natural width, not stretched to fill a slot
+				no_truncate = true,
+				height = compact_height,
+				icon_width = compact_icon_size,
+				icon_height = compact_icon_size,
+				show_parent = self,
+				callback = callback,
+			})
+		end
+
+		local widgets = {}
+		for index, item in ipairs(button_specs) do
+			if index > 1 and gap > 0 then
+				table.insert(widgets, HorizontalSpan:new({ width = gap }))
+			end
+			table.insert(widgets, makeCompactButton(item.spec, item.callback))
+		end
+
+		-- Left-align the packed group within the full row width, but start
+		-- it at the same left margin as the rest of the popup's content
+		-- (content_padding_left) instead of flush against the card's inner
+		-- edge -- otherwise the icon column reads as detached/misaligned
+		-- from the headword, dictionary name and definition above it. The
+		-- group itself stays at its natural (smaller) size, with an
+		-- invisible spacer absorbing whatever width is left over on the
+		-- right, so buttons never get stretched or redistributed across
+		-- the row.
+		local left_margin = layout.content_padding_left or 0
+		local group = HorizontalGroup:new(widgets)
+		local group_width = group:getSize().w or 0
+		local leftover = math.max(0, width - left_margin - group_width)
+		return HorizontalGroup:new({
+			HorizontalSpan:new({ width = left_margin }),
+			group,
+			HorizontalSpan:new({ width = leftover }),
+		})
+	end
+
+	-- "justify" layout mode (Classic/Kindle): the row fills the full width.
+	-- Each button's *minimum* width is measured from its own label / icon
+	-- first so a long custom Button Text ("Traducir palabra", ...) still
+	-- gets a slot wide enough to render it whole whenever the row can
+	-- afford it, and never gets ellipsised while there's still slack to
+	-- distribute. Only when the row genuinely can't fit everything at
+	-- minimum size do we compress; in that (rare) case TextWidget still
+	-- truncates as a last resort.
+	local separator_count = math.max(0, button_count - 1)
+	local available_button_width = math.max(1, width - separator_width * separator_count)
+
+	local text_probe_face = self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
+	local min_widths = {}
+	local total_min = 0
+	for index, item in ipairs(button_specs) do
+		local spec = item.spec or {}
+		local min_w
+		if spec.icon_file or spec.icon then
+			min_w = icon_size + 2 * Size.padding.button
+		else
+			local probe = TextWidget:new({
+				text = spec.text or "",
+				face = text_probe_face,
+				bold = true,
+			})
+			local sz = probe:getSize()
+			probe:free()
+			min_w = (sz and sz.w or 0) + 2 * Size.padding.button + Screen:scaleBySize(4)
+		end
+		min_widths[index] = min_w
+		total_min = total_min + min_w
+	end
+
+	local use_min_widths = total_min <= available_button_width
+	local per_button_extra, extra_remainder, fallback_button_width, fallback_remainder
+	if use_min_widths then
+		local extra = available_button_width - total_min
+		per_button_extra = math.floor(extra / button_count)
+		extra_remainder = extra - per_button_extra * button_count
+	else
+		-- Ni siquiera cabe el texto mínimo: reparto proporcional al ancho
+		-- disponible, nunca por debajo del mínimo calculado para cada
+		-- botón (así el texto personalizado nunca queda cortado "de
+		-- gratis", y en el peor caso el widget aún tiene margen para
+		-- mostrar el texto completo).
+		fallback_button_width = math.floor(available_button_width / button_count)
+		fallback_remainder = available_button_width - (fallback_button_width * button_count)
+	end
+
+	local function getButtonWidth(index)
+		if use_min_widths then
+			local w = min_widths[index] + per_button_extra
+			if index <= extra_remainder then
+				w = w + 1
+			end
+			return w
+		end
+		local w = fallback_button_width + (index <= fallback_remainder and 1 or 0)
+		return math.max(w, min_widths[index] or 0)
+	end
+
+	local function makeButton(spec, callback, index)
+		spec = spec or {}
+		return PreviewButton:new({
+			text = spec.text,
+			icon = spec.icon,
+			icon_file = spec.icon_file,
+			face = self.button_face,
+			disabled = spec.disabled,
+			width = getButtonWidth(index),
+			no_truncate = true,
+			height = button_height,
+			icon_width = icon_size,
+			icon_height = icon_size,
+			show_parent = self,
+			callback = callback,
+		})
+	end
+
+	local function makeSeparator()
+		return LineWidget:new({
+			background = separator_color,
+			dimen = Geom:new({
+				w = separator_width,
+				h = button_height,
+			}),
+		})
+	end
+
+	local widgets = {}
+	for index, item in ipairs(button_specs) do
+		if index > 1 then
+			table.insert(widgets, makeSeparator())
+		end
+		table.insert(widgets, makeButton(item.spec, item.callback, index))
+	end
+
+	return HorizontalGroup:new(widgets)
+end
+
+function FloatingDictionaryPopup:getWidgetHeight(widget, fallback)
+	local ok, size = pcall(function()
+		return widget:getSize()
+	end)
+
+	if ok and size and size.h then
+		return size.h
+	end
+
+	return fallback
+end
+
+-- Attempts to read the natural (unclamped) rendered height of an already
+-- constructed ScrollHtmlWidget -- i.e. how tall its html content actually is,
+-- regardless of the `height` it was given to fit inside. This is what lets
+-- the popup shrink to short content (a brief definition, "No hay
+-- coincidencias", a one-line error, ...) instead of always reserving the
+-- user-configured maximum height.
+--
+-- KOReader's ScrollHtmlWidget/HtmlBoxWidget (frontend/ui/widget/htmlboxwidget.lua)
+-- exposes exactly one public API for this: `getSinglePageHeight()`. It lays
+-- out the html at the widget's current width/height, and returns the actual
+-- used (ink) height of the content *only* when everything fits on a single
+-- MuPDF "page" inside the box we gave it (i.e. page_count == 1); it returns
+-- nil when the content needs more than one page, meaning it's taller than
+-- the box we built it with and would need to scroll. That nil case is
+-- exactly the signal we want too: "don't shrink, this content needs the
+-- full ceiling (or more, via scrolling)".
+--
+-- Every access is still pcall-guarded and falls back to returning nil
+-- (meaning "unknown, use the estimator or the ceiling instead") on any
+-- error, so a KOReader version where this internal differs simply keeps the
+-- previous fixed-max-height behaviour instead of breaking.
+function FloatingDictionaryPopup:getHtmlContentHeight(widget)
+	if not widget or not widget.getSinglePageHeight then
+		return nil
+	end
+
+	local ok, h = pcall(function()
+		return widget:getSinglePageHeight()
+	end)
+
+	if ok and type(h) == "number" and h > 0 then
+		return h
+	end
+
+	return nil
+end
+
+-- Rough but entirely self-contained estimate of how tall `html_body` will
+-- render at `content_width` with this plugin's own font size, expressed in
+-- the same scaled-pixel units as `self.height`.
+--
+-- Unlike `getHtmlContentHeight` above, this never depends on any
+-- KOReader-internal widget field (those vary across versions/devices, and
+-- when absent silently leave the popup always at the full max height). It
+-- only strips the html down to plain text and does simple line-wrapping
+-- arithmetic using metrics that mirror the CSS this plugin itself renders
+-- with (body { line-height: 1.3 }, no extra body/paragraph padding or
+-- margin -- see getBaseCss()). It deliberately errs toward a slightly
+-- *taller* estimate rather than a shorter one: an estimate that's a bit too
+-- tall just leaves a little unused space, while one that's too short would
+-- clip the last line of text.
+function FloatingDictionaryPopup:estimateHtmlContentHeight(content_width, html_body)
+	if not html_body or html_body == "" or not content_width or content_width <= 0 then
+		return nil
+	end
+
+	local text = html_body
+
+	-- Block-level tags force a line break; turn each into "\n" *before*
+	-- stripping tags, so paragraph/list-item/heading boundaries aren't lost.
+	text = text:gsub("<%s*br%s*/?%s*>", "\n")
+	text = text:gsub("<%s*/?%s*p[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*div[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*li[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*h[1-6][^>]*>", "\n")
+	-- Strip every remaining tag (inline formatting, spans, links, etc.).
+	text = text:gsub("<[^>]+>", "")
+	-- Decode the handful of entities that actually show up in this plugin's
+	-- own generated markup.
+	text = text:gsub("&nbsp;", " ")
+	text = text:gsub("&amp;", "&")
+	text = text:gsub("&lt;", "<")
+	text = text:gsub("&gt;", ">")
+	text = text:gsub("&quot;", '"')
+	text = text:gsub("&#39;", "'")
+	-- Trim leading/trailing blank lines so a single paragraph/list item at
+	-- the very start or end of the markup doesn't add a spurious extra
+	-- blank line to the count.
+	text = text:gsub("^%s*\n+", "")
+	text = text:gsub("\n+%s*$", "")
+
+	local font_size = self.doc_font_size or Screen:scaleBySize(18)
+	-- Average glyph advance width for a proportional latin font, as a
+	-- fraction of the font size. Deliberately generous (assumes slightly
+	-- *wider* characters than typical) so the estimated line count -- and
+	-- therefore height -- errs tall rather than short.
+	local avg_char_width = font_size * 0.62
+	local chars_per_line = math.max(1, math.floor(content_width / avg_char_width))
+	local line_height = font_size * 1.3 -- matches this plugin's own body { line-height: 1.3 }
+
+	local total_lines = 0
+	local saw_content = false
+	local prev_blank = false
+	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+		local trimmed = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if trimmed == "" then
+			-- Collapse runs of consecutive blank lines down to a single
+			-- blank line's worth of height (normal whitespace-collapsing
+			-- behaviour), and ignore leading blank lines entirely.
+			if saw_content and not prev_blank then
+				total_lines = total_lines + 1
+				prev_blank = true
+			end
+		else
+			local wrapped = math.max(1, math.ceil(#trimmed / chars_per_line))
+			total_lines = total_lines + wrapped
+			saw_content = true
+			prev_blank = false
+		end
+	end
+
+	if not saw_content or total_lines <= 0 then
+		return nil
+	end
+
+	-- Small safety buffer for rounding/descenders/inline images.
+	return math.ceil(total_lines * line_height) + Screen:scaleBySize(6)
+end
+
+function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body)
+	return ScrollHtmlWidget:new({
+		html_body = html_body or self.html_body,
+		is_xhtml = true,
+		css = self.css or Styles.FALLBACK_CSS,
+		html_resource_directory = self.html_resource_directory,
+		default_font_size = self.doc_font_size,
+		width = content_width,
+		height = height,
+		scroll_bar_width = Screen:scaleBySize(6),
+		text_scroll_span = Screen:scaleBySize(8),
+		dialog = self.dialog,
+		highlight_text_selection = true,
+	})
+end
+
+function FloatingDictionaryPopup:onShow()
+	UIManager:setDirty(self.dialog, function()
+		return "ui", self.container.dimen
+	end)
+end
+
+function FloatingDictionaryPopup:onCloseWidget()
+	UIManager:setDirty(self.dialog, function()
+		return "partial", self.container.dimen
+	end)
+end
+
+function FloatingDictionaryPopup:onClose()
+	if self.close_preview_callback then
+		return self.close_preview_callback()
+	end
+	UIManager:close(self)
+	return true
+end
+
+function FloatingDictionaryPopup:onClosePreview()
+	return self:onClose()
+end
+
+function FloatingDictionaryPopup:onActionButton(action_index)
+	local entry = self.actions and self.actions[action_index]
+	if not entry then
+		return true
+	end
+
+	if entry.needs_network then
+		-- Wikipedia/Translate: don't close this card yet -- wait for
+		-- NetworkMgr:runWhenOnline to confirm we're actually online (it
+		-- shows the "connect to wifi?" prompt itself when needed). If the
+		-- user declines, this callback is simply never invoked and the card
+		-- is left open exactly as it was, instead of closing while leaving
+		-- the selected word with no dictionary popup to show for it.
+		local NetworkMgr = require("ui/network/manager")
+		NetworkMgr:runWhenOnline(function()
+			UIManager:close(self)
+			if entry.callback then
+				entry.callback()
+			end
+		end)
+		return true
+	end
+
+	UIManager:close(self)
+	if entry.callback then
+		return entry.callback()
+	end
+	return true
+end
+
+
+function FloatingDictionaryPopup:onPrevDictionary()
+	if not self.result_count or self.result_count <= 1 then
+		return true
+	end
+
+	UIManager:close(self)
+	if self.prev_callback then
+		return self.prev_callback()
+	end
+	return true
+end
+
+function FloatingDictionaryPopup:onNextDictionary()
+	if not self.result_count or self.result_count <= 1 then
+		return true
+	end
+
+	UIManager:close(self)
+	if self.next_callback then
+		return self.next_callback()
+	end
+	return true
+end
+
+function FloatingDictionaryPopup:onShowButtonSettings()
+	UIManager:close(self)
+	if self.open_button_settings_callback then
+		return self.open_button_settings_callback()
+	end
+	return true
+end
+
+function FloatingDictionaryPopup:onTapClose(_arg, ges)
+	if
+		ges
+		and ges.pos
+		and self.container
+		and self.container.dimen
+		and ges.pos:notIntersectWith(self.container.dimen)
+	then
+		return self:onClosePreview()
+	end
+
+	return false
+end
+
+function FloatingDictionaryPopup:onHoldStartText(_arg, ges)
+	if self.container and self.container.dimen and ges and ges.pos
+		and ges.pos:notIntersectWith(self.container.dimen) then
+		-- Hold started outside the card itself (e.g. on the book text behind
+		-- it): let it fall through to the reader instead of being swallowed
+		-- here, so the user can select a brand new word in the book while
+		-- this popup is open. showPreview/renderCascadeFrame already treat
+		-- any such fresh (non-cascade) lookup as the start of a new trail,
+		-- closing this whole cascade and starting the breadcrumb over.
+		return false
+	end
+
+	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
+	if not box or not box.onHoldStartText then
+		return false
+	end
+	return box:onHoldStartText(_arg, ges)
+end
+
+function FloatingDictionaryPopup:onHoldPanText(_arg, ges)
+	if self.container and self.container.dimen and ges and ges.pos
+		and ges.pos:notIntersectWith(self.container.dimen) then
+		return false
+	end
+
+	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
+	if not box or not box.onHoldPanText then
+		return false
+	end
+	return box:onHoldPanText(_arg, ges)
+end
+
+function FloatingDictionaryPopup:onHoldReleaseText(_arg, ges)
+	if self.container and self.container.dimen and ges and ges.pos
+		and ges.pos:notIntersectWith(self.container.dimen) then
+		return false
+	end
+
+	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
+	if not box or not box.onHoldReleaseText then
+		return false
+	end
+
+	local selected_text
+	local ok = box:onHoldReleaseText(function(text)
+		selected_text = text
+	end, ges)
+
+	if selected_text and selected_text ~= "" and self.lookup_word_callback then
+		self.lookup_word_callback(selected_text)
+	end
+
+	return ok
+end
+
+function FloatingDictionaryPopup:onSwipeFollow(_arg, ges)
+	if not ges or not ges.direction then
+		return false
+	end
+
+	if ges.direction == "west" then
+		return self:onNextDictionary()
+	elseif ges.direction == "east" then
+		return self:onPrevDictionary()
+	elseif self.center_on_screen and (ges.direction == "north" or ges.direction == "south") then
+		-- Centered card: either vertical swipe direction dismisses it, since
+		-- there's no bottom/top edge it's anchored to.
+		return self:onClosePreview()
+	elseif ges.direction == (self.anchor_top and "north" or "south") then
+		-- Swipe away from wherever the card is currently anchored: down to
+		-- dismiss a bottom card, up to dismiss a top card.
+		return self:onClosePreview()
+	end
+
+	return false
+end
+
+return FloatingDictionaryPopup

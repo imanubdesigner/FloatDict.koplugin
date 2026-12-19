@@ -25,8 +25,8 @@ done
 
 if command -v luac5.1 >/dev/null 2>&1; then
     echo "=== syntax check (luac5.1)"
-    for f in "$PLUGIN"/*.lua; do
-        luac5.1 -p "$f"
+    for f in "$PLUGIN"/*.lua "$PLUGIN"/modules/*.lua; do
+        [ -f "$f" ] && luac5.1 -p "$f"
     done
     echo "OK"
 fi

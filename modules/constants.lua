@@ -1,0 +1,230 @@
+local Device = require("device")
+local Size = require("ui/size")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
+local Screen = Device.screen
+
+local Constants = {}
+
+-- Declared up-front so FloatingDictAnim.isEnabled() and settings share one key.
+Constants.SETTING_ANIMATIONS_ENABLED = "floatingdictionary_animations_enabled"
+
+-- UI constants ---------------------------------------------------------------
+
+Constants.UI_FONT_FACE = "Noto Sans"
+Constants.UI_FONT_SIZE = 20
+
+-- Default card height (fraction of screen height) and the selectable range
+-- exposed in the KOReader settings menu. The actual value in effect is
+-- read from SETTING_CARD_HEIGHT_RATIO via FloatingDictionary:getCardHeightRatio().
+Constants.PANEL_MAX_HEIGHT_RATIO = 0.38
+Constants.CARD_HEIGHT_RATIO_MIN = 0.20
+Constants.CARD_HEIGHT_RATIO_MAX = 0.70
+Constants.MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
+
+Constants.KOREADER_ICON_SIZE = Screen:scaleBySize(24)
+Constants.BUTTON_HEIGHT = Screen:scaleBySize(12)
+Constants.BUTTON_SEPARATOR_WIDTH = math.max(1, Screen:scaleBySize(1))
+
+-- CARD_RADIUS is still used directly by FloatingDictionaryButtonSettingsPopup
+-- (the footer button reorder/show-hide dialog), which is a separate KOReader
+-- settings-style surface, not part of the dictionary card itself, so it
+-- intentionally stays fixed regardless of which popup style is active.
+Constants.CARD_RADIUS = Screen:scaleBySize(14)
+
+-- Popup border thickness/darkness: user-configurable from the settings menu
+-- (same SpinWidget dialog KOReader itself uses for things like "Gray
+-- highlight opacity"), applied to every dictionary popup card (the main
+-- preview card and the footer button-settings card). Thickness is in
+-- pixels; darkness is 0.0 (white/invisible) - 1.0 (solid black), converted
+-- to a grayscale color via Blitbuffer.Color8 wherever the border is drawn.
+Constants.SETTING_POPUP_BORDER_THICKNESS = "floatingdictionary_popup_border_thickness"
+Constants.SETTING_POPUP_BORDER_DARKNESS = "floatingdictionary_popup_border_darkness"
+Constants.POPUP_BORDER_THICKNESS_DEFAULT = Size.border.thin
+Constants.POPUP_BORDER_THICKNESS_MIN = 0
+Constants.POPUP_BORDER_THICKNESS_MAX = 10
+Constants.POPUP_BORDER_DARKNESS_DEFAULT = 1.0 -- matches the previous fixed Blitbuffer.COLOR_DARK_GRAY look
+Constants.POPUP_BORDER_DARKNESS_MIN = 0.0
+Constants.POPUP_BORDER_DARKNESS_MAX = 1.0
+Constants.POPUP_BORDER_DARKNESS_STEP = 0.1
+
+-- Cascade breadcrumb: a thin strip glued to the top of the card, above the
+-- word/definition area, showing the trail of lookups that led to the one
+-- currently shown (e.g. "... -> Patas -> Pelo -> ADN -> Vivo -> Hidrocarburo").
+-- Its font size/spacing are now per-style (see POPUP_STYLE_LAYOUT); only the
+-- arrow/ellipsis glyphs themselves (not style-dependent) stay fixed here.
+Constants.BREADCRUMB_ARROW_TEXT = " \xE2\x86\x92 " -- " -> " (U+2192 RIGHTWARDS ARROW)
+Constants.BREADCRUMB_ELLIPSIS_TEXT = "..."
+-- Hard cap on how many cards a cascade session keeps stacked at once. Once a
+-- new lookup would exceed this, the oldest (bottom of the stack) card is
+-- dropped to make room, sliding the window forward -- this is what keeps an
+-- overeager chain of cross-references ("word -> word -> word -> ...") from
+-- growing without bound. The breadcrumb's leading "..." communicates that
+-- older steps exist even when they're no longer literally in the stack.
+Constants.CASCADE_MAX_DEPTH = 4
+Constants.ICON_SEARCH = "appbar.search"
+Constants.ICON_SETTINGS = "appbar.settings"
+Constants.ICON_PREVIOUS = "chevron.left"
+Constants.ICON_NEXT = "chevron.right"
+
+Constants.SETTING_ENABLED = "floatingdictionary_enabled"
+Constants.SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
+Constants.SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
+Constants.SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
+-- Per-action custom footer button labels. Only actions that render as a
+-- text-fallback button (see getActionIconSpec/getButtonInitial) are
+-- affected; an empty/unset entry means "use the default initial letter".
+Constants.SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
+-- Per-action custom SVG icon, chosen from floatingdictionary-images/. When
+-- set for an action, it takes priority over that action's custom text label
+-- (see getActionIconSpec/getActionCustomIcon below); when the referenced
+-- file is missing (e.g. deleted after being selected), the button falls
+-- back to the text label, then to the default initial letter, exactly as
+-- if no icon had ever been chosen.
+Constants.SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
+-- Name of the folder (inside the plugin's own directory) the user drops
+-- their own .svg files into for use as button icons.
+Constants.CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
+
+-- Persisted, user-defined display order for *installed dictionaries*
+-- (definitions, translations, synonyms, antonyms, etymology, conjugations,
+-- pronunciation, usage examples, thesauri, or any other kind KOReader can
+-- query). Stored as a plain array of dictionary display names (the same
+-- strings returned by getInstalledDictionaryNames/reported in result.dict),
+-- most-preferred first.
+Constants.SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
+Constants.SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
+-- Smart Highlight: when enabled, a 2+ word selection is silently turned into
+-- a plain KOReader highlight (no dictionary popup, no FloatingActionMenu,
+-- no dialog of any kind) instead of going through this plugin's normal
+-- phrase-selection flow. Off by default.
+Constants.SETTING_SMART_HIGHLIGHT_ENABLED = "floatingdictionary_smart_highlight_enabled"
+-- Small menu (FloatingActionMenu -- the compact "Highlight / Add Note / Save
+-- for review / ..." card shown next to a selection): its own on/off switch,
+-- independent from "Enable Floating Dictionary" (isPreviewEnabled).
+Constants.SETTING_SMALL_MENU_ENABLED = "floatingdictionary_small_menu_enabled"
+-- Popup text size (an absolute point size from the fixed POPUP_FONT_SIZES
+-- list), user-configurable from the settings menu.
+Constants.SETTING_POPUP_FONT_SIZE = "floatingdictionary_popup_font_size"
+-- Card height as a fraction of the screen height, user-configurable from the
+-- KOReader settings menu.
+Constants.SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
+-- Whether the dictionary popup hugs the selected word itself, or always
+-- anchors flush to the top/bottom screen edge regardless of where the
+-- selection is.
+Constants.SETTING_POPUP_POSITION_MODE = "floatingdictionary_popup_position_mode"
+Constants.POPUP_POSITION_NEAR_WORD = "near_word"
+Constants.POPUP_POSITION_SCREEN_EDGE = "screen_edge"
+Constants.VALID_POPUP_POSITION_MODES = {
+	[Constants.POPUP_POSITION_NEAR_WORD] = true,
+	[Constants.POPUP_POSITION_SCREEN_EDGE] = true,
+}
+-- Name (not path) of a font face the user picked from the settings menu to
+-- always use in the preview, overriding the book/global-CRE font detection
+-- done by getDocFontFamily(). nil/unset means "use the book's font" (default).
+Constants.SETTING_FONT_FAMILY = "floatingdictionary_font_family"
+
+-- FastDict: whether instant (in-process) lookups are enabled.
+Constants.SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
+
+-- Popup style keys -----------------------------------------------------------
+Constants.SETTING_POPUP_STYLE = "floatingdictionary_popup_style"
+Constants.POPUP_STYLE_CLASSIC = "classic"
+Constants.POPUP_STYLE_KOBO = "kobo"
+-- "Kindle": word on top, definition body, dictionary source citation last
+-- (italic, flush left, hairline rule above it).
+Constants.POPUP_STYLE_KINDLE = "kindle"
+Constants.POPUP_STYLE_DEFAULT = Constants.POPUP_STYLE_CLASSIC
+
+-- Popup text size: a fixed, user-chosen point size (not a delta off
+-- UI_FONT_SIZE).
+Constants.POPUP_FONT_SIZES = { 12, 16, 20, 22, 24, 26, 28, 30, 34, 38, 44 }
+Constants.POPUP_FONT_SIZE_DEFAULT = Constants.UI_FONT_SIZE
+
+-- Footer & small-menu action identifiers and registries ----------------------
+Constants.ACTION_HIGHLIGHT = "highlight"
+Constants.ACTION_SEARCH_BOOK = "search_book"
+Constants.ACTION_WIKIPEDIA = "wikipedia"
+Constants.ACTION_VOCABULARY = "vocabulary"
+Constants.ACTION_TRANSLATE = "translate"
+Constants.ACTION_NAV_PREV = "nav_prev"
+Constants.ACTION_NAV_NEXT = "nav_next"
+Constants.ACTION_EXTERNAL = "external_plugins"
+
+-- Order here is also the default order buttons are drawn in the footer
+-- (the user can reorder and hide them from the gear-icon settings popup).
+Constants.ACTIONS = {
+	{ id = Constants.ACTION_NAV_PREV, label = _("Previous result"), short_label = _("Prev"), kind = "nav_prev" },
+	{ id = Constants.ACTION_HIGHLIGHT, label = _("Highlight"), short_label = _("Highlight") },
+	{ id = Constants.ACTION_SEARCH_BOOK, label = _("Fulltext search"), short_label = _("Search") },
+	{ id = Constants.ACTION_WIKIPEDIA, label = _("Wikipedia"), short_label = _("Wiki") },
+	{ id = Constants.ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
+	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
+	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
+	{ id = Constants.ACTION_NAV_NEXT, label = _("Next result"), short_label = _("Next"), kind = "nav_next" },
+}
+
+Constants.ACTION_BY_ID = {}
+for _, action in ipairs(Constants.ACTIONS) do
+	Constants.ACTION_BY_ID[action.id] = action
+end
+
+Constants.SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
+Constants.SMALL_MENU_ACTIONS = {
+	{ id = Constants.SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note") },
+}
+
+Constants.SMALL_MENU_ACTION_BY_ID = {}
+for _, action in ipairs(Constants.SMALL_MENU_ACTIONS) do
+	Constants.SMALL_MENU_ACTION_BY_ID[action.id] = action
+end
+
+-- How much surrounding text to capture as "context" when the user saves a
+-- word for review.
+Constants.WORD_REVIEW_CONTEXT_MAX_CHARS = 300
+Constants.WORD_REVIEW_CONTEXT_SEARCH_WORDS = 40
+
+-- The small menu can show at most 5 buttons at once.
+Constants.SMALL_MENU_MAX_BUTTONS = 5
+Constants.SMALL_MENU_DEFAULT_BUTTONS = {
+	Constants.ACTION_HIGHLIGHT,
+	Constants.SMALL_MENU_ACTION_ADD_NOTE,
+	Constants.ACTION_VOCABULARY,
+}
+
+Constants.PLUGIN_ICON_EXTENSIONS = { ".svg", ".png" }
+Constants.PLUGIN_ICON_CANDIDATES = {
+	[Constants.ACTION_HIGHLIGHT] = { "highlight", "floatingdictionary.highlight" },
+	[Constants.ACTION_WIKIPEDIA] = { "wikipedia", "floatingdictionary.wikipedia" },
+	[Constants.ACTION_VOCABULARY] = { "vocabulary", "floatingdictionary.vocabulary" },
+	[Constants.ACTION_TRANSLATE] = { "translate", "floatingdictionary.translate" },
+}
+
+-- Where a "Save for review" action stores the word: this plugin's own Word
+-- Review history, the Vocabulary Builder plugin's database, or both.
+Constants.SETTING_SAVE_DESTINATION = "floatingdictionary_save_destination"
+Constants.SAVE_DESTINATION_WORD_REVIEW = "word_review"
+Constants.SAVE_DESTINATION_VOCAB_BUILDER = "vocab_builder"
+Constants.SAVE_DESTINATION_BOTH = "both"
+
+Constants.VALID_SAVE_DESTINATIONS = {
+	[Constants.SAVE_DESTINATION_WORD_REVIEW] = true,
+	[Constants.SAVE_DESTINATION_VOCAB_BUILDER] = true,
+	[Constants.SAVE_DESTINATION_BOTH] = true,
+}
+
+return Constants

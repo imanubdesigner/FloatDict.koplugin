@@ -1,0 +1,1362 @@
+local Device = require("device")
+local Blitbuffer = require("ffi/blitbuffer")
+local Font = require("ui/font")
+local Geom = require("ui/geometry")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local InputDialog = require("ui/widget/inputdialog")
+local LineWidget = require("ui/widget/linewidget")
+local T = require("ffi/util").template
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local lfs = require("libs/libkoreader-lfs")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
+local C = requireLocal("modules/constants")
+local U = requireLocal("modules/utils")
+local ButtonWidgets = requireLocal("modules/button_widgets")
+local PreviewButton = ButtonWidgets.PreviewButton
+local OverlayWidgets = requireLocal("modules/overlay_widgets")
+local FloatingDictionaryButtonSettingsPopup = OverlayWidgets.FloatingDictionaryButtonSettingsPopup
+local Screen = Device.screen
+
+local M = {}
+
+function M.attach(FloatingDictionary)
+
+function FloatingDictionary:getVisibleActionsSetting()
+	local saved = G_reader_settings:readSetting(C.SETTING_VISIBLE_ACTIONS)
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+	return saved
+end
+
+function FloatingDictionary:isActionVisible(action_id)
+	if action_id == C.ACTION_EXTERNAL then
+		return self:isShowExternalButtonsEnabled()
+	end
+	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+		return self:isExternalButtonVisible(action_id:sub(5))
+	end
+	local saved = self:getVisibleActionsSetting()
+	if saved[action_id] == nil then
+		return true -- shown by default
+	end
+	return saved[action_id] and true or false
+end
+
+function FloatingDictionary:setActionVisible(action_id, visible)
+	if action_id == C.ACTION_EXTERNAL then
+		self:setShowExternalButtonsEnabled(visible)
+		return
+	end
+	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+		return self:setExternalButtonVisible(action_id:sub(5), visible)
+	end
+	local saved = self:getVisibleActionsSetting()
+	saved[action_id] = visible and true or false
+	G_reader_settings:saveSetting(C.SETTING_VISIBLE_ACTIONS, saved)
+end
+
+-- Button Text for the small menu ONLY. Deliberately its own setting, separate
+-- from the "Buttons shown in preview" custom labels, so renaming a button in
+-- one place never changes the other.
+function FloatingDictionary:getSmallMenuCustomLabel(action_id)
+	local saved = G_reader_settings:readSetting("floatingdictionary_small_menu_custom_labels")
+	local label = type(saved) == "table" and saved[action_id] or nil
+	if type(label) ~= "string" then
+		return nil
+	end
+	label = U.trim(label)
+	if label == "" then
+		return nil
+	end
+	return label
+end
+
+function FloatingDictionary:setSmallMenuCustomLabel(action_id, new_label)
+	local saved = G_reader_settings:readSetting("floatingdictionary_small_menu_custom_labels")
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+	local trimmed = U.trim(new_label)
+	if trimmed == "" then
+		saved[action_id] = nil
+	else
+		saved[action_id] = trimmed
+	end
+	G_reader_settings:saveSetting("floatingdictionary_small_menu_custom_labels", saved)
+end
+
+function FloatingDictionary:getActionById(action_id)
+	local action = C.ACTION_BY_ID[action_id]
+	if action then
+		return action
+	end
+	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+		self:getExternalActions()
+		return self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil
+	end
+	-- Small selection-menu actions (ids "sm_*") live in their own registry
+	-- (SMALL_MENU_ACTION_BY_ID), separate from the footer's ACTION_BY_ID --
+	-- see the comment above SMALL_MENU_ACTIONS. Without this branch, every
+	-- caller that resolves a small-menu id through this same function
+	-- (showFloatingActionMenuForSelection, genSmallMenuButtonsMenu, ...)
+	-- always got nil back for "sm_*" ids, which made
+	-- showFloatingActionMenuForSelection build zero actions and refuse to
+	-- show the small menu at all, regardless of the user's settings.
+	local small_menu_action = C.SMALL_MENU_ACTION_BY_ID[action_id]
+	if small_menu_action then
+		return small_menu_action
+	end
+	return nil
+end
+
+-- Persisted footer button order. Falls back to the default ACTIONS order,
+-- and stays in sync with ACTIONS even if it changes between versions: any
+-- id missing from the saved order is appended, and any id no longer in
+-- ACTIONS (e.g. a removed action) is dropped.
+function FloatingDictionary:getActionOrderSetting()
+	local saved = G_reader_settings:readSetting(C.SETTING_ACTIONS_ORDER)
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+
+	-- Buttons registered by other plugins are dynamic actions (id "ext:<key>")
+	-- ordered together with the built-in ones. ACTION_EXTERNAL is only a
+	-- position anchor now: where it sat (default: just before "Next result",
+	-- or wherever an older saved order had it) is where newly discovered
+	-- external buttons are inserted the first time.
+	self:getExternalActions()
+	local ext_by_id = self._ext_actions_by_id or {}
+
+	local seen = {}
+	local order = {}
+	local ext_insert_pos
+	for _, action_id in ipairs(saved) do
+		if action_id == C.ACTION_EXTERNAL then
+			ext_insert_pos = ext_insert_pos or (#order + 1)
+		elseif (C.ACTION_BY_ID[action_id] or ext_by_id[action_id]) and not seen[action_id] then
+			seen[action_id] = true
+			table.insert(order, action_id)
+		end
+	end
+
+	for _, action in ipairs(C.ACTIONS) do
+		if action.id ~= C.ACTION_EXTERNAL and not seen[action.id] then
+			seen[action.id] = true
+			table.insert(order, action.id)
+		end
+	end
+
+	local pos = ext_insert_pos
+	if not pos then
+		pos = #order + 1
+		for i, id in ipairs(order) do
+			if id == C.ACTION_NAV_NEXT then
+				pos = i
+				break
+			end
+		end
+	end
+	for _, action in ipairs(self._ext_actions or {}) do
+		if not seen[action.id] then
+			seen[action.id] = true
+			table.insert(order, pos, action.id)
+			pos = pos + 1
+		end
+	end
+
+	return order
+end
+
+function FloatingDictionary:setActionOrderSetting(order)
+	G_reader_settings:saveSetting(C.SETTING_ACTIONS_ORDER, order)
+end
+
+-- ACTIONS reordered per the persisted user order (all actions, regardless
+-- of visibility; getVisibleActions filters that afterwards).
+function FloatingDictionary:getOrderedActions()
+	local order = self:getActionOrderSetting()
+	local ordered = {}
+	for _, action_id in ipairs(order) do
+		local action = self:getActionById(action_id)
+		if action then
+			table.insert(ordered, action)
+		end
+	end
+	return ordered
+end
+
+-- Swaps action_id with its neighbor in the given direction (-1 = up/earlier,
+-- 1 = down/later) and persists the new order. No-op at either end of the list.
+function FloatingDictionary:moveAction(action_id, direction)
+	local order = self:getActionOrderSetting()
+
+	local current_pos
+	for pos, id in ipairs(order) do
+		if id == action_id then
+			current_pos = pos
+			break
+		end
+	end
+	if not current_pos then
+		return
+	end
+
+	local target_pos = current_pos + direction
+	if target_pos < 1 or target_pos > #order then
+		return
+	end
+
+	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
+	self:setActionOrderSetting(order)
+end
+
+-- Small selection menu buttons ------------------------------------------------
+-- Which SMALL_MENU_ACTIONS entries the small "Highlight / Add Note" style
+-- menu shows, and in what order -- capped at SMALL_MENU_MAX_BUTTONS (5).
+-- Falls back to SMALL_MENU_DEFAULT_BUTTONS the first time (nothing saved yet)
+-- and, same as getActionOrderSetting above, silently drops any id no longer
+-- recognised and any id beyond the cap, so a saved setting can never produce
+-- more buttons than the menu is allowed to show.
+function FloatingDictionary:getSmallMenuButtonIds()
+	local saved = G_reader_settings:readSetting(C.SETTING_SMALL_MENU_BUTTONS)
+	local order = {}
+	local seen = {}
+	if type(saved) == "table" then
+		for _, id in ipairs(saved) do
+			if self:getActionById(id) and not seen[id] and #order < C.SMALL_MENU_MAX_BUTTONS then
+				seen[id] = true
+				table.insert(order, id)
+			end
+		end
+	end
+
+	if #order == 0 then
+		for _, id in ipairs(C.SMALL_MENU_DEFAULT_BUTTONS) do
+			if #order >= C.SMALL_MENU_MAX_BUTTONS then
+				break
+			end
+			if self:getActionById(id) and not seen[id] then
+				seen[id] = true
+				table.insert(order, id)
+			end
+		end
+	end
+
+	-- Hard cap: never return more than SMALL_MENU_MAX_BUTTONS, regardless of
+	-- what's saved or how many sources contribute.
+	while #order > C.SMALL_MENU_MAX_BUTTONS do
+		table.remove(order)
+	end
+
+	return order
+end
+
+function FloatingDictionary:setSmallMenuButtonIds(order)
+	G_reader_settings:saveSetting(C.SETTING_SMALL_MENU_BUTTONS, order)
+end
+
+function FloatingDictionary:isSmallMenuButtonEnabled(action_id)
+	for _, id in ipairs(self:getSmallMenuButtonIds()) do
+		if id == action_id then
+			return true
+		end
+	end
+	return false
+end
+
+-- Enables/disables one action, appending newly-enabled ones to the end of
+-- the current order. Refuses to enable a button beyond SMALL_MENU_MAX_BUTTONS
+-- (returns false plus a user-facing message) rather than silently dropping
+-- one of the existing ones -- the user must free up a slot first.
+function FloatingDictionary:toggleSmallMenuButton(action_id)
+	local order = self:getSmallMenuButtonIds()
+
+	for pos, id in ipairs(order) do
+		if id == action_id then
+			table.remove(order, pos)
+			self:setSmallMenuButtonIds(order)
+			return true
+		end
+	end
+
+	if #order >= C.SMALL_MENU_MAX_BUTTONS then
+		return false, T(_("Maximum of %1 buttons. Remove one first."), C.SMALL_MENU_MAX_BUTTONS)
+	end
+
+	table.insert(order, action_id)
+	self:setSmallMenuButtonIds(order)
+	return true
+end
+
+function FloatingDictionary:moveSmallMenuButton(action_id, direction)
+	local order = self:getSmallMenuButtonIds()
+
+	local current_pos
+	for pos, id in ipairs(order) do
+		if id == action_id then
+			current_pos = pos
+			break
+		end
+	end
+	if not current_pos then
+		return
+	end
+
+	local target_pos = current_pos + direction
+	if target_pos < 1 or target_pos > #order then
+		return
+	end
+
+	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
+	self:setSmallMenuButtonIds(order)
+end
+
+-- Settings submenu for the small selection menu: a checkbox row per
+-- candidate action (toggle show/hide, capped at SMALL_MENU_MAX_BUTTONS) plus,
+-- for every currently-enabled one, a small "Move up / Move down / Remove"
+-- submenu to set its order -- mirrors the existing "Buttons shown in preview"
+-- UX (genVisibleActionsMenu) but simplified, since there's no icon config and
+-- no unlimited footer to manage here, only up to 5 plain-text buttons.
+--
+-- Candidate list is built by combining THREE sources (see issue #7/#8):
+--   1. The plain text buttons from ACTIONS (no `kind`) -- the exact same
+--      entries "Buttons shown in preview" governs, reusing their ids.
+--   2. The small menu's own SMALL_MENU_ACTIONS (Add Note), which has no
+--      footer equivalent. It is listed together with the text buttons
+--      (no separate heading of its own).
+--   3. Every button registered by other dictionary plugins, via the exact
+--      same source "Other plugins" (getExternalActions) already uses --
+--      no second parallel detection path.
+-- Candidates are labelled by source so the user can tell at a glance which
+-- is which, and no id is ever listed twice even if it appears in more than
+-- one source (deduplication is by id).
+function FloatingDictionary:genSmallMenuButtonsMenu()
+	local items = {}
+
+	table.insert(items, {
+		text = T(_("Choose up to %1 buttons for the small selection menu, and set their order."), C.SMALL_MENU_MAX_BUTTONS),
+		enabled = false,
+		separator = true,
+	})
+
+	-- Built every time the menu is shown, so newly installed plugin buttons
+	-- or changed visibility are picked up without a restart.
+	local function build_candidates()
+		local candidates = {}
+		local seen = {}
+
+		for __, action in ipairs(C.ACTIONS) do
+			if not action.kind and not seen[action.id] then
+				seen[action.id] = true
+				table.insert(candidates, {
+					id = action.id, label = action.label, source = _("Text buttons"),
+				})
+			end
+		end
+
+		for __, action in ipairs(C.SMALL_MENU_ACTIONS) do
+			if not seen[action.id] then
+				seen[action.id] = true
+				table.insert(candidates, {
+					id = action.id, label = action.label, source = _("Text buttons"),
+				})
+			end
+		end
+
+		self:getExternalActions()
+		for __, action in ipairs(self._ext_actions or {}) do
+			if not seen[action.id] then
+				seen[action.id] = true
+				table.insert(candidates, {
+					id = action.id, label = action.label, source = _("Other plugins"),
+					external = true,
+				})
+			end
+		end
+
+		return candidates
+	end
+
+	local enabled_order = self:getSmallMenuButtonIds()
+	for pos, action_id in ipairs(enabled_order) do
+		local action = self:getActionById(action_id)
+		table.insert(items, {
+			text_func = function()
+				return T("%1. %2", pos, action and action.label or action_id)
+			end,
+			keep_menu_open = true,
+			sub_item_table_func = function()
+				local current_order = self:getSmallMenuButtonIds()
+				local current_pos
+				for p, id in ipairs(current_order) do
+					if id == action_id then
+						current_pos = p
+						break
+					end
+				end
+				return {
+					{
+						text = _("Move up"),
+						enabled_func = function()
+							return current_pos and current_pos > 1
+						end,
+						keep_menu_open = true,
+						callback = function(touchmenu_instance)
+							self:moveSmallMenuButton(action_id, -1)
+							if touchmenu_instance then
+								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
+								touchmenu_instance:updateItems()
+							end
+						end,
+					},
+					{
+						text = _("Move down"),
+						enabled_func = function()
+							return current_pos and current_pos < #current_order
+						end,
+						keep_menu_open = true,
+						callback = function(touchmenu_instance)
+							self:moveSmallMenuButton(action_id, 1)
+							if touchmenu_instance then
+								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
+								touchmenu_instance:updateItems()
+							end
+						end,
+					},
+					{
+						text = _("Remove from small menu"),
+						keep_menu_open = true,
+						callback = function(touchmenu_instance)
+							self:toggleSmallMenuButton(action_id)
+							if touchmenu_instance then
+								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
+								touchmenu_instance:updateItems()
+							end
+						end,
+					},
+				}
+			end,
+		})
+	end
+
+	table.insert(items, {
+		text = _("Available buttons"),
+		enabled = false,
+		separator = true,
+	})
+
+	local current_source = nil
+	for __, candidate in ipairs(build_candidates()) do
+		-- Only "Other plugins" gets a heading; the plain text buttons are
+		-- listed directly, without any title of their own.
+		if candidate.source ~= current_source then
+			current_source = candidate.source
+			if candidate.external then
+				table.insert(items, {
+					text = candidate.source,
+					enabled = false,
+				})
+			end
+		end
+		table.insert(items, {
+			text = candidate.label,
+			checked_func = function()
+				return self:isSmallMenuButtonEnabled(candidate.id)
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				local ok, err = self:toggleSmallMenuButton(candidate.id)
+				if not ok and err then
+					self:notify(err)
+				end
+				if touchmenu_instance then
+					touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
+					touchmenu_instance:updateItems()
+				end
+			end,
+		})
+
+		-- Every button coming from another plugin gets its own Button Text
+		-- right under it: the text rendered on that button in the small menu
+		-- (and wherever else the button shows a text label). Purely visual --
+		-- the button's id/key and the action it runs are never touched.
+		if candidate.external then
+			table.insert(items, {
+				text_func = function()
+					local custom = self:getSmallMenuCustomLabel(candidate.id)
+					return T(_("    Button Text: %1"), custom or candidate.label)
+				end,
+				keep_menu_open = true,
+				callback = function(touchmenu_instance)
+					self:showActionCustomLabelDialog(candidate.id, touchmenu_instance, self.genSmallMenuButtonsMenu, {
+						description = _("Text shown on this button. Leave blank to use the plugin's own name."),
+						input_hint = candidate.label,
+						get = function(id) return self:getSmallMenuCustomLabel(id) end,
+						set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
+					})
+				end,
+			})
+		end
+	end
+
+	return items
+end
+
+-- Custom footer button labels ------------------------------------------------
+-- Lets the user replace the single-letter fallback text of a footer button
+-- (e.g. "H" for Highlight) with their own short text of choice. Purely
+-- cosmetic: it only changes what getActionIconSpec renders as the button's
+-- text-fallback label, never the action itself, its icon (when a plugin
+-- icon file is present, that still wins over any text label, exactly as
+-- before), its visibility, or its order. Stored as {action_id -> string},
+-- trimmed on save; an empty/whitespace-only value is treated as "not set"
+-- so the button reverts to the default initial letter, matching the
+-- "leave blank or reset to restore default" behavior asked for.
+function FloatingDictionary:getActionCustomLabelsSetting()
+	local saved = G_reader_settings:readSetting(C.SETTING_ACTION_CUSTOM_LABELS)
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+	return saved
+end
+
+-- Returns the user's custom label for action_id, or nil if none is set (in
+-- which case callers should fall back to the default initial letter).
+function FloatingDictionary:getActionCustomLabel(action_id)
+	local saved = self:getActionCustomLabelsSetting()
+	local label = saved[action_id]
+	if type(label) ~= "string" then
+		return nil
+	end
+	label = U.trim(label)
+	if label == "" then
+		return nil
+	end
+	return label
+end
+
+-- Saves (or clears, when new_label is empty/nil) the custom label for
+-- action_id.
+function FloatingDictionary:setActionCustomLabel(action_id, new_label)
+	local saved = self:getActionCustomLabelsSetting()
+	local trimmed = U.trim(new_label)
+	if trimmed == "" then
+		saved[action_id] = nil
+	else
+		saved[action_id] = trimmed
+	end
+	G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_LABELS, saved)
+end
+
+-- The text actually shown on a text-fallback footer button: the user's
+-- custom label when set, otherwise the default single-letter initial.
+function FloatingDictionary:getActionButtonLabel(action)
+	if not action then
+		return "?"
+	end
+	local custom = self:getActionCustomLabel(action.id)
+	if custom then
+		return custom
+	end
+	return U.getButtonInitial(action.short_label or action.label)
+end
+
+-- Custom footer button SVG icons ---------------------------------------------
+-- Lets the user pick a .svg file from floatingdictionary-images/ (a folder
+-- living directly inside the plugin's own install directory, alongside
+-- main.lua) to use as a button's icon instead of a text label. Selecting an
+-- icon does not erase any custom text the user previously typed for that
+-- button (see showActionCustomLabelDialog) -- it simply takes priority over
+-- it while set (getActionIconSpec below), exactly the same relationship the
+-- plugin's own bundled icons/ already had with text labels. Clearing the
+-- icon (via "None (use text)") reveals that text label again unchanged.
+function FloatingDictionary:getCustomIconsDir()
+	if not self.path or self.path == "" then
+		return nil
+	end
+	return self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME
+end
+
+-- Scans floatingdictionary-images/ for .svg files and returns their plain
+-- filenames (no path, no extension needed by the user), sorted
+-- alphabetically, so the picker menu below never requires typing a
+-- filename or path by hand. Missing/unreadable directory simply yields an
+-- empty list rather than erroring.
+function FloatingDictionary:getAvailableCustomIcons()
+	local dir = self:getCustomIconsDir()
+	local names = {}
+	if not dir then
+		return names
+	end
+
+	local ok, iter, dir_obj = pcall(lfs.dir, dir)
+	if not ok then
+		return names
+	end
+
+	for entry in iter, dir_obj do
+		if entry ~= "." and entry ~= ".." then
+			local fullpath = dir .. "/" .. entry
+			local attr = lfs.attributes(fullpath)
+			if attr and attr.mode == "file" and entry:lower():match("%.svg$") then
+				table.insert(names, entry)
+			end
+		end
+	end
+
+	table.sort(names, function(a, b)
+		return a:lower() < b:lower()
+	end)
+	return names
+end
+
+function FloatingDictionary:getActionCustomIconsSetting()
+	local saved = G_reader_settings:readSetting(C.SETTING_ACTION_CUSTOM_ICONS)
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+	return saved
+end
+
+-- Returns the full path to action_id's chosen icon file, or nil if none is
+-- set *or* the previously chosen file no longer exists on disk -- the
+-- caller (getActionIconSpec) treats both cases identically, which is what
+-- gives the "deleted file -> automatically falls back" behavior asked for.
+-- Deliberately does not delete the now-dangling setting entry here: if the
+-- file reappears later (e.g. restored from a backup), the plugin picks it
+-- back up automatically with no extra step from the user.
+function FloatingDictionary:getActionCustomIcon(action_id)
+	local saved = self:getActionCustomIconsSetting()
+	local filename = saved[action_id]
+	if type(filename) ~= "string" or filename == "" then
+		return nil
+	end
+
+	local dir = self:getCustomIconsDir()
+	if not dir then
+		return nil
+	end
+
+	local fullpath = dir .. "/" .. filename
+	if not U.fileExists(fullpath) then
+		return nil
+	end
+	return fullpath
+end
+
+-- Saves (or clears, when filename is empty/nil) the chosen icon filename
+-- for action_id. Only the bare filename is stored (never a full path), so
+-- the plugin can be moved/reinstalled to a different directory without
+-- breaking the setting.
+function FloatingDictionary:setActionCustomIcon(action_id, filename)
+	local saved = self:getActionCustomIconsSetting()
+	if type(filename) == "string" and filename ~= "" then
+		saved[action_id] = filename
+	else
+		saved[action_id] = nil
+	end
+	G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+end
+
+-- Ordered list of actions that should currently render as footer buttons.
+-- Driven solely by the user's individually configured visibility/order
+-- (the previous Display mode overrides have been removed entirely):
+--   * A text button hidden via isActionVisible() is never inserted here, so
+--     it never reaches makeButtons() and is never rendered (not dimmed,
+--     not grayed, not a placeholder -- simply absent).
+--   * External buttons always follow both the group switch and their own
+--     per-button visibility.
+function FloatingDictionary:getVisibleActions()
+	local visible = {}
+	for _, action in ipairs(self:getOrderedActions()) do
+		if action.kind == "external_button" then
+			if self:isShowExternalButtonsEnabled() and self:isActionVisible(action.id) then
+				table.insert(visible, action)
+			end
+		else
+			-- "Buttons shown in preview" (Shown/Hidden) is the single source
+			-- of truth for which buttons render in the floating dictionary
+			-- footer: a Hidden button is never inserted here, so it never
+			-- reaches makeButtons() and is never rendered (not dimmed,
+			-- not grayed, not a placeholder -- simply absent).
+			if self:isActionVisible(action.id) then
+				table.insert(visible, action)
+			end
+		end
+	end
+	return visible
+end
+
+function FloatingDictionary:getPluginIconFile(action_id)
+	self.plugin_icon_cache = self.plugin_icon_cache or {}
+	if self.plugin_icon_cache[action_id] ~= nil then
+		return self.plugin_icon_cache[action_id] or nil
+	end
+
+	local candidates = C.PLUGIN_ICON_CANDIDATES[action_id]
+	if not candidates or not self.path or self.path == "" then
+		self.plugin_icon_cache[action_id] = false
+		return nil
+	end
+
+	local icons_dir = self.path .. "/icons"
+	for _, basename in ipairs(candidates) do
+		for _, ext in ipairs(C.PLUGIN_ICON_EXTENSIONS) do
+			local path = icons_dir .. "/" .. basename .. ext
+			if U.fileExists(path) then
+				self.plugin_icon_cache[action_id] = path
+				return path
+			end
+		end
+	end
+
+	self.plugin_icon_cache[action_id] = false
+	return nil
+end
+
+-- Icon (or text-fallback) spec for a single footer button. Priority order:
+-- 1. User-chosen custom SVG icon (floatingdictionary-images/), if set and
+--    the file still exists.
+-- 2. This plugin's own bundled icon (icons/), if present for this action.
+-- 3. Text label -- the user's custom text if set, otherwise the default
+--    single-letter initial.
+-- A custom icon whose file has since been deleted is treated as "not set"
+-- by getActionCustomIcon, so step 3 (not a blank/broken button) is what the
+-- user sees in that case. Every action in ACTIONS goes through this same
+-- three-step chain -- none is hardcoded to a fixed icon/text anymore, so
+-- every button is equally customizable via "Buttons shown in preview".
+function FloatingDictionary:getActionIconSpec(action_id)
+	local action = self:getActionById(action_id)
+	if not action then
+		return { icon = C.ICON_SEARCH }
+	end
+
+	local custom_icon = self:getActionCustomIcon(action_id)
+	if custom_icon then
+		return { icon_file = custom_icon }
+	end
+
+	local plugin_icon = self:getPluginIconFile(action_id)
+	if plugin_icon then
+		return { icon_file = plugin_icon }
+	end
+
+	-- Fallback intentionally uses gettext labels from KOReader's catalog,
+	-- unless the user has set their own custom text for this button (see
+	-- getActionButtonLabel). Reduced to a single capitalized initial by
+	-- default so it always fits the button instead of being cut off; a
+	-- custom label is shown as-is, and makeButtons() sizes the button to
+	-- the label's own natural width so even a long custom label renders
+	-- in full instead of being truncated.
+	return { text = self:getActionButtonLabel(action) }
+end
+
+-- Same pattern as genDictionaryOrderMenu: tap a row (radio) to select a
+-- button, then "Move up"/"Move down" reorders it. Visibility keeps its own
+-- explicit checkbox-style row (independent of selection) so hiding/showing
+-- a button doesn't require selecting it first. Every callback rebuilds
+-- touchmenu_instance.item_table from a fresh call to this function before
+-- calling updateItems() -- calling updateItems() alone would repaint the
+-- same stale closures (captured over the old order) without moving
+-- anything, exactly like the earlier dictionary-order bug.
+function FloatingDictionary:genVisibleActionsMenu()
+	local orderable = {}
+	for _, action in ipairs(self:getOrderedActions()) do
+		-- "Buttons shown in preview" governs *text* buttons only (Highlight,
+		-- Wikipedia, Translate, Search, Save for review, ...). Anything with
+		-- a "kind" is an icon-type entry -- the nav arrows, the
+		-- external-plugins group marker, or an individual other-plugin
+		-- button -- and belongs to its own dedicated control instead (nav
+		-- arrows are not user-toggled here; other-plugin buttons live in
+		-- "Other plugins", see genOtherPluginsMenu).
+		--
+		-- This is a deliberate guarantee of issue #3: the "Buttons shown in
+		-- preview" list must never include button icons.
+		if not action.kind then
+			table.insert(orderable, action)
+		end
+	end
+
+	if #orderable == 0 then
+		return {
+			{
+				text = _("No buttons available."),
+				enabled = false,
+			},
+		}
+	end
+
+	self._action_order_selected = self._action_order_selected or orderable[1].id
+	local selected_still_present = false
+	for _, action in ipairs(orderable) do
+		if action.id == self._action_order_selected then
+			selected_still_present = true
+			break
+		end
+	end
+	if not selected_still_present then
+		self._action_order_selected = orderable[1].id
+	end
+
+	local function refresh(touchmenu_instance)
+		if not touchmenu_instance then
+			return
+		end
+		touchmenu_instance.item_table = self:genVisibleActionsMenu()
+		touchmenu_instance:updateItems()
+	end
+
+	local items = {}
+
+	table.insert(items, {
+		text = _("Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."),
+		enabled = false,
+		separator = true,
+	})
+
+	table.insert(items, {
+		text_func = function()
+			local action = self:getActionById(self._action_order_selected)
+			return T(_("Move up: %1"), action and action.label or self._action_order_selected)
+		end,
+		keep_menu_open = true,
+		callback = function(touchmenu_instance)
+			self:moveAction(self._action_order_selected, -1)
+			refresh(touchmenu_instance)
+		end,
+	})
+	table.insert(items, {
+		text_func = function()
+			local action = self:getActionById(self._action_order_selected)
+			return T(_("Move down: %1"), action and action.label or self._action_order_selected)
+		end,
+		keep_menu_open = true,
+		callback = function(touchmenu_instance)
+			self:moveAction(self._action_order_selected, 1)
+			refresh(touchmenu_instance)
+		end,
+	})
+	table.insert(items, {
+		text_func = function()
+			local action = self:getActionById(self._action_order_selected)
+			local visible = self:isActionVisible(self._action_order_selected)
+			return T(visible and _("Hide: %1") or _("Show: %1"), action and action.label or self._action_order_selected)
+		end,
+		keep_menu_open = true,
+		callback = function(touchmenu_instance)
+			self:setActionVisible(self._action_order_selected, not self:isActionVisible(self._action_order_selected))
+			refresh(touchmenu_instance)
+		end,
+	})
+	table.insert(items, {
+		text_func = function()
+			local action = self:getActionById(self._action_order_selected)
+			local custom = self:getActionCustomLabel(self._action_order_selected)
+			local current = custom or (action and U.getButtonInitial(action.short_label or action.label)) or "?"
+			return T(_("Button text: %1 (currently \"%2\")"),
+				action and action.label or self._action_order_selected, current)
+		end,
+		keep_menu_open = true,
+		callback = function(touchmenu_instance)
+			self:showActionCustomLabelDialog(self._action_order_selected, touchmenu_instance)
+		end,
+	})
+	table.insert(items, {
+		text_func = function()
+			local action = self:getActionById(self._action_order_selected)
+			local icon_path = self:getActionCustomIcon(self._action_order_selected)
+			local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
+			return T(_("Button icon: %1 (currently: %2)"),
+				action and action.label or self._action_order_selected, current)
+		end,
+		separator = true,
+		keep_menu_open = true,
+		sub_item_table_func = function()
+			return self:genActionCustomIconMenu(self._action_order_selected)
+		end,
+	})
+
+	for pos, action in ipairs(orderable) do
+		local action_id = action.id
+		table.insert(items, {
+			text_func = function()
+				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
+				return T("%1. %2 (%3)", pos, action.label, visibility)
+			end,
+			radio = true,
+			checked_func = function()
+				return self._action_order_selected == action_id
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self._action_order_selected = action_id
+				refresh(touchmenu_instance)
+			end,
+		})
+	end
+
+	return items
+end
+
+-- Small text-input dialog for setting (or clearing) one footer button's
+-- custom label. Reuses the same InputDialog pattern as the other numeric
+-- dialogs above (showCardHeightDialog, etc.), just with a plain text field
+-- instead of input_type = "number". Leaving the field blank and saving
+-- clears the custom label, which makes the button fall back to its default
+-- initial letter -- exactly the "leave empty to reset" behavior asked for.
+-- A separate "Reset to default" button is also offered for a one-tap clear
+-- without having to manually empty the field first.
+function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_instance, refresh_menu_func, opts)
+	local action = self:getActionById(action_id)
+	if not action then
+		return
+	end
+	opts = opts or {}
+
+	refresh_menu_func = refresh_menu_func or self.genVisibleActionsMenu
+
+	local get_label = opts.get or function(id) return self:getActionCustomLabel(id) end
+	local set_label = opts.set or function(id, text) self:setActionCustomLabel(id, text) end
+	local current = get_label(action_id)
+
+	local dialog
+	dialog = InputDialog:new{
+		title = T(_("Button text: %1"), action.label),
+		description = opts.description
+			or _("Text shown on this button in the popup. Leave blank to use the default single-letter icon."),
+		input = current or "",
+		input_hint = opts.input_hint or U.getButtonInitial(action.short_label or action.label),
+		buttons = {
+			{
+				{
+					text = _("Cancel"),
+					id = "close",
+					callback = function()
+						UIManager:close(dialog)
+					end,
+				},
+				{
+					text = _("Reset to default"),
+					callback = function()
+						set_label(action_id, nil)
+						UIManager:close(dialog)
+						if touchmenu_instance then
+							touchmenu_instance.item_table = refresh_menu_func(self)
+							touchmenu_instance:updateItems()
+						end
+					end,
+				},
+				{
+					text = _("Save"),
+					is_enter_default = true,
+					callback = function()
+						local input_text = dialog:getInputText()
+						set_label(action_id, input_text)
+						UIManager:close(dialog)
+						if touchmenu_instance then
+							touchmenu_instance.item_table = refresh_menu_func(self)
+							touchmenu_instance:updateItems()
+						end
+					end,
+				},
+			},
+		},
+	}
+	UIManager:show(dialog)
+	dialog:onShowKeyboard()
+end
+
+-- Radio-button submenu for picking a button's icon: "None (use text)" at
+-- the top, then one entry per .svg file found in floatingdictionary-images/
+-- (scanned fresh every time the submenu opens, so a file dropped in or
+-- removed since the menu was last opened is picked up immediately, no
+-- restart needed). The user never types a filename or path -- they just tap
+-- the icon they want from the list, exactly like picking a font from
+-- "Preview font" (genFontFamilyMenu) above.
+function FloatingDictionary:genActionCustomIconMenu(action_id)
+	local items = {}
+
+	table.insert(items, {
+		text = _("None (use text)"),
+		radio = true,
+		checked_func = function()
+			return self:getActionCustomIcon(action_id) == nil
+		end,
+		callback = function()
+			self:setActionCustomIcon(action_id, nil)
+		end,
+	})
+
+	local dir = self:getCustomIconsDir()
+	local icons = self:getAvailableCustomIcons()
+
+	if #icons == 0 then
+		table.insert(items, {
+			text = dir
+				and T(_("No .svg files found in %1"), C.CUSTOM_ICONS_DIR_NAME)
+				or _("Plugin folder not found."),
+			enabled = false,
+		})
+		return items
+	end
+
+	for _, filename in ipairs(icons) do
+		local fullpath = dir .. "/" .. filename
+		table.insert(items, {
+			text = filename,
+			radio = true,
+			checked_func = function()
+				return self:getActionCustomIcon(action_id) == fullpath
+			end,
+			callback = function()
+				self:setActionCustomIcon(action_id, filename)
+			end,
+		})
+	end
+
+	items.max_per_page = 8
+	return items
+end
+
+-- Centered popup opened from the gear button next to the word: one row per
+-- footer button, showing its compact letter, its full name, and an explicit
+-- checkbox (checked = shown, empty = hidden), plus its own ↑/↓ chips to
+-- reorder it. The whole popup is rebuilt after every tap so the checkbox and
+-- arrows immediately reflect the new state. Reuses the same persisted
+-- settings as the plugin submenu (genVisibleActionsMenu).
+function FloatingDictionary:showButtonSettingsMenu(on_close)
+	self._ext_actions = nil
+	local CHECKBOX_ON = "☑"
+	local CHECKBOX_OFF = "☐"
+	local RADIO_ON = "●"
+	local RADIO_OFF = "○"
+	local ROW_HEIGHT = Screen:scaleBySize(50)
+	local ARROW_WIDTH = Screen:scaleBySize(50)
+	-- Narrower than ARROW_WIDTH since "<<"/">>" is a shorter label than the
+	-- ‹›-style icon chips; keeps the page-number label from getting too
+	-- cramped in between all four pager chips.
+	local JUMP_WIDTH = Screen:scaleBySize(38)
+	local POPUP_WIDTH = math.floor(Screen:getWidth() * 0.82)
+	local TAB_WIDTH = math.floor(POPUP_WIDTH / 2)
+	local row_face = Font:getFace("cfont", C.UI_FONT_SIZE)
+	local popup
+
+	-- Which of the two tabs is currently shown. Persists only for the
+	-- lifetime of this popup (not saved), so it always opens on "buttons".
+	local current_tab = "buttons"
+	-- Current page within the Font tab's list (reset to 1 every time the
+	-- Font tab is entered). Paginated, rather than scrollable, so the
+	-- popup's box is always exactly the same size as the Buttons tab.
+	local font_page = 1
+
+	local function closePopup()
+		if popup then
+			pcall(function()
+				UIManager:close(popup)
+			end)
+			popup = nil
+		end
+	end
+
+	local function makeChip(text, width, callback, align, bold, disabled)
+		return PreviewButton:new({
+			text = text,
+			face = row_face,
+			width = width,
+			height = ROW_HEIGHT,
+			align = align or "center",
+			callback = callback,
+			bold = bold,
+			disabled = disabled,
+		})
+	end
+
+	local function makeIconChip(icon, width, callback)
+		return PreviewButton:new({
+			icon = icon,
+			width = width,
+			height = ROW_HEIGHT,
+			icon_width = C.KOREADER_ICON_SIZE,
+			icon_height = C.KOREADER_ICON_SIZE,
+			callback = callback,
+		})
+	end
+
+	local function makeSeparatorLine()
+		return LineWidget:new({
+			background = Blitbuffer.COLOR_LIGHT_GRAY,
+			dimen = Geom:new({ w = POPUP_WIDTH, h = C.BUTTON_SEPARATOR_WIDTH }),
+		})
+	end
+
+	local function makeBlankRow()
+		return HorizontalGroup:new({ makeChip("", POPUP_WIDTH, nil, "left") })
+	end
+
+	-- Number of rows the Buttons tab shows (fixed for a given install: all
+	-- actions plus the two nav arrows and the external-plugins group).
+	-- Used as the Font tab's page size too, so both tabs always render the
+	-- exact same box size.
+	local function getButtonsTabRowCount()
+		local ordered_actions = self:getOrderedActions()
+		return #ordered_actions
+	end
+
+	local rebuild -- forward declaration, referenced by row callbacks below
+
+	-- Header ("Floating Dictionary buttons" + close) plus the two-tab bar
+	-- used by both tabs' content.
+	local function buildHeaderRows()
+		local rows = {}
+
+		table.insert(rows, HorizontalGroup:new({
+			makeChip(_("Floating Dictionary settings"), POPUP_WIDTH - ARROW_WIDTH, nil, "left"),
+			makeChip("✕", ARROW_WIDTH, function()
+				popup:onClose()
+			end),
+		}))
+		table.insert(rows, makeSeparatorLine())
+
+		-- Active tab is marked with a bullet and bold text; tapping either
+		-- tab (even the active one) just re-renders that tab's content.
+		local buttons_label = (current_tab == "buttons" and "● " or "") .. _("Buttons")
+		local font_label = (current_tab == "font" and "● " or "") .. _("Font")
+		table.insert(rows, HorizontalGroup:new({
+			makeChip(buttons_label, TAB_WIDTH, function()
+				current_tab = "buttons"
+				rebuild()
+			end, "center", current_tab == "buttons"),
+			makeChip(font_label, POPUP_WIDTH - TAB_WIDTH, function()
+				if current_tab ~= "font" then
+					font_page = 1
+				end
+				current_tab = "font"
+				rebuild()
+			end, "center", current_tab == "font"),
+		}))
+		table.insert(rows, makeSeparatorLine())
+
+		return rows
+	end
+
+	local function buildButtonRows()
+		local rows = {}
+
+		local ordered_actions = self:getOrderedActions()
+		local visible_ids = {}
+		for _, action in ipairs(ordered_actions) do
+			table.insert(visible_ids, action.id)
+		end
+
+		for list_pos, action_id in ipairs(visible_ids) do
+			local action = self:getActionById(action_id)
+			local initial = self:getActionButtonLabel(action)
+			local is_first = list_pos == 1
+			local is_last = list_pos == #visible_ids
+			local arrow_count = (is_first and 0 or 1) + (is_last and 0 or 1)
+
+			local row_widgets = {}
+
+			local checkbox = self:isActionVisible(action.id) and CHECKBOX_ON or CHECKBOX_OFF
+			table.insert(row_widgets, makeChip(
+				string.format("%s  %s  %s", checkbox, initial, action.label),
+				POPUP_WIDTH - arrow_count * ARROW_WIDTH,
+				function()
+					self:setActionVisible(action.id, not self:isActionVisible(action.id))
+					rebuild()
+				end,
+				"left"
+			))
+
+			-- ↑ and ↓ are two separate tappable chips (not one shared zone),
+			-- so either can be pressed on its own, and they always sit at
+			-- the right edge of the row. Whichever direction has nowhere
+			-- left to go is simply left out.
+			if not is_first then
+				table.insert(row_widgets, makeChip("↑", ARROW_WIDTH, function()
+					self:moveAction(action.id, -1)
+					rebuild()
+				end))
+			end
+			if not is_last then
+				table.insert(row_widgets, makeChip("↓", ARROW_WIDTH, function()
+					self:moveAction(action.id, 1)
+					rebuild()
+				end))
+			end
+
+			table.insert(rows, HorizontalGroup:new(row_widgets))
+			table.insert(rows, makeSeparatorLine())
+		end
+
+		return rows
+	end
+
+	-- Reuses genFontFamilyMenu()'s items (built for the native KOReader
+	-- menu) so the font list logic only lives in one place; here we just
+	-- render each item as a full-width tappable row instead. Paginated to
+	-- exactly getButtonsTabRowCount() rows per page (blank rows pad out a
+	-- short last page), so this tab is always the same box size as Buttons.
+	-- Shared by buildFontRows() and the swipe handler so both agree on how
+	-- many pages the Font tab currently has.
+	local function getFontTotalPages()
+		local per_page = math.max(1, getButtonsTabRowCount())
+		local count = #self:genFontFamilyMenu()
+		return math.max(1, math.ceil(count / per_page))
+	end
+
+	local function buildFontRows()
+		local rows = {}
+		local font_items = self:genFontFamilyMenu()
+		local per_page = math.max(1, getButtonsTabRowCount())
+		local total_pages = getFontTotalPages()
+		if font_page > total_pages then
+			font_page = total_pages
+		end
+
+		local start_idx = (font_page - 1) * per_page + 1
+		local end_idx = math.min(#font_items, start_idx + per_page - 1)
+
+		for idx = start_idx, end_idx do
+			local item = font_items[idx]
+			local label = item.text_func and item.text_func() or item.text
+			local checked = item.checked_func and item.checked_func()
+			local marker = checked and RADIO_ON or RADIO_OFF
+
+			table.insert(rows, HorizontalGroup:new({
+				makeChip(
+					string.format("%s  %s", marker, label),
+					POPUP_WIDTH,
+					function()
+						if item.callback then
+							item.callback()
+						end
+						-- Selecting a font shouldn't require closing this
+						-- menu to see it take effect: refresh the dictionary
+						-- popup underneath immediately, then rebuild() puts
+						-- this settings card back on top of it.
+						if on_close then
+							on_close()
+						end
+						rebuild()
+					end,
+					"left"
+				),
+			}))
+			table.insert(rows, makeSeparatorLine())
+		end
+
+		-- Pad a short last page with blank rows so every page (and the
+		-- Buttons tab) renders at exactly the same height.
+		local shown = math.max(0, end_idx - start_idx + 1)
+		for _ = shown + 1, per_page do
+			table.insert(rows, makeBlankRow())
+			table.insert(rows, makeSeparatorLine())
+		end
+
+		if total_pages > 1 then
+			table.insert(rows, HorizontalGroup:new({
+				makeChip("<<", JUMP_WIDTH, function()
+					if font_page > 1 then
+						font_page = 1
+						rebuild()
+					end
+				end, "center", false, font_page <= 1),
+				makeIconChip(C.ICON_PREVIOUS, ARROW_WIDTH, function()
+					if font_page > 1 then
+						font_page = font_page - 1
+						rebuild()
+					end
+				end),
+				makeChip(
+					string.format("%d / %d", font_page, total_pages),
+					POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
+					nil
+				),
+				makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
+					if font_page < total_pages then
+						font_page = font_page + 1
+						rebuild()
+					end
+				end),
+				makeChip(">>", JUMP_WIDTH, function()
+					if font_page < total_pages then
+						font_page = total_pages
+						rebuild()
+					end
+				end, "center", false, font_page >= total_pages),
+			}))
+		end
+
+		return rows
+	end
+
+	local function buildRows()
+		local rows = buildHeaderRows()
+		if current_tab == "font" then
+			for _, row in ipairs(buildFontRows()) do
+				table.insert(rows, row)
+			end
+		else
+			for _, row in ipairs(buildButtonRows()) do
+				table.insert(rows, row)
+			end
+		end
+		return rows
+	end
+
+	rebuild = function()
+		closePopup()
+		popup = FloatingDictionaryButtonSettingsPopup:new({
+			body = VerticalGroup:new(buildRows()),
+			close_callback = on_close,
+			border_thickness = self:getPopupBorderThickness(),
+			border_color = self:getPopupBorderColor(),
+			-- West/east swipe pages the Font list, same convention the
+			-- dictionary popup uses to flip between results. Only wired up
+			-- while the Font tab is showing; ignored on the Buttons tab.
+			on_swipe = function(direction)
+				if current_tab ~= "font" then
+					return false
+				end
+
+				local total_pages = getFontTotalPages()
+				if direction == "west" and font_page < total_pages then
+					font_page = font_page + 1
+					rebuild()
+					return true
+				elseif direction == "east" and font_page > 1 then
+					font_page = font_page - 1
+					rebuild()
+					return true
+				end
+
+				return false
+			end,
+		})
+		UIManager:show(popup)
+	end
+
+	rebuild()
+end
+
+end
+
+return M

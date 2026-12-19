@@ -53,14 +53,16 @@ mapfile -t files < <(
         $0 == "LICENSE" || $0 == "_meta.lua" || $0 == "main.lua" \
             || $0 == "dictzip.lua" || $0 == "engine.lua" \
             || $0 == "stardict.lua" || $0 == "wordreview.lua" \
-            || $0 == "updater.lua" || $0 == "l10n.lua" { print; next }
+            || $0 == "updater.lua" || $0 == "l10n.lua" \
+            || $0 == "about.lua" { print; next }
+        /^modules\/[^\/]+\.lua$/ { print; next }
         /^l10n\/[^\/]+\.po$/ { print; next }
         /^floatingdictionary-images\/[^\/]+\.svg$/ { print; next }
     ' | LC_ALL=C sort
 )
 
 for required in _meta.lua main.lua dictzip.lua engine.lua stardict.lua \
-        wordreview.lua updater.lua l10n.lua l10n/en.po; do
+        wordreview.lua updater.lua l10n.lua about.lua l10n/en.po; do
     found=0
     for file in "${files[@]}"; do
         if [ "$file" = "$required" ]; then

@@ -1,0 +1,1126 @@
+local Device = require("device")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
+local C = requireLocal("modules/constants")
+local U = requireLocal("modules/utils")
+local FloatingDictAnim = requireLocal("modules/animation")
+local Styles = requireLocal("modules/styles")
+local FloatingDictionaryPopup = requireLocal("modules/popup_widget")
+local Dictionaries = requireLocal("modules/dictionaries")
+local Screen = Device.screen
+
+-- translation_first (default false) swaps which group leads when
+-- rank_map is nil/empty -- currently never set to true by any caller
+-- (the old "Language learner" display mode that used to pass true has
+-- been removed). Kept as a parameter purely for backward compatibility
+-- with the ordering logic below, which still uses it as the tie-break
+-- grouping for unranked results.
+--
+-- rank_map (optional) is the { [dict_name] = rank_number } table built by
+-- FloatingDictionary:getDictionaryRankMap(), reflecting the user's manually
+-- configured "Dictionary order" (see genDictionaryOrderMenu). When present,
+-- it takes priority over the definition/translation split above: results
+-- are primarily ordered by ascending rank (lower number = shown first),
+-- which works uniformly for definitions, translations, synonyms, antonyms,
+-- etymology, conjugations, pronunciation, usage examples, thesauri, or any
+-- other dictionary type -- the plugin never needs to know which kind a
+-- dictionary is to place it correctly. Any result whose dictionary isn't in
+-- rank_map (e.g. getDictionaryRankMap was unavailable, or a dictionary was
+-- installed after the map was built) keeps its relative order via the
+-- definition/translation fallback grouping, and sorts after every ranked
+-- result -- so an incomplete or missing rank_map degrades gracefully to the
+-- previous behavior instead of hiding anything.
+local function buildPreviewResults(results, translation_first, rank_map)
+	local preview_results = {}
+
+	if type(results) ~= "table" then
+		return preview_results
+	end
+
+	-- Split into "definition" and "translation-looking" dictionary results,
+	-- based on the dictionary's own name (classifyDictionaryName): even if
+	-- the user has a translation dictionary enabled as a regular KOReader
+	-- dictionary (mixed in with normal definition dictionaries), it gets
+	-- pushed to the end of the navigable pages instead of interleaved. Used
+	-- as the ordering when rank_map is absent, and as the tie-break/fallback
+	-- ordering for unranked results when rank_map is present.
+	local definition_results = {}
+	local translation_results = {}
+
+	-- Ignore no-result placeholders when at least one dictionary has a real
+	-- definition. This keeps navigation focused only on usable dictionary hits.
+	for index, result in ipairs(results) do
+		if result and not result.no_result then
+			local entry = { result = result, source_index = index }
+			local is_translation_dict = Dictionaries.classifyDictionaryName(result.dict)
+			if is_translation_dict then
+				table.insert(translation_results, entry)
+			else
+				table.insert(definition_results, entry)
+			end
+		end
+	end
+
+	local first_group = translation_first and translation_results or definition_results
+	local second_group = translation_first and definition_results or translation_results
+
+	for _, entry in ipairs(first_group) do
+		table.insert(preview_results, entry)
+	end
+	for _, entry in ipairs(second_group) do
+		table.insert(preview_results, entry)
+	end
+
+	-- Manual "Dictionary order" takes priority when available: stable-sort
+	-- (Lua's table.sort isn't guaranteed stable, so ties are broken by the
+	-- fallback position computed above) by ascending rank, unranked results
+	-- keep their fallback position and sort after every ranked one.
+	if type(rank_map) == "table" and next(rank_map) ~= nil then
+		for fallback_pos, entry in ipairs(preview_results) do
+			entry.fallback_pos = fallback_pos
+			entry.rank = rank_map[entry.result.dict]
+		end
+		table.sort(preview_results, function(a, b)
+			local rank_a = a.rank or math.huge
+			local rank_b = b.rank or math.huge
+			if rank_a ~= rank_b then
+				return rank_a < rank_b
+			end
+			return a.fallback_pos < b.fallback_pos
+		end)
+	end
+
+	-- When no dictionary matched, keep a single placeholder preview so the user
+	-- can still use the left action or open the original dictionary popup.
+	if #preview_results == 0 and results[1] then
+		table.insert(preview_results, {
+			result = results[1],
+			source_index = 1,
+		})
+	end
+
+	return preview_results
+end
+
+local M = {}
+
+function M.attach(FloatingDictionary)
+
+-- Cascade stack helpers -------------------------------------------------
+-- These operate on self.popup_stack / self.cascade_history, which are kept
+-- in lockstep: popup_stack[i] is always the card currently showing
+-- cascade_history[i]. self.current_popup is kept pointing at the top of the
+-- stack purely for backwards compatibility with older code paths.
+
+-- Closes and removes the single topmost card, without touching anything
+-- below it (which is already alive and simply becomes visible again).
+-- Returns the cascade_history frame that was removed, if any.
+-- @param invoke_callback (default true) whether to fire that frame's own
+--        dict_close_callback; pass false when ownership of it is being
+--        handed off elsewhere (e.g. to the native dictionary popup).
+function FloatingDictionary:closeStackTop(invoke_callback)
+	local stack = self.popup_stack
+	if not stack or #stack == 0 then
+		-- Nothing left in popup_stack to animate/close (e.g. this card was
+		-- already hidden earlier by hideOlderStackCards when a newer cascade
+		-- step was shown on top of it). Still pop the matching cascade_history
+		-- frame so the two stay in lockstep, but skip the animation/close of
+		-- an already-gone widget: animating a widget that isn't actually the
+		-- current top of UIManager's window stack corrupts its repaint state
+		-- and is what was causing the freeze/crash when returning via the
+		-- breadcrumb.
+		local frame = table.remove(self.cascade_history)
+		if invoke_callback ~= false and frame and frame.dict_close_callback then
+			pcall(frame.dict_close_callback)
+		end
+		return frame
+	end
+
+	local popup = table.remove(stack)
+	pcall(function()
+		FloatingDictAnim.animateClose(popup, true)
+	end)
+	self.current_popup = stack[#stack]
+
+	local frame = table.remove(self.cascade_history)
+	if invoke_callback ~= false and frame and frame.dict_close_callback then
+		pcall(frame.dict_close_callback)
+	end
+	return frame
+end
+
+-- Closes the FloatingActionMenu (Highlight/Add Note card for a phrase
+-- selection), if one is currently shown. Idempotent/safe to call when none
+-- is open. Kept separate from the dictionary popup_stack machinery (it's
+-- never pushed onto/popped off that stack, and never counted as a cascade
+-- frame) since it's a sibling card, not part of the dictionary cascade.
+function FloatingDictionary:closeActionMenu()
+	if self.action_menu_popup then
+		local popup = self.action_menu_popup
+		self.action_menu_popup = nil
+		pcall(function()
+			FloatingDictAnim.animateClose(popup, true)
+		end)
+	end
+end
+
+-- Moves the small action menu back to the very top of the window stack, if
+-- it's currently showing. UIManager:show always inserts a widget above every
+-- other non-modal widget already shown -- so re-showing the SAME (already
+-- open) action menu widget just re-inserts it at the top again, with no
+-- visible change (same widget, same position, same content), while
+-- guaranteeing it keeps receiving taps meant for it instead of silently
+-- ending up buried under a dictionary card shown/rebuilt afterwards.
+function FloatingDictionary:keepActionMenuOnTop()
+	if not self.action_menu_popup then
+		return
+	end
+	pcall(function()
+		UIManager:show(self.action_menu_popup)
+	end)
+end
+
+-- Closes every card in the stack, bottom to top. Used when a brand new
+-- (non-cascaded) lookup starts and should replace the whole trail.
+function FloatingDictionary:closeAllCards(invoke_callbacks)
+	self:closeActionMenu()
+	while self.popup_stack and #self.popup_stack > 0 do
+		self:closeStackTop(invoke_callbacks)
+	end
+end
+
+-- Dismisses the whole cascade (tap-outside/swipe/Back on the topmost card):
+-- closes every card in the stack and ends the lookup session, clearing the
+-- book highlight/selection tied to the root lookup.
+function FloatingDictionary:popCard()
+	local dict_self = self.cascade_dict_self
+	self:closeAllCards()
+	self.cascade_history = {}
+	self.cascade_dict_self = nil
+	self.selection_snapshot = nil
+	self:clearOriginalHighlight(dict_self)
+	self:clearSelection()
+
+	return true
+end
+
+-- Preview construction -------------------------------------------------------
+
+function FloatingDictionary:buildPreviewPayload(word, result, result_index, result_count)
+	result = result or {}
+
+	-- Match the popup's typeface to whatever font the currently open book
+	-- is using, instead of a fixed UI font (same approach as xray_ui.lua) —
+	-- unless the user picked an explicit override in the Font tab, which
+	-- always wins.
+	local doc_font_family = self:getFontFamilyOverride() or Styles.getDocFontFamily(self)
+	local popup_font_size = self:getPopupFontSize()
+	-- The chosen popup font size also scales the footer buttons (icon size,
+	-- row height, and text-fallback font) by the same ratio as the text, so
+	-- the whole preview grows/shrinks together instead of the buttons
+	-- staying a fixed size.
+	local button_scale = popup_font_size / C.UI_FONT_SIZE
+	local button_face = Styles.getDocFontFace(self, popup_font_size)
+	local button_icon_size = Screen:scaleBySize(24 * button_scale)
+	local button_row_height = Screen:scaleBySize(46 * button_scale)
+
+
+	local style_id = self:getPopupStyle()
+
+	local shown_word = U.truncateHeaderText(result.word or word or _("Dictionary"))
+	local dict_name = result.dict or _("Dictionary")
+	local definition_html
+	local css
+
+	if result.no_result then
+		dict_name = _("Dictionary")
+		definition_html = "<p>" .. U.htmlEscape(_("No definition found.")) .. "</p>"
+		css = Styles.getBaseCss(doc_font_family, style_id)
+	elseif Styles.hasDictionaryCss(result) then
+		definition_html = U.normalizeDictionaryHtml(result.definition)
+		css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id)
+	else
+		definition_html = U.normalizeFloatingDictionaryHtml(result.definition)
+		css = Styles.getBaseCss(doc_font_family, style_id)
+	end
+
+	-- Kobo's reference popup puts the "word · n/m" counter on the headword's
+	-- own line (never appended to the dictionary name), and shows the
+	-- dictionary name alone, on its own line, with no counter and no bullet.
+	-- Classic keeps its previous behavior (counter appended to dict_name)
+	-- unchanged.
+	local word_counter_suffix = ""
+	if not result.no_result and result_count and result_count > 1 then
+		if style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KINDLE then
+			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
+		else
+			dict_name = string.format("%s · %d/%d", dict_name, result_index or 1, result_count)
+		end
+	end
+
+	-- The word/dictionary-name/separator HTML fragments are always the same
+	-- three pieces regardless of style -- only their *order* differs: Kobo's
+	-- reference layout keeps the headword up top but shows the dictionary
+	-- name at the very end, after the definition, instead of right below
+	-- the word. This is the only style-dependent branch in this function;
+	-- shown_word/dict_name/definition_html/css above are computed exactly
+	-- once, identically, for every style.
+	-- Kindle only: pull the entry's own leading pronunciation (if any) out
+	-- of the body so it can be shown next to the headword instead of
+	-- repeated inside the definition (see the module-level comment above
+	-- normalizeFloatingDictionaryHtml for why this helper lives here,
+	-- nested, instead of as a top-level local).
+	local pron_text
+	if style_id == C.POPUP_STYLE_KINDLE then
+		local function stripTags(fragment)
+			local text = tostring(fragment or ""):gsub("<[^>]+>", "")
+			text = text:gsub("&nbsp;", " "):gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
+			return U.trim(text)
+		end
+
+		local function classListHasPron(classes)
+			return tostring(classes or ""):find("%f[%a]pron%f[%A]") ~= nil
+		end
+
+		local function extractLeadingPronunciation(html)
+			html = tostring(html or "")
+			-- Only scans the opening stretch of the entry: the
+			-- pronunciation always sits immediately after the headword,
+			-- never deep inside the definition, so this can never
+			-- accidentally pull a later, unrelated "pron"-classed fragment
+			-- (e.g. inside a usage example) out of the body.
+			local head = html:sub(1, 400)
+			local pos = 1
+			while true do
+				local tag_s, tag_e, classes = head:find('<span[^>]-class%s*=%s*"([^"]*)"[^>]*>', pos)
+				if not tag_s then
+					return nil, html
+				end
+				if classListHasPron(classes) then
+					local close_s = head:find("</span>", tag_e + 1, true)
+					if not close_s then
+						return nil, html
+					end
+					local close_e = close_s + 6 -- #"</span>" - 1
+					local text = stripTags(head:sub(tag_e + 1, close_s - 1))
+					if text == "" then
+						return nil, html
+					end
+					local rest = html:sub(1, tag_s - 1) .. html:sub(close_e + 1)
+					return text, rest
+				end
+				pos = tag_e + 1
+			end
+		end
+
+		pron_text, definition_html = extractLeadingPronunciation(definition_html)
+	end
+
+	local word_pron_html = ""
+	if pron_text then
+		word_pron_html = '<span class="floatingdictionary-word-pron">' .. U.htmlEscape(pron_text) .. "</span>"
+	end
+
+	local word_html
+	if (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KINDLE) and word_counter_suffix ~= "" then
+		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html
+			.. '<span class="floatingdictionary-word-counter">' .. U.htmlEscape(word_counter_suffix) .. "</span></div>"
+	else
+		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html .. "</div>"
+	end
+	local meta_html = '<div class="floatingdictionary-meta">' .. U.htmlEscape(dict_name) .. "</div>"
+	local separator_html = '<div class="floatingdictionary-separator"></div>'
+	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
+	-- definition markup in a class the header CSS above can target, so the
+	-- "whole body italic, source citation at the very end" look applies no
+	-- matter what raw HTML a given dictionary's entry happens to contain.
+	local body_html = definition_html
+	if style_id == C.POPUP_STYLE_KINDLE then
+		body_html = '<div class="floatingdictionary-body">' .. definition_html .. "</div>"
+	end
+
+	local html_body
+	if style_id == C.POPUP_STYLE_KOBO then
+		html_body = table.concat({
+			word_html,
+			separator_html,
+			definition_html,
+			meta_html,
+		}, "\n")
+	elseif style_id == C.POPUP_STYLE_KINDLE then
+		html_body = table.concat({
+			word_html,
+			separator_html,
+			body_html,
+			meta_html,
+		}, "\n")
+	else
+		html_body = table.concat({
+			word_html,
+			meta_html,
+			separator_html,
+			definition_html,
+		}, "\n")
+	end
+
+	return {
+		html_body = html_body,
+		css = css,
+		html_resource_directory = result.dictionary_resource_directory,
+		button_face = button_face,
+		button_icon_size = button_icon_size,
+		button_row_height = button_row_height,
+		style_id = style_id,
+	}
+end
+
+-- Resolves the word that Word Review should actually remember for this
+-- lookup: not the original text the user selected/tapped in the book (which
+-- may be an inflected form -- plural, conjugation, gendered form, etc. --
+-- e.g. "sensata"), but the real dictionary entry/headword the popup ends up
+-- showing first (e.g. "sensatez"), exactly as buildPreviewResults would
+-- order it for the actual popup. This keeps Word Review's later re-lookup
+-- pointed at an entry that is guaranteed to exist in the dictionary, instead
+-- of the original inflected form the dictionary had to resolve away from.
+-- Falls back to the originally looked-up word (getSearchText's own
+-- word-or-result.word logic) if, for any reason, no usable preview entry
+-- can be determined -- so a lookup is never silently dropped from history.
+function FloatingDictionary:getResolvedLookupWord(word, results)
+	local ok, preview_results = pcall(
+		buildPreviewResults,
+		results,
+		false,
+		self:getDictionaryRankMap()
+	)
+
+	if ok and preview_results and preview_results[1] and preview_results[1].result then
+		local headword = preview_results[1].result.word
+		if headword and tostring(headword) ~= "" then
+			return self:getSearchText(headword, preview_results[1].result)
+		end
+	end
+
+	return self:getSearchText(word, results and results[1])
+end
+
+-- Entry point called by the patched ReaderDictionary:showDict, for *every*
+-- lookup: the original one triggered by selecting/holding text in the book,
+-- and any follow-up triggered by tapping a cross-reference link inside a
+-- definition we're already showing (KOReader routes both through the same
+-- showDict call; the follow-up case is recognizable because `link` is set
+-- and a cascade is already in progress). We only decide here whether this
+-- is a new root lookup or a continuation of the current cascade; the actual
+-- popup construction lives in renderCascadeFrame() so a breadcrumb tap can
+-- reuse it without re-running this decision.
+function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
+	if #buildPreviewResults(results) <= 0 then
+		return true
+	end
+
+	-- Cascading is always on: any follow-up lookup stacks on top of the
+	-- previous one instead of just replacing it.
+	local is_cascade_step = (link ~= nil or self.pending_cascade_step)
+		and #self.cascade_history > 0
+	self.pending_cascade_step = false
+
+	-- A word picked inside an open definition arrives with no selection
+	-- boxes of its own; without them the card falls back to the plain
+	-- screen-edge position. Reuse the previous card's boxes so it keeps
+	-- exactly the position the user's settings gave it.
+	if is_cascade_step and (type(boxes) ~= "table" or #boxes == 0) then
+		local previous = self.cascade_history[#self.cascade_history]
+		if previous and previous.boxes then
+			boxes = previous.boxes
+		end
+	end
+
+	local frame = {
+		word = word,
+		results = results,
+		boxes = boxes,
+		link = link,
+		dict_close_callback = dict_close_callback,
+	}
+
+	if is_cascade_step then
+		-- Continuing an existing cascade: this new card stacks *on top of*
+		-- the one currently shown, which stays open underneath it (renderCascadeFrame
+		-- pushes rather than replaces). Don't touch popup_stack here.
+		table.insert(self.cascade_history, frame)
+
+		-- Depth cap: rather than growing forever, slide the window forward
+		-- by dropping the oldest (bottom-most, most hidden) card.
+		if #self.cascade_history > C.CASCADE_MAX_DEPTH then
+			table.remove(self.cascade_history, 1)
+			local dropped = table.remove(self.popup_stack, 1)
+			if dropped then
+				pcall(function()
+					UIManager:close(dropped)
+				end)
+			end
+		end
+	else
+		-- Brand new (non-cascaded) lookup: close the whole stack and start
+		-- (or restart) the trail fresh. Its own selection boxes decide
+		-- top/bottom anchoring for the whole session.
+		self:closeAllCards()
+		self.cascade_history = { frame }
+		self.cascade_anchor_top = U.shouldAnchorTop(boxes)
+	end
+
+	self.cascade_dict_self = dict_self
+
+	return self:renderCascadeFrame()
+end
+
+-- Fired by a popup's onHoldReleaseText when the user selects a word inside an
+-- already-open definition. Routes through the same ui:handleEvent("LookupWord")
+-- path KOReader's own text selection uses, so it reuses stock sdcv/wiki lookup
+-- logic; the patched showDict then picks up the result. pending_cascade_step
+-- tells showPreview to push this as a new cascade frame instead of treating it
+-- as a fresh root lookup that would wipe the stack.
+function FloatingDictionary:lookupSelectedWord(dict_self, text)
+	if not text or text == "" then
+		return true
+	end
+	dict_self = dict_self or (self.ui and self.ui.dictionary)
+	if not dict_self or type(dict_self.onLookupWord) ~= "function" then
+		return true
+	end
+
+	local highlight = self.ui and self.ui.highlight
+
+	-- onLookupWord's signature has changed across KOReader versions:
+	--   older: (word, box, highlight, link)
+	--   newer: (word, is_sane, box, highlight, link, dict_close_callback)
+	-- debug.getinfo tells us how many declared params this build has (the
+	-- colon-defined method includes an implicit leading `self`), so we call
+	-- with the matching shape instead of guessing and risking a double fire.
+	local nparams
+	local info_ok, info = pcall(debug.getinfo, dict_self.onLookupWord, "u")
+	if info_ok and info then
+		nparams = info.nparams
+	end
+	logger.warn("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams, "highlight=", highlight)
+
+	self.pending_cascade_step = true
+	local ok, err
+	if nparams and nparams >= 6 then
+		ok, err = pcall(function()
+			dict_self:onLookupWord(text, false, nil, highlight, nil)
+		end)
+	else
+		ok, err = pcall(function()
+			dict_self:onLookupWord(text, nil, highlight, nil)
+		end)
+	end
+	logger.warn("FloatingDictionary: onLookupWord call ok=", ok, "err=", err)
+	if not ok then
+		self.pending_cascade_step = false
+	end
+
+	return true
+end
+
+-- Tapping a non-current breadcrumb word: close every card cascaded after it,
+-- then re-render that card. The target may or may not still be alive
+-- underneath (it survives unless it was dropped by the CASCADE_MAX_DEPTH
+-- limit), so this always explicitly re-renders it instead of assuming it's
+-- already showing. Tapping the current (bold, last) word is a no-op.
+function FloatingDictionary:onBreadcrumbSelect(index)
+	if type(index) ~= "number" or index < 1 or index >= #self.cascade_history then
+		return true
+	end
+
+	while #self.cascade_history > index do
+		self:closeStackTop()
+	end
+
+	return self:renderCascadeFrame(true)
+end
+
+-- Builds and shows a new card for whatever was just pushed onto (or is now
+-- the tail of) self.cascade_history, stacking it on top of any earlier
+-- cascade cards -- which stay open underneath, untouched. Pure rendering
+-- for that one new card: does not itself touch earlier stack entries.
+function FloatingDictionary:renderCascadeFrame(open_forward)
+	if open_forward == nil then
+		open_forward = false
+	end
+	local depth = #self.cascade_history
+	local top = self.cascade_history[depth]
+	if not top then
+		return true
+	end
+
+	local dict_self = self.cascade_dict_self
+	local word, results, boxes, link, dict_close_callback =
+		top.word, top.results, top.boxes, top.link, top.dict_close_callback
+
+	local preview_results = buildPreviewResults(
+		results,
+		false,
+		self:getDictionaryRankMap()
+	)
+	local anchor_top = self.cascade_anchor_top
+	local preview_count = #preview_results
+
+	if preview_count <= 0 then
+		return true
+	end
+
+	-- Only from the 2nd step onward.
+	local breadcrumb_labels = nil
+	if depth > 1 then
+		breadcrumb_labels = {}
+		for _, cascade_frame in ipairs(self.cascade_history) do
+			table.insert(breadcrumb_labels, cascade_frame.word or "")
+		end
+	end
+
+	local popup
+	local opened_full_popup = false
+	local current_index = 1
+	local stack_had_this_frame = false
+
+	-- Replaces *this* card in place (same cascade level: paging between
+	-- dictionary results, changing font size, etc.) -- not a stack push.
+	-- On the very first call for this frame, `popup` is still nil, so this
+	-- is a no-op and the card below ends up freshly pushed further down.
+	local function closeCurrentPopup()
+		if popup then
+			pcall(function()
+				UIManager:close(popup)
+			end)
+			local stack = self.popup_stack
+			if stack[#stack] == popup then
+				table.remove(stack)
+			end
+			popup = nil
+		end
+	end
+
+	-- Visually hides every other card currently in popup_stack (older cascade
+	-- steps) *without* touching cascade_history: that list is the sole source
+	-- of truth for the breadcrumb trail and for what gets rebuilt when the
+	-- user taps a breadcrumb word or navigates back, so it's left completely
+	-- untouched here. This only closes the on-screen widgets so that, now
+	-- that cards can be shorter than the configured max height (dynamic
+	-- popup height), a short new card never leaves an older, differently
+	-- sized card peeking out from behind it.
+	--
+	-- Since onBreadcrumbSelect / renderCascadeFrame always rebuild the target
+	-- card from cascade_history rather than assuming it's still alive
+	-- underneath, hiding these older widgets here is safe: going back via the
+	-- breadcrumb re-renders that step fresh instead of depending on it having
+	-- stayed open.
+	local function hideOlderStackCards()
+		local stack = self.popup_stack
+		if not stack then
+			return
+		end
+		for i = #stack, 1, -1 do
+			local old_popup = stack[i]
+			pcall(function()
+				UIManager:close(old_popup)
+			end)
+			table.remove(stack, i)
+		end
+	end
+
+	local function openFullPopup(index)
+		opened_full_popup = true
+		-- Escalating to the full native dictionary window ends the whole
+		-- cascade: close every stacked card (this one and any older ones
+		-- still underneath it). Their dict_close_callbacks are skipped;
+		-- this frame's own dict_close_callback is handed off below instead.
+		self:closeAllCards(false)
+		popup = nil
+
+		local preview_index = U.normalizeResultIndex(index or current_index, preview_count)
+		local source_index = preview_results[preview_index] and preview_results[preview_index].source_index or 1
+		local selected_results = U.reorderResultsFromIndex(results, source_index)
+		self.cascade_history = {}
+		return self:showOriginalDictionaryPopup(dict_self, word, selected_results, boxes, link, dict_close_callback)
+	end
+
+	-- Fired by the card's own tap-outside/swipe/Back dismissal. Pops just
+	-- this one card; if there's a cascade card underneath, it's simply left
+	-- showing (already alive, nothing to rebuild). Only ends the whole
+	-- session (clearing highlight/selection) if this was the last card.
+	local function closePreview()
+		if not opened_full_popup then
+			self:popCard()
+		end
+		return true
+	end
+
+	local function showResult(index)
+		current_index = U.normalizeResultIndex(index, preview_count)
+		local preview_entry = preview_results[current_index] or preview_results[1] or {}
+		local result = preview_entry.result or {}
+		local search_text = self:getSearchText(word, result)
+		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
+
+		-- Kindle style only: the fixed "Dictionary | <buttons>" tab row from the
+		-- reference screenshot -- see FloatingDictionaryPopup.kindle_tabs and
+		-- :makeKindleTabsRow above.
+		--
+		-- "Dictionary" is always the first tab. Right after it, on the very same
+		-- row, come the buttons the user marked as shown (text buttons and
+		-- buttons from other plugins alike), in exactly the order the user
+		-- configured. Hidden buttons never appear, and each button appears
+		-- once: none of them is repeated in the footer below.
+		--
+		-- Resolves an external-plugin action (kind "external_button") to a
+		-- function that runs it, or nil when the plugin's button isn't
+		-- available for this lookup. Shared by the Kindle tab row and the
+		-- regular footer so an external button is wired up exactly the same
+		-- way in both places.
+		local external_specs
+		local function getExternalCallback(action)
+			external_specs = external_specs
+				or self:discoverExternalButtons(dict_self, word, result, current_index, results, boxes, link)
+			for _, candidate in ipairs(external_specs) do
+				if self:getExternalButtonKey(candidate) == action.ext_key then
+					return function()
+						return self:runExternalButtonCallback(dict_self, candidate)
+					end
+				end
+			end
+			return nil
+		end
+
+		local kindle_style = (preview_payload.style_id == C.POPUP_STYLE_KINDLE)
+		-- Under Kindle the button row is ALWAYS the tab row next to
+		-- "Dictionary" -- also while the cascade breadcrumb is showing
+		-- (the popup draws the breadcrumb above it), so the buttons never
+		-- fall back to the bottom section.
+		local kindle_tabs_shown = kindle_style
+		local kindle_tabs = nil
+		if kindle_tabs_shown then
+			kindle_tabs = {
+				{ label = _("Dictionary"), active = true },
+			}
+			-- getVisibleActions() already returns every shown button in the
+			-- exact order the user configured (text buttons and external
+			-- plugin buttons interleaved as they set them). Nothing is
+			-- reordered here: Dictionary first, then that order as-is.
+			for _, action in ipairs(self:getVisibleActions()) do
+				-- The user's own Button Text wins over the default name.
+				local tab_label = self:getActionCustomLabel(action.id) or action.label
+				if not action.kind then
+					local tab_action_id = action.id
+					table.insert(kindle_tabs, {
+						label = tab_label,
+						callback = function()
+							return self:runAction(
+								tab_action_id, dict_self, search_text, dict_close_callback)
+						end,
+					})
+				elseif action.kind == "external_button" then
+					local ext_callback = getExternalCallback(action)
+					if ext_callback then
+						table.insert(kindle_tabs, {
+							label = tab_label,
+							callback = function()
+								-- Same as a footer button tap: close this card,
+								-- then run the plugin's own callback.
+								if popup then
+									UIManager:close(popup)
+								end
+								return ext_callback()
+							end,
+						})
+					end
+					-- Nav arrows (prev/next) are the only kind that stays
+					-- on the footer.
+				end
+			end
+		end
+
+		local action_specs = {}
+		for _, action in ipairs(self:getVisibleActions()) do
+			-- Kindle: text buttons AND external-plugin buttons already show
+			-- on the tab row next to "Dictionary"; they are never duplicated
+			-- down here. Only the prev/next arrows stay on the footer.
+			if kindle_tabs_shown and (not action.kind or action.kind == "external_button") then
+				-- skip
+			elseif action.kind == "nav_prev" then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = preview_count <= 1
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if preview_count > 1 then
+							return showResult(current_index - 1)
+						end
+					end,
+				})
+			elseif action.kind == "nav_next" then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = preview_count <= 1
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if preview_count > 1 then
+							return showResult(current_index + 1)
+						end
+					end,
+				})
+			elseif action.kind == "external_button" then
+				local ext_callback = getExternalCallback(action)
+				if ext_callback then
+					table.insert(action_specs, {
+						spec = self:getActionIconSpec(action.id),
+						callback = ext_callback,
+					})
+				end
+			else
+				table.insert(action_specs, {
+					spec = self:getActionIconSpec(action.id),
+					-- Told to onActionButton below so it can hold off closing
+					-- this card until NetworkMgr:runWhenOnline confirms the
+					-- lookup can actually happen (see runAction).
+					needs_network = (action.id == C.ACTION_WIKIPEDIA or action.id == C.ACTION_TRANSLATE) or nil,
+					callback = function()
+						-- Only "Save for review" actually uses this; computed
+						-- lazily here (not for every action) since it's the
+						-- current dictionary result's own definition, already
+						-- HTML-stripped, used to seed Vocabulary Builder's
+						-- entry when that plugin is installed.
+						local definition_text = action.id == C.ACTION_VOCABULARY
+							and U.htmlToPlainText(result.definition, 500) or nil
+						return self:runAction(action.id, dict_self, search_text, dict_close_callback, definition_text)
+					end,
+				})
+			end
+		end
+
+		closeCurrentPopup()
+
+		popup = FloatingDictionaryPopup:new({
+			html_body = preview_payload.html_body,
+			css = preview_payload.css,
+			html_resource_directory = preview_payload.html_resource_directory,
+			button_face = preview_payload.button_face,
+			button_icon_size = preview_payload.button_icon_size,
+			button_row_height = preview_payload.button_row_height,
+			style_id = preview_payload.style_id,
+			card_height_ratio = self:getCardHeightRatio(),
+			border_thickness = self:getPopupBorderThickness(),
+			border_color = self:getPopupBorderColor(),
+			doc_font_size = self:getInterfaceFontSize(),
+			dialog = dict_self and dict_self.dialog,
+			result_count = preview_count,
+			anchor_top = anchor_top,
+			boxes = boxes,
+			popup_position_mode = self:getPopupPositionMode(),
+			breadcrumb_labels = breadcrumb_labels,
+			breadcrumb_callback = function(index)
+				return self:onBreadcrumbSelect(index)
+			end,
+			kindle_tabs = kindle_tabs,
+			lookup_word_callback = function(text)
+				return self:lookupSelectedWord(dict_self, text)
+			end,
+			actions = action_specs,
+			open_callback = function()
+				return openFullPopup(current_index)
+			end,
+			prev_callback = function()
+				return showResult(current_index - 1)
+			end,
+			next_callback = function()
+				return showResult(current_index + 1)
+			end,
+			open_button_settings_callback = function()
+				return self:showButtonSettingsMenu(function()
+					return showResult(current_index)
+				end)
+			end,
+			close_preview_callback = closePreview,
+		})
+
+		local is_new_card = not stack_had_this_frame
+		stack_had_this_frame = true
+
+		if is_new_card then
+			-- This is a brand new cascade step (a fresh lookup pushed on top,
+			-- or the target card after a breadcrumb tap): hide every other
+			-- card still sitting in popup_stack first, so this new card is
+			-- always the only one visible on screen. Their data stays intact
+			-- in cascade_history, so the breadcrumb trail and "go back" both
+			-- keep working exactly as before -- only the stale on-screen
+			-- widgets (which, with dynamic popup height, could otherwise peek
+			-- out from behind a shorter new card) are removed.
+			hideOlderStackCards()
+		end
+
+		table.insert(self.popup_stack, popup)
+		self.current_popup = popup
+		if is_new_card then
+			-- Brand new card for this cascade frame: left-to-right when it's
+			-- a fresh cascade step (root lookup or selecting a word), or
+			-- right-to-left when it's re-rendered after going back via the
+			-- breadcrumb.
+			FloatingDictAnim.animateShow(popup, open_forward)
+		else
+			-- Same cascade level being redrawn in place (paging results,
+			-- font size change, etc.): no transition, just show.
+			UIManager:show(popup)
+		end
+
+		-- UIManager:show always inserts a new (non-modal) widget on top of
+		-- every other non-modal widget already in the window stack -- so
+		-- the dictionary card just (re)shown above would otherwise end up
+		-- ABOVE the small action menu (FloatingActionMenu) whenever the
+		-- card is rebuilt after the menu was already showing (e.g. paging
+		-- to another dictionary's result via swipe). That silently buried
+		-- the action menu underneath the new card: its buttons stopped
+		-- receiving taps at all, and a tap landing where they used to be
+		-- instead hit the dictionary card's own "tap outside my card"
+		-- handling, closing the whole session (both boxes at once) instead
+		-- of running the button's action. Re-showing the action menu right
+		-- after moves it back to the top of the stack, restoring the
+		-- intended order (dictionary card, action menu on top of it) with
+		-- no visual change since it doesn't move or repaint differently.
+		self:keepActionMenuOnTop()
+
+		return true
+	end
+
+	return showResult(1)
+end
+
+-- Backwards-compatible alias for older local edits/references.
+FloatingDictionary.showFootnotePreview = FloatingDictionary.showPreview
+
+-- =============================================================================
+-- Word review ("Palabra recordada")
+-- =============================================================================
+--
+-- Shows one word from the current book's own lookup history (see
+-- wordreview.lua) using the exact same floating popup as a normal lookup --
+-- same dictionaries, same order, same max-height/scroll behavior -- but:
+--   * no breadcrumb/cascade navigation (this isn't part of any lookup trail)
+--   * a left-aligned title identifying it as a review
+--   * this lookup itself is never recorded into the history (it would
+--     otherwise inflate the reviewed word's own count every time it's shown)
+--
+-- Entirely independent of cascade_history/popup_stack/cascade_dict_self:
+-- a review card is deliberately its own, self-contained little session, so
+-- it can never interfere with (or be interfered with by) an in-progress
+-- cascade of real lookups, and closing it never needs to touch that state.
+function FloatingDictionary:showReviewPopup(word, results)
+	local preview_results = buildPreviewResults(
+		results,
+		false,
+		self:getDictionaryRankMap()
+	)
+	local preview_count = #preview_results
+	if preview_count <= 0 then
+		return true
+	end
+
+	-- Every review card ever shown (e.g. one left over from opening the
+	-- book, plus a new one from waking up right after) is tracked in this
+	-- single shared stack on self, exactly like the normal lookup's
+	-- popup_stack -- so a brand new review popup can hide the previous one
+	-- instead of stacking visibly on top of it, and a tap-outside on
+	-- whichever one is topmost can tear down the *entire* stack in one go,
+	-- leaving nothing behind. Created lazily so existing instances (from
+	-- before this stack existed) still work.
+	self.review_popup_stack = self.review_popup_stack or {}
+
+	local review_popup
+	local current_index = 1
+
+	-- A brand new review card (e.g. one triggered by waking from sleep)
+	-- must not stack visibly on top of a previous, still-open one (e.g.
+	-- from opening the book) -- it should simply replace it, the same way
+	-- a fresh non-cascaded lookup replaces the whole normal popup_stack.
+	-- Closing them here, upfront, means only ever one review widget is
+	-- actually on screen at a time.
+	local function closePreviousReviewCards()
+		while #self.review_popup_stack > 0 do
+			local old_popup = table.remove(self.review_popup_stack)
+			pcall(function()
+				UIManager:close(old_popup)
+			end)
+		end
+	end
+	closePreviousReviewCards()
+
+	-- Closes and removes just this card's own widget from the shared stack,
+	-- without touching any other review card that might also be in it.
+	local function closeReviewPopup()
+		if review_popup then
+			pcall(function()
+				UIManager:close(review_popup)
+			end)
+			for i, p in ipairs(self.review_popup_stack) do
+				if p == review_popup then
+					table.remove(self.review_popup_stack, i)
+					break
+				end
+			end
+			review_popup = nil
+		end
+	end
+
+	-- Closes and removes every review card currently in the shared stack,
+	-- bottom to top -- used on tap-outside so the whole trail of review
+	-- popups disappears at once, exactly like the normal dictionary
+	-- popup's tap-outside closes its entire popup_stack. Also exposed on
+	-- self so onSuspend/destroy (which have no other reference to any of
+	-- these cards, since they're deliberately kept outside
+	-- popup_stack/cascade_history) can still find and close them all when
+	-- the device goes to sleep or the plugin is torn down.
+	local function closeAllReviewPopups()
+		while #self.review_popup_stack > 0 do
+			local popup = table.remove(self.review_popup_stack)
+			pcall(function()
+				UIManager:close(popup)
+			end)
+		end
+		review_popup = nil
+	end
+	self.close_review_popup = closeAllReviewPopups
+
+	local function showReviewResult(index)
+		current_index = U.normalizeResultIndex(index, preview_count)
+		local preview_entry = preview_results[current_index] or preview_results[1] or {}
+		local result = preview_entry.result or {}
+		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
+
+		-- Only paging and font-size actions are offered here: every other
+		-- action (highlight, add to vocabulary, translate, search-in-book,
+		-- external dictionary buttons) is built around a real text
+		-- selection/dict_self context from an actual lookup, which a review
+		-- card -- deliberately triggered on book open, with no selection
+		-- involved -- never has. Rather than risk a broken or misleading
+		-- action, the review card's footer simply doesn't offer them.
+		local action_specs = {}
+		for _, action in ipairs(self:getVisibleActions()) do
+			if action.kind == "nav_prev" then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = preview_count <= 1
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if preview_count > 1 then
+							return showReviewResult(current_index - 1)
+						end
+					end,
+				})
+			elseif action.kind == "nav_next" then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = preview_count <= 1
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if preview_count > 1 then
+							return showReviewResult(current_index + 1)
+						end
+					end,
+				})
+			end
+		end
+
+		closeReviewPopup()
+
+		review_popup = FloatingDictionaryPopup:new({
+			html_body = preview_payload.html_body,
+			css = preview_payload.css,
+			html_resource_directory = preview_payload.html_resource_directory,
+			button_face = preview_payload.button_face,
+			button_icon_size = preview_payload.button_icon_size,
+			button_row_height = preview_payload.button_row_height,
+			style_id = preview_payload.style_id,
+			card_height_ratio = self:getCardHeightRatio(),
+			border_thickness = self:getPopupBorderThickness(),
+			border_color = self:getPopupBorderColor(),
+			doc_font_size = self:getInterfaceFontSize(),
+			dialog = nil,
+			result_count = preview_count,
+			anchor_top = false,
+			center_on_screen = true,
+			custom_title = _("Word to review"),
+			actions = action_specs,
+			open_callback = nil,
+			prev_callback = function()
+				return showReviewResult(current_index - 1)
+			end,
+			next_callback = function()
+				return showReviewResult(current_index + 1)
+			end,
+			open_button_settings_callback = function()
+				return self:showButtonSettingsMenu(function()
+					return showReviewResult(current_index)
+				end)
+			end,
+			close_preview_callback = function()
+				-- Tap-outside must behave exactly like the normal dictionary
+				-- popup: it closes the *entire* stack of currently open
+				-- review cards (self.review_popup_stack), leaving nothing
+				-- visible, rather than only the topmost one. Going through
+				-- self.close_review_popup here -- instead of closing just
+				-- this card's own widget -- guarantees every review popup
+				-- the plugin currently knows about is torn down together, so
+				-- none can survive a tap-outside and stay stuck on screen
+				-- swallowing taps for the rest of the session.
+				if self.close_review_popup then
+					pcall(self.close_review_popup)
+				else
+					closeReviewPopup()
+				end
+				return true
+			end,
+		})
+
+		-- Track this card in the shared stack so a later review popup (e.g.
+		-- from the next resume) can close it before showing itself, and so
+		-- a tap-outside on any review card closes this one too.
+		table.insert(self.review_popup_stack, review_popup)
+
+		-- The real, normal-lookup popup always gets a live dialog widget
+		-- here (dialog = dict_self.dialog), because ScrollHtmlWidget/
+		-- HtmlBoxWidget uses that reference internally whenever a swipe
+		-- (change dictionary) or a scroll/pan (long definitions) triggers
+		-- one of its own redraw/dirty calls. The review popup has no
+		-- dict_self at all (it isn't triggered by a real lookup), so it was
+		-- built with dialog = nil; ScrollHtmlWidget reaching into that nil
+		-- reference during exactly those two gestures -- swipe between
+		-- dictionaries, or pan/scroll a long definition -- is what crashed
+		-- the whole reader. See FloatingDictionaryPopup:init() below, which
+		-- now falls back to using the popup itself as the dialog whenever
+		-- none was supplied, so the html widget is built with a valid,
+		-- always-live reference from the start instead of nil.
+
+		UIManager:show(review_popup)
+		return true
+	end
+
+	return showReviewResult(1)
+end
+
+end
+
+return M
