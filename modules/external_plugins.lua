@@ -201,8 +201,8 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 		separator = true,
 		keep_menu_open = true,
-		sub_item_table_func = function()
-			return self:genActionCustomIconMenu(self._other_plugin_selected)
+		callback = function(touchmenu_instance)
+			self:showActionCustomIconPicker(self._other_plugin_selected, touchmenu_instance, self.genOtherPluginsMenu)
 		end,
 	})
 
