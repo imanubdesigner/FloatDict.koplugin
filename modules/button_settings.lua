@@ -612,7 +612,7 @@ function FloatingDictionary:getAvailableCustomIcons()
 	end
 
 	for entry in iter, dir_obj do
-		if entry ~= "." and entry ~= ".." then
+		if entry ~= "." and entry ~= ".." and entry:lower() ~= "logo.svg" and entry:lower() ~= "logo.png" then
 			local fullpath = dir .. "/" .. entry
 			local attr = lfs.attributes(fullpath)
 			if attr and attr.mode == "file" and entry:lower():match("%.svg$") then

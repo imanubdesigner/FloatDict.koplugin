@@ -69,21 +69,24 @@ local function findLogoFile()
 end
 
 -- Real logo if present, otherwise the framed "FD" monogram.
-local function buildLogo(size)
+-- Returns (widget, is_full_lockup) so the caller skips the duplicate title
+-- text when the stacked brand logo SVG already includes the wordmark.
+local function buildLogo(box_w, box_h)
 	local logo_file = findLogoFile()
 	if logo_file then
 		local ok, widget = pcall(ImageWidget.new, ImageWidget, {
 			file = logo_file,
-			width = size,
-			height = size,
+			width = box_w,
+			height = box_h,
 			scale_factor = 0, -- fit inside the box, keep aspect ratio
 			alpha = true,
 		})
 		if ok and widget then
-			return widget
+			return widget, true
 		end
 	end
 
+	local size = math.min(box_w, box_h)
 	local border = Screen:scaleBySize(4)
 	local inner = size - 2 * border
 	return FrameContainer:new({
@@ -102,7 +105,7 @@ local function buildLogo(size)
 				fgcolor = Blitbuffer.COLOR_BLACK,
 			}),
 		}),
-	})
+	}), false
 end
 
 local AboutScreen = InputContainer:extend({
@@ -125,7 +128,8 @@ function AboutScreen:init()
 		self.key_events = { Close = { { Device.input.group.Back } } }
 	end
 
-	local logo_size = math.min(Screen:scaleBySize(110), math.floor(screen_h * 0.16))
+	local logo_h = math.min(Screen:scaleBySize(124), math.floor(screen_h * 0.18))
+	local logo_w = math.min(math.floor(content_w * 0.62), Screen:scaleBySize(224))
 	local version = readVersion()
 
 	local body = VerticalGroup:new({ align = "center" })
@@ -136,19 +140,21 @@ function AboutScreen:init()
 		add(VerticalSpan:new({ width = Screen:scaleBySize(px) }))
 	end
 
-	-- 1. logo
-	add(buildLogo(logo_size))
-	gap(12)
-
-	-- 2. name + version
-	add(TextWidget:new({
-		text = "FloatDict",
-		face = Font:getFace("tfont", 30),
-		bold = true,
-		max_width = content_w,
-	}))
+	-- 1. logo (stacked lockup includes the wordmark, so only add title on fallback)
+	local logo_widget, has_lockup = buildLogo(logo_w, logo_h)
+	add(logo_widget)
+	if not has_lockup then
+		gap(12)
+		-- 2. name fallback
+		add(TextWidget:new({
+			text = "FloatDict",
+			face = Font:getFace("tfont", 30),
+			bold = true,
+			max_width = content_w,
+		}))
+	end
 	if version then
-		gap(2)
+		gap(has_lockup and 8 or 2)
 		add(TextWidget:new({
 			text = T(_("Version %1"), version),
 			face = Font:getFace("cfont", 17),
