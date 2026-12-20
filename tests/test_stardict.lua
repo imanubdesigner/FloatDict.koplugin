@@ -158,4 +158,47 @@ T.case("stardict: xdxf definition conversion", function()
     T.eq(r2[1].definition, "\npes <canine>")
 end)
 
+T.case("stardict: neighbors handles exact, duplicates, boundaries, syn, and missing words", function()
+    local d = open_dz()
+    -- Fixture idx order: apple, Book, book, book, zebra, яблуко
+    local nb = d:neighbors("book", 2)
+    T.eq(#nb.prev, 2)
+    T.eq(nb.prev[1], "Book")
+    T.eq(nb.prev[2], "apple")
+    T.eq(#nb.next, 2)
+    T.eq(nb.next[1], "zebra")
+    T.eq(nb.next[2], "яблуко")
+
+    -- Walking backwards across duplicate 'book' entries deduplicates them
+    local nb_z = d:neighbors("zebra", 2)
+    T.eq(#nb_z.prev, 2)
+    T.eq(nb_z.prev[1], "book")
+    T.eq(nb_z.prev[2], "Book")
+    T.eq(#nb_z.next, 1)
+    T.eq(nb_z.next[1], "яблуко")
+
+    -- Start and end boundaries
+    local nb_start = d:neighbors("apple", 1)
+    T.eq(#nb_start.prev, 0)
+    T.eq(nb_start.next[1], "Book")
+    local nb_end = d:neighbors("яблуко", 1)
+    T.eq(nb_end.prev[1], "zebra")
+    T.eq(#nb_end.next, 0)
+
+    -- Synonym 'apples' resolves to idx entry 'apple'
+    local nb_syn = d:neighbors("apples", 1)
+    T.eq(#nb_syn.prev, 0)
+    T.eq(nb_syn.next[1], "Book")
+
+    -- Missing word 'car' uses insertion point between 'book' and 'zebra'
+    local nb_miss = d:neighbors("car", 1)
+    T.eq(nb_miss.prev[1], "book")
+    T.eq(nb_miss.next[1], "zebra")
+
+    -- Empty word returns empty tables
+    local nb_empty = d:neighbors("", 1)
+    T.eq(#nb_empty.prev, 0)
+    T.eq(#nb_empty.next, 0)
+end)
+
 T.finish("test_stardict")

@@ -164,6 +164,8 @@ Constants.ACTION_VOCABULARY = "vocabulary"
 Constants.ACTION_TRANSLATE = "translate"
 Constants.ACTION_NAV_PREV = "nav_prev"
 Constants.ACTION_NAV_NEXT = "nav_next"
+Constants.ACTION_WORD_PREV = "word_prev"
+Constants.ACTION_WORD_NEXT = "word_next"
 Constants.ACTION_EXTERNAL = "external_plugins"
 
 -- Order here is also the default order buttons are drawn in the footer
@@ -176,6 +178,8 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
 	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
+	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
+	{ id = Constants.ACTION_WORD_NEXT, label = _("Next word"), short_label = "↓", kind = "word_next", default_hidden = true },
 	{ id = Constants.ACTION_NAV_NEXT, label = _("Next result"), short_label = _("Next"), kind = "nav_next" },
 }
 

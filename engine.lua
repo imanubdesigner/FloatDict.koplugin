@@ -145,6 +145,78 @@ function Engine:lookup_words(words, dict_names)
     return all
 end
 
+-- Resolve a single supported dictionary by bookname, or fall back to the first
+-- supported dictionary in `fallback_names` (if given) or `self.dicts`.
+function Engine:_resolve_dict(dict_name, fallback_names)
+    if not self.dicts then
+        self:load()
+    end
+    if dict_name and dict_name ~= "" then
+        local d = self.by_name and self.by_name[dict_name]
+        if d and d.supported then
+            return d
+        end
+        return nil, "dictionary unavailable: " .. tostring(dict_name)
+    end
+    if type(fallback_names) == "table" then
+        for _, name in ipairs(fallback_names) do
+            local d = self.by_name and self.by_name[name]
+            if d and d.supported then
+                return d
+            end
+        end
+    end
+    for _, d in ipairs(self.dicts or {}) do
+        if d.supported then
+            return d
+        end
+    end
+    return nil, "no supported dictionaries"
+end
+
+--- Return up to `count` adjacent headwords before/after `word` in `dict_name`.
+-- @return { dict = bookname, prev = { ... }, next = { ... } } or nil, reason
+function Engine:neighbors(dict_name, word, count, fallback_names)
+    if type(word) ~= "string" or word == "" then
+        return nil, "empty word"
+    end
+    local d, err = self:_resolve_dict(dict_name, fallback_names)
+    if not d then
+        return nil, err
+    end
+    local ok, res = pcall(d.neighbors, d, word, count)
+    if not ok then
+        return nil, "neighbors error: " .. tostring(res)
+    end
+    return {
+        dict = d.bookname,
+        prev = res.prev or {},
+        next = res.next or {},
+    }
+end
+
+--- Exact lookup restricted to a single dictionary (used when stepping through
+-- adjacent headwords inside the active StarDict dictionary).
+-- @return array of { dict, word, definition } or nil, reason
+function Engine:lookup_in_dict(dict_name, word)
+    if type(word) ~= "string" or word == "" then
+        return nil, "empty word"
+    end
+    local d, err = self:_resolve_dict(dict_name)
+    if not d then
+        return nil, err
+    end
+    local ok, entries = pcall(d.lookup, d, word)
+    if not ok then
+        return nil, "lookup error: " .. tostring(entries)
+    end
+    local out = {}
+    for _, r in ipairs(entries) do
+        out[#out + 1] = { dict = d.bookname, word = r.word, definition = r.definition }
+    end
+    return out
+end
+
 --- Build (or load) sidecar caches for every supported dictionary.
 function Engine:build_all()
     if not self.dicts then

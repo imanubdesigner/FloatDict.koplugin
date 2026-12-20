@@ -699,7 +699,30 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		return true
 	end
 
-	local function showResult(index)
+	local showResult
+
+	local function stepNearbyWord(target_dict, target_word, template_result)
+		local new_results = self:lookupWordInFastDict(dict_self, target_dict, target_word, template_result)
+		if not new_results or #new_results == 0 then
+			return showResult(current_index)
+		end
+		word = target_word
+		results = new_results
+		top.word = target_word
+		top.results = new_results
+		preview_results = buildPreviewResults(
+			results,
+			false,
+			self:getDictionaryRankMap()
+		)
+		preview_count = #preview_results
+		if breadcrumb_labels then
+			breadcrumb_labels[depth] = target_word
+		end
+		return showResult(1)
+	end
+
+	showResult = function(index)
 		current_index = U.normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
@@ -783,8 +806,18 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			end
 		end
 
+		local visible_actions = self:getVisibleActions()
+		local needs_nearby = false
+		for _, action in ipairs(visible_actions) do
+			if action.kind == "word_prev" or action.kind == "word_next" then
+				needs_nearby = true
+				break
+			end
+		end
+		local nearby = needs_nearby and self:getNearbyDictionaryWords(dict_self, result, word) or nil
+
 		local action_specs = {}
-		for _, action in ipairs(self:getVisibleActions()) do
+		for _, action in ipairs(visible_actions) do
 			-- Kindle: text buttons AND external-plugin buttons already show
 			-- on the tab row next to "Dictionary"; they are never duplicated
 			-- down here. Only the prev/next arrows stay on the footer.
@@ -809,6 +842,32 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					callback = function()
 						if preview_count > 1 then
 							return showResult(current_index + 1)
+						end
+					end,
+				})
+			elseif action.kind == "word_prev" then
+				local spec = self:getActionIconSpec(action.id)
+				local prev_word = nearby and nearby.prev_word or nil
+				local target_dict = nearby and nearby.dict or nil
+				spec.disabled = not prev_word
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if prev_word and target_dict then
+							return stepNearbyWord(target_dict, prev_word, result)
+						end
+					end,
+				})
+			elseif action.kind == "word_next" then
+				local spec = self:getActionIconSpec(action.id)
+				local next_word = nearby and nearby.next_word or nil
+				local target_dict = nearby and nearby.dict or nil
+				spec.disabled = not next_word
+				table.insert(action_specs, {
+					spec = spec,
+					callback = function()
+						if next_word and target_dict then
+							return stepNearbyWord(target_dict, next_word, result)
 						end
 					end,
 				})

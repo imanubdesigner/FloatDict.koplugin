@@ -431,7 +431,7 @@ function Dict:_syn_entry(i) -- 0-based; returns word, target idx entry number
 end
 
 -- Binary search over entries 0..n-1 using M.cmp; returns the inclusive
--- range [first, last] of entries equal to word, or nil.
+-- range [first, last] of entries equal to word, or nil, insertion_index.
 local function bsearch(n, getword, word)
     local lo, hi = 0, n - 1
     while lo <= hi do
@@ -452,7 +452,7 @@ local function bsearch(n, getword, word)
             return first, last
         end
     end
-    return nil
+    return nil, lo
 end
 
 --- Exact lookup, replicating sdcv's Dict::Lookup + SimpleLookup rendering.
@@ -496,6 +496,87 @@ function Dict:lookup(word)
         }
     end
     return results
+end
+
+--- Return up to `count` distinct headwords immediately before and after `word`
+-- in this dictionary's .idx sort order (nearest first).
+-- @return { prev = { ... }, next = { ... } }
+function Dict:neighbors(word, count)
+    if type(word) ~= "string" or word == "" then
+        return { prev = {}, next = {} }
+    end
+    local ok, err = self:ensure_index()
+    if not ok then
+        error(err)
+    end
+    count = math.max(1, math.floor(tonumber(count) or 1))
+    local n = self.n_idx or 0
+    if n == 0 then
+        return { prev = {}, next = {} }
+    end
+
+    local first, last_or_ins = bsearch(n,
+        function(i) return (self:_idx_word(i)) end, word)
+    local prev_start, next_start
+
+    if first then
+        prev_start = first - 1
+        next_start = last_or_ins + 1
+    else
+        local syn_target
+        if self.n_syn and self.n_syn > 0 then
+            local sfirst = bsearch(self.n_syn,
+                function(i) return (self:_syn_entry(i)) end, word)
+            if sfirst then
+                local _, target = self:_syn_entry(sfirst)
+                if target and target < n then
+                    syn_target = target
+                end
+            end
+        end
+        if syn_target then
+            local base_word = self:_idx_word(syn_target)
+            local bfirst, blast = syn_target, syn_target
+            while bfirst > 0 and M.cmp(base_word, self:_idx_word(bfirst - 1)) == 0 do
+                bfirst = bfirst - 1
+            end
+            while blast < n - 1 and M.cmp(base_word, self:_idx_word(blast + 1)) == 0 do
+                blast = blast + 1
+            end
+            prev_start = bfirst - 1
+            next_start = blast + 1
+        else
+            prev_start = last_or_ins - 1
+            next_start = last_or_ins
+        end
+    end
+
+    local prev_words, next_words = {}, {}
+    local last_w = nil
+    for i = prev_start, 0, -1 do
+        local w = self:_idx_word(i)
+        if w ~= last_w then
+            prev_words[#prev_words + 1] = w
+            last_w = w
+            if #prev_words >= count then
+                break
+            end
+        end
+    end
+
+    last_w = nil
+    for i = next_start, n - 1 do
+        local w = self:_idx_word(i)
+        if w ~= last_w then
+            next_words[#next_words + 1] = w
+            last_w = w
+            if #next_words >= count then
+                break
+            end
+        end
+    end
+
+    return { prev = prev_words, next = next_words }
 end
 
 return M
