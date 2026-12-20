@@ -1163,6 +1163,19 @@ function FloatingDictionary:showReviewPopup(word, results)
 			center_on_screen = true,
 			custom_title = _("Word to review"),
 			actions = action_specs,
+			lookup_word_callback = function(text)
+				if not text or text == "" then
+					return true
+				end
+				local dict_self = self.ui and self.ui.dictionary
+				if not dict_self or type(dict_self.onLookupWord) ~= "function" then
+					return true
+				end
+				closeAllReviewPopups()
+				self:closeAllCards()
+				self.cascade_history = {}
+				return self:lookupSelectedWord(dict_self, text)
+			end,
 			open_callback = nil,
 			prev_callback = function()
 				return showReviewResult(current_index - 1)
