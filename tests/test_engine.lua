@@ -111,4 +111,32 @@ T.case("engine: empty dict dir defers to sdcv", function()
     os.execute(string.format("rmdir %q", tmp))
 end)
 
+T.case("engine: neighbors and lookup_in_dict", function()
+    local e = new_engine()
+    local nb, err = e:neighbors("Fixture fixture h", "book", 1)
+    assert(nb, err)
+    T.eq(nb.dict, "Fixture fixture h")
+    T.eq(nb.prev[1], "Book")
+    T.eq(nb.next[1], "zebra")
+
+    -- nil dict_name uses fallback_names priority (no_result browsing)
+    local nb_fb = assert(e:neighbors(nil, "car", 1, { "No Such Dict", "Fixture fixture h" }))
+    T.eq(nb_fb.dict, "Fixture fixture h")
+    T.eq(nb_fb.prev[1], "book")
+    T.eq(nb_fb.next[1], "zebra")
+
+    -- unknown explicit dict fails cleanly
+    local nb_bad, reason = e:neighbors("No Such Dict", "book", 1)
+    T.eq(nb_bad, nil)
+    assert(reason)
+
+    -- lookup_in_dict stays scoped to the requested dictionary
+    local entries = assert(e:lookup_in_dict("Fixture fixture h", "book"))
+    T.eq(#entries, 2)
+    T.eq(entries[1].dict, "Fixture fixture h")
+    T.eq(entries[1].word, "book")
+    local miss = assert(e:lookup_in_dict("Fixture fixture h", "cat"))
+    T.eq(#miss, 0)
+end)
+
 T.finish("test_engine")

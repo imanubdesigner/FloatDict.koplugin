@@ -55,6 +55,10 @@ function FloatingDictionary:isActionVisible(action_id)
 	end
 	local saved = self:getVisibleActionsSetting()
 	if saved[action_id] == nil then
+		local action = C.ACTION_BY_ID[action_id]
+		if action and action.default_hidden then
+			return false
+		end
 		return true -- shown by default
 	end
 	return saved[action_id] and true or false
@@ -790,7 +794,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		--
 		-- This is a deliberate guarantee of issue #3: the "Buttons shown in
 		-- preview" list must never include button icons.
-		if not action.kind then
+		if not action.kind or action.kind == "word_prev" or action.kind == "word_next" then
 			table.insert(orderable, action)
 		end
 	end

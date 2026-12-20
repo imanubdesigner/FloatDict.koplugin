@@ -89,6 +89,79 @@ function FloatingDictionary:getFastDictEngine(rd)
 	return fastdict_shared.engine
 end
 
+-- Returns { dict = bookname, prev_word = string|nil, next_word = string|nil }
+-- for the dictionary currently displayed in `result` (or the highest-priority
+-- StarDict dictionary when `result.no_result`), or nil when FastDict is
+-- disabled/unavailable.
+function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
+	if not self:isFastDictEnabled() or fastdict_shared.session_disabled then
+		return nil
+	end
+	rd = rd or (self.ui and self.ui.dictionary)
+	if not rd or not rd.data_dir then
+		return nil
+	end
+	local dict_name = (result and not result.no_result and result.dict and result.dict ~= "") and result.dict or nil
+	local target_word = (result and not result.no_result and result.word and result.word ~= "") and result.word or word
+	if type(target_word) ~= "string" or target_word == "" then
+		return nil
+	end
+	local fallback_names = (not dict_name and self.getDictionaryOrderSetting)
+		and self:getDictionaryOrderSetting() or nil
+	local ok, nb, reason = pcall(function()
+		return self:getFastDictEngine(rd):neighbors(dict_name, target_word, 1, fallback_names)
+	end)
+	if not ok then
+		logger.warn("FastDict: neighbors lookup failed:", nb)
+		return nil
+	end
+	if not nb then
+		logger.dbg("FastDict: neighbors unavailable:", reason)
+		return nil
+	end
+	return {
+		dict = nb.dict,
+		prev_word = nb.prev and nb.prev[1] or nil,
+		next_word = nb.next and nb.next[1] or nil,
+	}
+end
+
+-- Looks up an exact headword inside one StarDict dictionary via FastDict,
+-- preserving dictionary CSS / resource directory metadata from the previous
+-- result when staying in the same dictionary.
+function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_result)
+	if not self:isFastDictEnabled() or fastdict_shared.session_disabled then
+		return nil
+	end
+	rd = rd or (self.ui and self.ui.dictionary)
+	if not rd or not rd.data_dir then
+		return nil
+	end
+	local ok, entries, reason = pcall(function()
+		return self:getFastDictEngine(rd):lookup_in_dict(dict_name, word)
+	end)
+	if not ok then
+		logger.warn("FastDict: neighbor word lookup failed:", entries)
+		return nil
+	end
+	if not entries or #entries == 0 then
+		logger.dbg("FastDict: neighbor word lookup empty:", reason)
+		return nil
+	end
+	local same_dict = template_result and template_result.dict == dict_name
+	if same_dict then
+		for _, entry in ipairs(entries) do
+			if template_result.css ~= nil then
+				entry.css = template_result.css
+			end
+			if template_result.dictionary_resource_directory ~= nil then
+				entry.dictionary_resource_directory = template_result.dictionary_resource_directory
+			end
+		end
+	end
+	return entries
+end
+
 -- Installs the rawSdcv hook exactly once per app run (idempotent, like
 -- patchDictionary above), regardless of how many FloatingDictionary
 -- instances get init()ed across documents.

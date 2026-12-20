@@ -30,7 +30,11 @@ local function getButtonInitial(text)
 	if type(text) ~= "string" or text == "" then
 		return "?"
 	end
-	return text:sub(1, 1):upper()
+	local first = text:match("^([%z\1-\127\194-\244][\128-\191]*)") or text:sub(1, 1)
+	if #first == 1 then
+		return first:upper()
+	end
+	return first
 end
 
 -- Small helpers --------------------------------------------------------------
