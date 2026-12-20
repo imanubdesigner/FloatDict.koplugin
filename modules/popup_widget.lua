@@ -417,6 +417,7 @@ function FloatingDictionaryPopup:init()
 	if self.center_on_screen then
 		-- Word-review popup: centered exactly in the middle of the screen,
 		-- both horizontally and vertically, instead of anchored to an edge.
+		self.card_y = math.max(0, math.floor((screen_height - self.height) / 2))
 		self[1] = CenterContainer:new({
 			dimen = Screen:getSize(),
 			card_row,
@@ -475,8 +476,9 @@ function FloatingDictionaryPopup:init()
 			target_y = self.anchor_top and edge_margin or (screen_height - self.height - edge_margin)
 		end
 
+		self.card_y = math.max(0, math.floor(target_y))
 		self[1] = VerticalGroup:new({
-			VerticalSpan:new({ width = math.max(0, math.floor(target_y)) }),
+			VerticalSpan:new({ width = self.card_y }),
 			card_row,
 		})
 	end

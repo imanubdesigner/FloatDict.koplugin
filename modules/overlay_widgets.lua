@@ -333,19 +333,29 @@ function FloatingActionMenu:init()
 	end
 
 	-- The dictionary card's own current on-screen rectangle, when available,
-	-- so tier 2/3 below can avoid actually overlapping it ("sin
-	-- reemplazarlo"). Not always present (e.g. very first paint before the
-	-- dictionary card has ever been drawn), in which case every dict-overlap
-	-- check below simply treats it as "no dictionary to avoid".
+	-- so tier 1/2 below can avoid actually overlapping it ("sin
+	-- reemplazarlo"). Falls back to dict_popup.card_y/height when the
+	-- dictionary card has not run paintTo yet (container.dimen.y is still 0).
 	local dict_popup = self.plugin and self.plugin.current_popup
 	local dict_dimen = dict_popup and dict_popup.container and dict_popup.container.dimen
+	local dict_top, dict_bottom
+	if dict_dimen and dict_dimen.h and dict_dimen.h > 0
+		and (dict_dimen.y ~= 0 or (dict_popup and dict_popup.card_y == 0)) then
+		dict_top = dict_dimen.y
+		dict_bottom = dict_dimen.y + dict_dimen.h
+	elseif dict_popup and dict_popup.card_y and dict_popup.height then
+		dict_top = dict_popup.card_y
+		dict_bottom = dict_popup.card_y + dict_popup.height
+	elseif dict_dimen and dict_dimen.h and dict_dimen.h > 0 then
+		dict_top = dict_dimen.y
+		dict_bottom = dict_dimen.y + dict_dimen.h
+	end
 
 	local function overlapsDict(y)
-		if not dict_dimen then
+		if not dict_top or not dict_bottom then
 			return false
 		end
 		local card_top, card_bottom = y, y + card_h
-		local dict_top, dict_bottom = dict_dimen.y, dict_dimen.y + dict_dimen.h
 		return card_top < dict_bottom and card_bottom > dict_top
 	end
 
@@ -361,8 +371,8 @@ function FloatingActionMenu:init()
 
 		-- Positioning priority (see feature request #4):
 		--   1. Opposite side from the dictionary (the normal case).
-		--   2. Same side as the dictionary, stacked next to its card
-		--      instead of overlapping it.
+		--   2. Same side as the dictionary, or stacked flush above/below the
+		--      dictionary card without overlapping it, closest to selection.
 		--   3. Overlap the selection itself, but stay fully on screen.
 		--   4. Centered on the selection, as an absolute last resort.
 		local top_candidate = sel_top - gap - card_h
@@ -377,24 +387,33 @@ function FloatingActionMenu:init()
 			-- Tier 1, anchored bottom.
 			target_y = bottom_candidate
 		else
-			-- Tier 2: try the dictionary's own side instead, stacked flush
-			-- against its card rather than on top of it.
-			local same_side_candidate = self.anchor_top and bottom_candidate or top_candidate
+			-- Tier 2: try the opposite candidate plus both edges flush
+			-- against the dictionary card, keeping the valid non-overlapping
+			-- position closest to the selected text.
+			local candidates = {
+				self.anchor_top and bottom_candidate or top_candidate,
+			}
+			if dict_top and dict_bottom then
+				table.insert(candidates, dict_top - gap - card_h)
+				table.insert(candidates, dict_bottom + gap)
+			end
 
-			if overlapsDict(same_side_candidate) then
-				if same_side_candidate < dict_dimen.y then
-					same_side_candidate = dict_dimen.y - gap - card_h
-				else
-					same_side_candidate = dict_dimen.y + dict_dimen.h + gap
+			local sel_mid = (sel_top + sel_bottom) / 2
+			local best_y, best_dist
+			for _, cand in ipairs(candidates) do
+				if cand >= screen_margin
+					and (cand + card_h) <= (screen_height - screen_margin)
+					and not overlapsDict(cand) then
+					local dist = math.abs((cand + card_h / 2) - sel_mid)
+					if not best_dist or dist < best_dist then
+						best_y = cand
+						best_dist = dist
+					end
 				end
 			end
 
-			local same_side_fits = same_side_candidate >= screen_margin
-				and (same_side_candidate + card_h) <= (screen_height - screen_margin)
-				and not overlapsDict(same_side_candidate)
-
-			if same_side_fits then
-				target_y = same_side_candidate
+			if best_y then
+				target_y = best_y
 			else
 				-- Tier 3: no side has room without either running off
 				-- screen or replacing the dictionary card -- allow
