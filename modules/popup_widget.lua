@@ -112,11 +112,17 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                   -- whenever a real cascade trail (2+ deep) needs to be
 	                   -- shown instead, so back-navigation isn't lost.
 	style_id = nil, -- popup presentation style id (POPUP_STYLE_CLASSIC/
-	                -- POPUP_STYLE_KOBO/...), as chosen by the user in the
-	                -- settings menu; falls back to POPUP_STYLE_DEFAULT. Only
-	                -- ever affects layout constants and header CSS (see
-	                -- getPopupStyleLayout/getPopupStyleHeaderCss) -- never
-	                -- plugin logic or data.
+	                -- POPUP_STYLE_KOBO/POPUP_STYLE_KOBO_COMPACT/...), as chosen
+	                -- by the user in the settings menu; falls back to
+	                -- POPUP_STYLE_DEFAULT. Only ever affects layout constants
+	                -- and header CSS (see getPopupStyleLayout/
+	                -- getPopupStyleHeaderCss) -- never plugin logic or data.
+	header_word = nil, -- Kobo Compact: native headword text rendered beside buttons
+	header_counter = nil, -- Kobo Compact: optional " · n/m" counter beside headword
+	header_pron = nil, -- Kobo Compact: optional pronunciation text beside headword
+	header_font_face = nil, -- Kobo Compact: resolved bold-italic font face for headword
+	header_font_is_bold = false, -- true when header_font_face is already a bold font file
+	header_meta_face = nil, -- Kobo Compact: resolved muted font face for pron/counter
 })
 
 function FloatingDictionaryPopup:init()
@@ -178,9 +184,40 @@ function FloatingDictionaryPopup:init()
 	end
 
 	local content_width = math.max(C.MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
+	local buttons_in_header = layout.buttons_in_header and true or false
 	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT))
-	local buttons = self:makeButtons(buttons_full_width)
-	local buttons_height = self:getWidgetHeight(buttons, self.button_row_height or C.BUTTON_HEIGHT)
+	local buttons
+	local buttons_height = 0
+	local header_rows = {}
+	local header_extra_height = 0
+
+	if buttons_in_header then
+		local header_widget = self:makeHeaderWithButtons(content_width)
+		local header_h = self:getWidgetHeight(header_widget, self.button_row_height or C.BUTTON_HEIGHT)
+		local sep_top = layout.header_separator_gap_top or Screen:scaleBySize(4)
+		local sep_h = layout.button_row_separator_width
+		local sep_bottom = layout.header_separator_gap_bottom or Screen:scaleBySize(6)
+
+		table.insert(header_rows, HorizontalGroup:new({
+			HorizontalSpan:new({ width = layout.content_padding_left }),
+			header_widget,
+			HorizontalSpan:new({ width = layout.content_padding_right }),
+		}))
+		table.insert(header_rows, VerticalSpan:new({ width = sep_top }))
+		table.insert(header_rows, HorizontalGroup:new({
+			HorizontalSpan:new({ width = layout.content_padding_left }),
+			LineWidget:new({
+				background = layout.body_separator_color,
+				dimen = Geom:new({ w = content_width, h = sep_h }),
+			}),
+			HorizontalSpan:new({ width = layout.content_padding_right }),
+		}))
+		table.insert(header_rows, VerticalSpan:new({ width = sep_bottom }))
+		header_extra_height = header_h + sep_top + sep_h + sep_bottom
+	else
+		buttons = self:makeButtons(buttons_full_width)
+		buttons_height = self:getWidgetHeight(buttons, self.button_row_height or C.BUTTON_HEIGHT)
+	end
 
 	-- Breadcrumb strip: only built (and only takes up space) when there's an
 	-- actual cascade trail (2+ steps) to show. Sits glued to the top of the
@@ -266,9 +303,9 @@ function FloatingDictionaryPopup:init()
 	local body_sep_h = layout.button_row_separator_width
 	local body_sep_color = layout.body_separator_color
 	local kindle_end_line_h = 0
-	if layout.top_border_only then
-		-- Kindle: the gray hairline above the footer is not drawn at all
-		-- (it showed up as an unwanted gray line at the screen's bottom).
+	if layout.top_border_only or buttons_in_header then
+		-- Kindle: the gray hairline above the footer is not drawn at all.
+		-- Kobo Compact: buttons live in the header, so there is no footer bar.
 		body_sep_h = 0
 	end
 	if kindle_top_docked then
@@ -278,8 +315,10 @@ function FloatingDictionaryPopup:init()
 		kindle_end_line_h = math.max(1, border_thickness)
 	end
 
-	local fixed_height = layout.panel_padding_top + breadcrumb_extra_height + layout.text_button_gap
-		+ body_sep_h + layout.button_row_separator_gap + buttons_height
+	local footer_gap_top = buttons_in_header and 0 or layout.text_button_gap
+	local footer_gap_sep = buttons_in_header and 0 or layout.button_row_separator_gap
+	local fixed_height = layout.panel_padding_top + breadcrumb_extra_height + header_extra_height
+		+ footer_gap_top + body_sep_h + footer_gap_sep + buttons_height
 		+ layout.panel_padding_bottom + border_height_allowance + kindle_end_line_h
 	local min_html_height = Screen:scaleBySize(40)
 	local max_html_height = math.max(max_popup_height - fixed_height, min_html_height)
@@ -332,20 +371,25 @@ function FloatingDictionaryPopup:init()
 	for _, row in ipairs(breadcrumb_rows) do
 		table.insert(body_rows, row)
 	end
+	for _, row in ipairs(header_rows) do
+		table.insert(body_rows, row)
+	end
 	table.insert(body_rows, HorizontalGroup:new({
 		HorizontalSpan:new({ width = layout.content_padding_left }),
 		self.htmlwidget,
 		HorizontalSpan:new({ width = layout.content_padding_right }),
 	}))
-	table.insert(body_rows, VerticalSpan:new({ width = layout.text_button_gap }))
-	if body_sep_h > 0 then
-		table.insert(body_rows, LineWidget:new({
-			background = body_sep_color,
-			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
-		}))
+	if not buttons_in_header then
+		table.insert(body_rows, VerticalSpan:new({ width = layout.text_button_gap }))
+		if body_sep_h > 0 then
+			table.insert(body_rows, LineWidget:new({
+				background = body_sep_color,
+				dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
+			}))
+		end
+		table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
+		table.insert(body_rows, buttons)
 	end
-	table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
-	table.insert(body_rows, buttons)
 	table.insert(body_rows, VerticalSpan:new({ width = layout.panel_padding_bottom }))
 	if kindle_end_line_h > 0 then
 		table.insert(body_rows, LineWidget:new({
@@ -631,6 +675,169 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	end
 
 	return HorizontalGroup:new(widgets)
+end
+
+-- Kobo Compact only: renders the headword (plus optional pronunciation and
+-- result counter) on the left and the compact action buttons packed on the
+-- right, all inside a single HorizontalGroup of width `content_width`. If
+-- the user configured too many/wide buttons to leave room for the headword,
+-- falls back cleanly to placing the compact buttons on a second row directly
+-- beneath the headword so nothing overflows the card frame.
+function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
+	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
+	local button_height = self.button_row_height or C.BUTTON_HEIGHT
+	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
+	local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
+	local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+	local button_gap = layout.button_compact_gap or 0
+	local header_gap = Screen:scaleBySize(8)
+
+	local button_widgets = {}
+	local sum_buttons_w = 0
+	for index, action in ipairs(self.actions or {}) do
+		local spec = action.spec or { icon = C.ICON_SEARCH }
+		local btn = PreviewButton:new({
+			text = spec.text,
+			icon = spec.icon,
+			icon_file = spec.icon_file,
+			face = self.button_face,
+			disabled = spec.disabled,
+			width = nil,
+			auto_width = true,
+			no_truncate = true,
+			height = compact_height,
+			icon_width = compact_icon_size,
+			icon_height = compact_icon_size,
+			show_parent = self,
+			callback = function()
+				return self:onActionButton(index)
+			end,
+		})
+		local sz = btn:getSize()
+		sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
+		table.insert(button_widgets, btn)
+	end
+
+	local button_count = #button_widgets
+	local gap_count = math.max(0, button_count - 1)
+	local min_word_area = math.min(math.floor(content_width * 0.30), Screen:scaleBySize(120))
+	local needs_gap = button_count > 0 and header_gap or 0
+
+	-- Shrink inter-button gap to 0 if needed before wrapping onto a second row.
+	local used_gap = button_gap
+	if button_count > 0 and used_gap > 0
+		and (sum_buttons_w + used_gap * gap_count + needs_gap + min_word_area > content_width) then
+		used_gap = 0
+	end
+
+	local buttons_group = nil
+	local buttons_w = 0
+	if button_count > 0 then
+		local packed = {}
+		for index, btn in ipairs(button_widgets) do
+			if index > 1 and used_gap > 0 then
+				table.insert(packed, HorizontalSpan:new({ width = used_gap }))
+			end
+			table.insert(packed, btn)
+		end
+		buttons_group = HorizontalGroup:new(packed)
+		local sz = buttons_group:getSize()
+		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
+	end
+
+	local word_face = self.header_font_face or self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
+	local word_bold = not self.header_font_is_bold
+	local meta_face = self.header_meta_face or Font:getFace("cfont", layout.breadcrumb_font_size)
+
+	local suffix_widgets = {}
+	local suffix_w = 0
+	if self.header_pron and self.header_pron ~= "" then
+		local pron_gap = Screen:scaleBySize(6)
+		local pron_w_widget = TextWidget:new({
+			text = self.header_pron,
+			face = meta_face,
+			bold = false,
+			fgcolor = Blitbuffer.COLOR_GRAY,
+		})
+		local sz = pron_w_widget:getSize()
+		table.insert(suffix_widgets, HorizontalSpan:new({ width = pron_gap }))
+		table.insert(suffix_widgets, pron_w_widget)
+		suffix_w = suffix_w + pron_gap + (sz and sz.w or 0)
+	end
+	if self.header_counter and self.header_counter ~= "" then
+		local counter_widget = TextWidget:new({
+			text = self.header_counter,
+			face = meta_face,
+			bold = false,
+			fgcolor = Blitbuffer.COLOR_GRAY,
+		})
+		local sz = counter_widget:getSize()
+		table.insert(suffix_widgets, counter_widget)
+		suffix_w = suffix_w + (sz and sz.w or 0)
+	end
+
+	local fits_single_row = (not buttons_group) or (buttons_w + needs_gap + min_word_area <= content_width)
+
+	if fits_single_row then
+		-- Drop pronunciation from the single row only if suffix alone would
+		-- squeeze the headword below a readable floor.
+		local available_left = math.max(1, content_width - buttons_w - needs_gap)
+		local word_max_w = math.max(Screen:scaleBySize(40), available_left - suffix_w)
+		if word_max_w + suffix_w > available_left then
+			word_max_w = math.max(1, available_left - suffix_w)
+		end
+
+		local word_widget = TextWidget:new({
+			text = self.header_word or "",
+			face = word_face,
+			bold = word_bold,
+			max_width = word_max_w,
+		})
+		local left_items = { word_widget }
+		for _, w in ipairs(suffix_widgets) do
+			table.insert(left_items, w)
+		end
+		local left_group = HorizontalGroup:new(left_items)
+		local left_sz = left_group:getSize()
+		local left_w = (left_sz and left_sz.w or 0)
+		local spacer_w = math.max(0, content_width - left_w - buttons_w)
+
+		local row_items = { left_group, HorizontalSpan:new({ width = spacer_w }) }
+		if buttons_group then
+			table.insert(row_items, buttons_group)
+		end
+		return HorizontalGroup:new(row_items)
+	end
+
+	-- Overflow fallback: headword row on top, compact buttons row underneath,
+	-- both padded to content_width so alignment stays flush left.
+	local word_max_w = math.max(Screen:scaleBySize(40), content_width - suffix_w)
+	local word_widget = TextWidget:new({
+		text = self.header_word or "",
+		face = word_face,
+		bold = word_bold,
+		max_width = word_max_w,
+	})
+	local left_items = { word_widget }
+	for _, w in ipairs(suffix_widgets) do
+		table.insert(left_items, w)
+	end
+	local left_group = HorizontalGroup:new(left_items)
+	local left_sz = left_group:getSize()
+	local left_filler = math.max(0, content_width - (left_sz and left_sz.w or 0))
+	local buttons_filler = math.max(0, content_width - buttons_w)
+
+	return VerticalGroup:new({
+		HorizontalGroup:new({
+			left_group,
+			HorizontalSpan:new({ width = left_filler }),
+		}),
+		VerticalSpan:new({ width = Screen:scaleBySize(4) }),
+		HorizontalGroup:new({
+			buttons_group,
+			HorizontalSpan:new({ width = buttons_filler }),
+		}),
+	})
 end
 
 -- Builds the footer row of buttons.

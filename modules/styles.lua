@@ -52,6 +52,7 @@ local Styles = {}
 local POPUP_STYLES = {
 	{ id = C.POPUP_STYLE_CLASSIC, text = _("Classic") },
 	{ id = C.POPUP_STYLE_KOBO, text = _("Kobo") },
+	{ id = C.POPUP_STYLE_KOBO_COMPACT, text = _("Kobo Compact") },
 	{ id = C.POPUP_STYLE_KINDLE, text = _("Kindle") },
 }
 
@@ -116,6 +117,33 @@ local POPUP_STYLE_LAYOUT = {
 		-- separators at all in the reference image, just even spacing).
 		button_compact_gap = Screen:scaleBySize(14),
 	},
+	[C.POPUP_STYLE_KOBO_COMPACT] = {
+		-- Kobo Compact: reuses Kobo's rectangular card, margins, and compact
+		-- icon sizing, but moves the action buttons into a single native
+		-- header row beside the headword and omits the bottom footer bar.
+		panel_padding_top = Screen:scaleBySize(8),
+		panel_padding_bottom = Screen:scaleBySize(8),
+		text_button_gap = 0,
+		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
+		button_row_separator_gap = 0,
+		content_padding_left = Screen:scaleBySize(20),
+		content_padding_right = Screen:scaleBySize(18),
+		card_outer_side_margin = Screen:scaleBySize(6),
+		card_outer_bottom_margin = Screen:scaleBySize(6),
+		card_radius = 0,
+		breadcrumb_font_size = 14,
+		breadcrumb_gap = Screen:scaleBySize(6),
+		breadcrumb_bottom_margin = Screen:scaleBySize(2),
+		breadcrumb_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		button_layout_mode = "compact_left",
+		buttons_in_header = true,
+		button_height_scale = 0.72,
+		button_icon_scale = 0.8,
+		button_compact_gap = Screen:scaleBySize(4),
+		header_separator_gap_top = Screen:scaleBySize(4),
+		header_separator_gap_bottom = Screen:scaleBySize(6),
+	},
 	[C.POPUP_STYLE_KINDLE] = {
 		-- Roomier top padding than Classic/Kobo: the reference screenshot
 		-- gives the headword its own clear band before the definition
@@ -169,7 +197,7 @@ end
 -- the *only* place the popup's word/dictionary-name/definition typography
 -- differs between styles; the surrounding HTML/data pipeline is identical.
 local function getPopupStyleHeaderCss(style_id)
-	if style_id == C.POPUP_STYLE_KOBO then
+	if style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KOBO_COMPACT then
 		return [[
 .floatingdictionary-word {
     font-size: 1.55em;
@@ -324,7 +352,7 @@ end
 -- Resolves the book's font family to an actual Font face object, for widgets
 -- that need a real bitmap face (e.g. TextWidget-based buttons) rather than a
 -- CSS font-family string. Mirrors the getFontSafe() approach in xray_ui.lua.
-local function getDocFontFace(plugin, size)
+local function getDocFontFace(plugin, size, bold, italic)
 	local font_family = getDocFontFamily(plugin)
 
 	if font_family and font_family ~= "" then
@@ -332,21 +360,31 @@ local function getDocFontFace(plugin, size)
 		if ok and credoc and credoc.engineInit then
 			local ok2, cre = pcall(credoc.engineInit, credoc)
 			if ok2 and cre and cre.getFontFaceFilenameAndFaceIndex then
-				local filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family)
+				local filename, faceindex
+				local exact_variant = false
+				if bold or italic then
+					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, bold and true or false, italic and true or false)
+					if filename then
+						exact_variant = true
+					end
+				end
+				if not filename then
+					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family)
+				end
 				if not filename then
 					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, nil, true)
 				end
 				if filename then
 					local face_ok, face = pcall(Font.getFace, Font, filename, size, faceindex)
 					if face_ok and face then
-						return face
+						return face, exact_variant
 					end
 				end
 			end
 		end
 	end
 
-	return Font:getFace("cfont", size)
+	return Font:getFace("cfont", size), false
 end
 
 -- MuPDF (which renders our HTML popup body) silently ignores a plain
