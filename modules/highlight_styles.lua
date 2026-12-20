@@ -613,11 +613,212 @@ end
 -- opened before any menu has triggered ReaderHighlight:addToMainMenu at
 -- least once), only the fancy-style thickness controls are shown; opening
 -- the settings menu again after that will include the native items too.
+-- Shared helper to filter and patch KOReader's native highlight submenu items
+-- so they can be folded into Floating Dictionary -> Highlight styles.
+local function processNativeHighlightSubItems(highlight_self, sub_items)
+	if type(sub_items) ~= "table" then
+		return {}
+	end
+
+	-- Fix a stock KOReader bug in "Apply current style and color
+	-- to all highlights": unlike the per-item style/color editor
+	-- (ReaderHighlight:editHighlightStyle / editHighlightColor,
+	-- which both fire an "AnnotationsModified" event after
+	-- changing an item), the "apply to all" callback only calls
+	-- UIManager:setDirty(self.dialog, "ui") after updating every
+	-- annotation's drawer/color. setDirty alone does not
+	-- invalidate crengine's own highlight render cache, so nothing
+	-- visibly changes -- not even after turning pages -- even
+	-- though the underlying annotation data was updated
+	-- correctly. Wrapping this one item's callback (found by its
+	-- known text, since it isn't its own named function) to also
+	-- fire "AnnotationsModified" for every touched annotation,
+	-- exactly like the individual editors do, is the minimal fix:
+	-- it does not touch how the confirmation dialog or the
+	-- counting/notification logic work, only adds the missing
+	-- refresh step after they run.
+	for _idx, item in ipairs(sub_items) do
+		if item.text == _("Apply current style and color to all highlights")
+			and type(item.callback) == "function" and not item._floatingdictionary_refresh_patched then
+			local original_callback = item.callback
+			item._floatingdictionary_refresh_patched = true
+			item.callback = function(...)
+				-- The original callback shows a ConfirmBox and
+				-- only updates annotations inside *its*
+				-- ok_callback, once the user actually confirms.
+				-- To fire the refresh at the right time (after
+				-- confirmation, not right after the dialog is
+				-- merely shown), this temporarily wraps
+				-- UIManager:show for the duration of the
+				-- original callback: if the widget it's asked to
+				-- show is a ConfirmBox with an ok_callback (which
+				-- is exactly what the original callback creates),
+				-- that ok_callback is wrapped to run the refresh
+				-- afterwards. Any other widget shown during this
+				-- window (there shouldn't be any) passes through
+				-- untouched.
+				local original_show = UIManager.show
+				UIManager.show = function(ui_self, widget, ...)
+					local ok_wrap, err_wrap = pcall(function()
+						if widget and widget.ok_callback and type(widget.ok_callback) == "function"
+							and not widget._floatingdictionary_refresh_patched then
+							local original_ok_callback = widget.ok_callback
+							widget._floatingdictionary_refresh_patched = true
+							widget.ok_callback = function(...)
+								original_ok_callback(...)
+								local ok_refresh, err_refresh = pcall(function()
+									if highlight_self.ui and highlight_self.ui.annotation and highlight_self.ui.annotation.annotations then
+										for _, annotation in ipairs(highlight_self.ui.annotation.annotations) do
+											if annotation.drawer then
+												highlight_self.ui:handleEvent(Event:new("AnnotationsModified", { annotation }))
+											end
+										end
+									end
+								end)
+								if not ok_refresh then
+									logger.warn("FloatingDictionary: failed to refresh highlights after 'apply to all':", err_refresh)
+								end
+							end
+						end
+					end)
+					if not ok_wrap then
+						logger.warn("FloatingDictionary: failed to wrap 'apply to all' confirmation:", err_wrap)
+					end
+					return original_show(ui_self, widget, ...)
+				end
+
+				local ok_call, err_call = pcall(original_callback, ...)
+
+				UIManager.show = original_show
+
+				if not ok_call then
+					logger.warn("FloatingDictionary: 'apply to all' callback failed:", err_call)
+				end
+			end
+		end
+	end
+
+	-- Drop the trailing " ★" default-style marker from the style
+	-- radio buttons' text_func (e.g. "Lighten ★" -> "Lighten"),
+	-- leaving the plain style name with no extra decoration.
+	for _idx, item in ipairs(sub_items) do
+		if item.radio and type(item.text_func) == "function" and not item._floatingdictionary_star_stripped then
+			local original_text_func = item.text_func
+			item._floatingdictionary_star_stripped = true
+			item.text_func = function()
+				local text = original_text_func()
+				text = text:gsub("%s*\xE2\x98\x85%s*$", "")
+				return text
+			end
+		end
+	end
+
+	-- Remove the items this plugin's simplified menu no longer
+	-- needs: Highlight colour, Gray highlight opacity, Highlight
+	-- line height, and Note marker. Matched by their known
+	-- text/text_func output so this keeps working even if
+	-- ReaderHighlight reorders its own sub_item_table, and
+	-- doesn't touch anything else (style radios, "Apply to all",
+	-- PDF write-in) since those are left in place untouched.
+	local HIDDEN_NATIVE_PREFIXES = {
+		_("Highlight color: "), -- KOReader menu text (US spelling)
+		_("Gray highlight opacity: "),
+		_("Highlight line height: "),
+		_("Note marker: "),
+	}
+	local filtered_items = {}
+	for _idx, item in ipairs(sub_items) do
+		local item_text = item.text
+		if not item_text and type(item.text_func) == "function" then
+			local ok_text, text_result = pcall(item.text_func)
+			if ok_text then
+				item_text = text_result
+			end
+		end
+		local hidden = false
+		if item_text then
+			for _, prefix in ipairs(HIDDEN_NATIVE_PREFIXES) do
+				if item_text:sub(1, #prefix) == prefix then
+					hidden = true
+					break
+				end
+			end
+		end
+		if not hidden then
+			table.insert(filtered_items, item)
+		end
+	end
+
+	-- Move "Apply current style and color to all highlights" to
+	-- the very front of the menu, ahead of the style radios and
+	-- everything else, per the requested menu ordering. Every
+	-- other item keeps its existing relative order.
+	local apply_index = nil
+	for idx, item in ipairs(filtered_items) do
+		if item.text == _("Apply current style and color to all highlights") then
+			apply_index = idx
+			break
+		end
+	end
+	if apply_index then
+		local apply_item = table.remove(filtered_items, apply_index)
+		apply_item.separator = true
+		table.insert(filtered_items, 1, apply_item)
+	end
+
+	-- Clear any leftover separator on what is now the last item
+	-- (it may have been "Apply to all"'s old neighbour) so the
+	-- menu doesn't end with a stray divider line, then restore
+	-- the separator that used to follow the style radio group.
+	for idx, item in ipairs(filtered_items) do
+		if item.radio and (not filtered_items[idx + 1] or not filtered_items[idx + 1].radio) then
+			item.separator = true
+		end
+	end
+
+	return filtered_items
+end
+
+local function getNativeHighlightSubItems(self)
+	local highlight = self.ui and self.ui.highlight
+	if not highlight then
+		return nil
+	end
+	if not highlight._floatingdictionary_menu_patched then
+		self:patchHighlightMenu()
+	end
+	if not highlight._floatingdictionary_native_sub_items
+		and type(highlight._floatingdictionary_native_sub_items_func) ~= "function"
+		and type(highlight.addToMainMenu) == "function" then
+		local ok_capture, err_capture = pcall(highlight.addToMainMenu, highlight, {})
+		if not ok_capture then
+			logger.warn("FloatingDictionary: lazy highlight menu capture failed:", err_capture)
+		end
+	end
+	if type(highlight._floatingdictionary_native_sub_items_func) == "function" then
+		local ok_sub, raw_items = pcall(highlight._floatingdictionary_native_sub_items_func)
+		if not ok_sub then
+			logger.warn("FloatingDictionary: highlight sub_item_table_func failed:", raw_items)
+		elseif type(raw_items) == "table" then
+			local filtered = processNativeHighlightSubItems(highlight, raw_items)
+			if #filtered > 0 then
+				return filtered
+			end
+		end
+	end
+	if type(highlight._floatingdictionary_native_sub_items) == "table"
+		and #highlight._floatingdictionary_native_sub_items > 0 then
+		return highlight._floatingdictionary_native_sub_items
+	end
+	return nil
+end
+
 function FloatingDictionary:genMergedHighlightStylesMenu()
 	local items = {}
+	local native_items = getNativeHighlightSubItems(self)
 
-	if self.native_highlight_sub_items then
-		for _idx, item in ipairs(self.native_highlight_sub_items) do
+	if native_items then
+		for _idx, item in ipairs(native_items) do
 			local style_id = nil
 			local item_text = nil
 			if item.radio then
@@ -682,14 +883,21 @@ function FloatingDictionary:genMergedHighlightStylesMenu()
 				table.insert(items, item)
 			end
 		end
-		if #items > 0 then
-			items[#items].separator = true
-		end
 	end
 
 	local fancy_items = self:genFancyHighlightStylesMenu()
+	if #items > 0 and #fancy_items > 0 then
+		items[#items].separator = true
+	end
 	for _idx, item in ipairs(fancy_items) do
 		table.insert(items, item)
+	end
+
+	if #items == 0 then
+		table.insert(items, {
+			text = _("No highlight styles available"),
+			enabled = false,
+		})
 	end
 
 	return items
@@ -821,7 +1029,6 @@ function FloatingDictionary:patchHighlightMenu()
 	highlight._floatingdictionary_menu_patched = true
 
 	local original_addToMainMenu = highlight.addToMainMenu
-	local plugin = self
 
 	highlight.addToMainMenu = function(highlight_self, menu_items)
 		-- Let ReaderHighlight build menu_items.highlight_options exactly as
@@ -829,173 +1036,34 @@ function FloatingDictionary:patchHighlightMenu()
 		original_addToMainMenu(highlight_self, menu_items)
 
 		local ok, err = pcall(function()
-			if menu_items.highlight_options and menu_items.highlight_options.sub_item_table then
-				-- Fix a stock KOReader bug in "Apply current style and color
-				-- to all highlights": unlike the per-item style/color editor
-				-- (ReaderHighlight:editHighlightStyle / editHighlightColor,
-				-- which both fire an "AnnotationsModified" event after
-				-- changing an item), the "apply to all" callback only calls
-				-- UIManager:setDirty(self.dialog, "ui") after updating every
-				-- annotation's drawer/color. setDirty alone does not
-				-- invalidate crengine's own highlight render cache, so nothing
-				-- visibly changes -- not even after turning pages -- even
-				-- though the underlying annotation data was updated
-				-- correctly. Wrapping this one item's callback (found by its
-				-- known text, since it isn't its own named function) to also
-				-- fire "AnnotationsModified" for every touched annotation,
-				-- exactly like the individual editors do, is the minimal fix:
-				-- it does not touch how the confirmation dialog or the
-				-- counting/notification logic work, only adds the missing
-				-- refresh step after they run.
-				for _idx, item in ipairs(menu_items.highlight_options.sub_item_table) do
-					if item.text == _("Apply current style and color to all highlights")
-						and type(item.callback) == "function" and not item._floatingdictionary_refresh_patched then
-						local original_callback = item.callback
-						item._floatingdictionary_refresh_patched = true
-						item.callback = function(...)
-							-- The original callback shows a ConfirmBox and
-							-- only updates annotations inside *its*
-							-- ok_callback, once the user actually confirms.
-							-- To fire the refresh at the right time (after
-							-- confirmation, not right after the dialog is
-							-- merely shown), this temporarily wraps
-							-- UIManager:show for the duration of the
-							-- original callback: if the widget it's asked to
-							-- show is a ConfirmBox with an ok_callback (which
-							-- is exactly what the original callback creates),
-							-- that ok_callback is wrapped to run the refresh
-							-- afterwards. Any other widget shown during this
-							-- window (there shouldn't be any) passes through
-							-- untouched.
-							local original_show = UIManager.show
-							UIManager.show = function(ui_self, widget, ...)
-								local ok_wrap, err_wrap = pcall(function()
-									if widget and widget.ok_callback and type(widget.ok_callback) == "function"
-										and not widget._floatingdictionary_refresh_patched then
-										local original_ok_callback = widget.ok_callback
-										widget._floatingdictionary_refresh_patched = true
-										widget.ok_callback = function(...)
-											original_ok_callback(...)
-											local ok_refresh, err_refresh = pcall(function()
-												if highlight_self.ui and highlight_self.ui.annotation and highlight_self.ui.annotation.annotations then
-													for _, annotation in ipairs(highlight_self.ui.annotation.annotations) do
-														if annotation.drawer then
-															highlight_self.ui:handleEvent(Event:new("AnnotationsModified", { annotation }))
-														end
-													end
-												end
-											end)
-											if not ok_refresh then
-												logger.warn("FloatingDictionary: failed to refresh highlights after 'apply to all':", err_refresh)
-											end
-										end
-									end
-								end)
-								if not ok_wrap then
-									logger.warn("FloatingDictionary: failed to wrap 'apply to all' confirmation:", err_wrap)
-								end
-								return original_show(ui_self, widget, ...)
-							end
+			local opts = menu_items.highlight_options
+			if not opts then
+				return
+			end
 
-							local ok_call, err_call = pcall(original_callback, ...)
-
-							UIManager.show = original_show
-
-							if not ok_call then
-								logger.warn("FloatingDictionary: 'apply to all' callback failed:", err_call)
-							end
-						end
-					end
-				end
-
+			local captured = false
+			if type(opts.sub_item_table) == "table" then
 				-- Re-captured every time this runs, so it always reflects
 				-- current native items (e.g. the PDF write-in toggle,
 				-- which only appears for is_pdf documents).
-				local sub_items = menu_items.highlight_options.sub_item_table
-
-				-- Drop the trailing " ★" default-style marker from the style
-				-- radio buttons' text_func (e.g. "Lighten ★" -> "Lighten"),
-				-- leaving the plain style name with no extra decoration.
-				for _idx, item in ipairs(sub_items) do
-					if item.radio and type(item.text_func) == "function" and not item._floatingdictionary_star_stripped then
-						local original_text_func = item.text_func
-						item._floatingdictionary_star_stripped = true
-						item.text_func = function()
-							local text = original_text_func()
-							text = text:gsub("%s*\xE2\x98\x85%s*$", "")
-							return text
-						end
-					end
+				local filtered = processNativeHighlightSubItems(highlight_self, opts.sub_item_table)
+				if #filtered > 0 then
+					highlight_self._floatingdictionary_native_sub_items = filtered
+					highlight_self._floatingdictionary_native_sub_items_func = nil
+					captured = true
 				end
-
-				-- Remove the items this plugin's simplified menu no longer
-				-- needs: Highlight colour, Gray highlight opacity, Highlight
-				-- line height, and Note marker. Matched by their known
-				-- text/text_func output so this keeps working even if
-				-- ReaderHighlight reorders its own sub_item_table, and
-				-- doesn't touch anything else (style radios, "Apply to all",
-				-- PDF write-in) since those are left in place untouched.
-				local HIDDEN_NATIVE_PREFIXES = {
-					_("Highlight color: "), -- KOReader menu text (US spelling)
-					_("Gray highlight opacity: "),
-					_("Highlight line height: "),
-					_("Note marker: "),
-				}
-				local filtered_items = {}
-				for _idx, item in ipairs(sub_items) do
-					local item_text = item.text
-					if not item_text and type(item.text_func) == "function" then
-						local ok_text, text_result = pcall(item.text_func)
-						if ok_text then
-							item_text = text_result
-						end
-					end
-					local hidden = false
-					if item_text then
-						for _, prefix in ipairs(HIDDEN_NATIVE_PREFIXES) do
-							if item_text:sub(1, #prefix) == prefix then
-								hidden = true
-								break
-							end
-						end
-					end
-					if not hidden then
-						table.insert(filtered_items, item)
-					end
-				end
-
-				-- Move "Apply current style and color to all highlights" to
-				-- the very front of the menu, ahead of the style radios and
-				-- everything else, per the requested menu ordering. Every
-				-- other item keeps its existing relative order.
-				local apply_index = nil
-				for idx, item in ipairs(filtered_items) do
-					if item.text == _("Apply current style and color to all highlights") then
-						apply_index = idx
-						break
-					end
-				end
-				if apply_index then
-					local apply_item = table.remove(filtered_items, apply_index)
-					apply_item.separator = true
-					table.insert(filtered_items, 1, apply_item)
-				end
-
-				-- Clear any leftover separator on what is now the last item
-				-- (it may have been "Apply to all"'s old neighbour) so the
-				-- menu doesn't end with a stray divider line, then restore
-				-- the separator that used to follow the style radio group.
-				for idx, item in ipairs(filtered_items) do
-					if item.radio and (not filtered_items[idx + 1] or not filtered_items[idx + 1].radio) then
-						item.separator = true
-					end
-				end
-
-				plugin.native_highlight_sub_items = filtered_items
+			elseif type(opts.sub_item_table_func) == "function" then
+				highlight_self._floatingdictionary_native_sub_items = nil
+				highlight_self._floatingdictionary_native_sub_items_func = opts.sub_item_table_func
+				captured = true
 			end
-			-- Hide the independent top-level entry; it now lives inside
-			-- Floating Dictionary -> Highlight styles instead.
-			menu_items.highlight_options = nil
+
+			-- Hide the independent top-level entry only when items were
+			-- actually captured so it lives inside Floating Dictionary ->
+			-- Highlight styles without risking a dead/missing menu.
+			if captured then
+				menu_items.highlight_options = nil
+			end
 		end)
 		if not ok then
 			logger.warn("FloatingDictionary: failed to fold Highlights menu into Floating Dictionary:", err)
