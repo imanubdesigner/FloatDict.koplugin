@@ -1,8 +1,11 @@
 <div align="center">
 
-<!-- <img src="[LOGO_URL]" alt="FloatDict logo" width="120"> -->
-
-# FloatDict
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-floatdict-dark.svg">
+    <img src="docs/brand/logo-floatdict.svg" alt="FloatDict" width="380">
+  </picture>
+</h1>
 
 **A compact floating dictionary card for KOReader: instant StarDict lookups, cascade navigation and per-book word review.**
 
@@ -52,7 +55,7 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 - **Cascade lookups:** tap any word inside a definition to open a new card, with a breadcrumb trail back through the chain.
 - **Multiple results:** browse every matching dictionary with a `1/3` counter and previous/next arrows; choose which dictionary is searched first.
 - **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with automatic fallback to `sdcv`.
-- **Configurable footer:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review).
+- **Configurable footer:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review). Every button can show a letter or an SVG icon, in Classic and in Kobo.
 - **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants) and manage them alongside your own.
 - **Small selection menu:** up to five configurable actions when selecting text.
 - **Smart Highlight:** turn any 2+ word selection into an instant highlight (off by default).
@@ -234,7 +237,7 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 
 **Context menu**
 
-- **Buttons Shown in Preview:** show/hide, reorder, rename (empty text restores the default label) and re-icon text buttons.
+- **Buttons Shown in Preview:** show/hide, reorder, rename (empty text restores the default label) and re-icon text buttons. Icons are the `.svg` files in `floatingdictionary-images/` (pencil, translate, bookmark, highlighter, Wikipedia, magnifier and more); drop your own black 40×40 SVG there and it shows up in the picker without a restart.
 - **Enable Small Menu / Small Menu Buttons:** up to five buttons, including *Add Note* and third-party buttons, each with its own text.
 - **Other Plugins:** master switch plus per-button *Move up/down*, *Hide/Show*, *Button text*, *Button icon*. When activated, the card closes, the other plugin runs, and the original highlight clears when its window closes.
 - **Smart Highlight:** 2+ word selections become instant highlights; single words are unaffected. Off by default.
