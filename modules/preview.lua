@@ -242,6 +242,8 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 
 
 	local style_id = self:getPopupStyle()
+	local is_kobo_family = (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KOBO_COMPACT)
+	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 
 	local shown_word = U.truncateHeaderText(result.word or word or _("Dictionary"))
 	local dict_name = result.dict or _("Dictionary")
@@ -267,7 +269,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	-- unchanged.
 	local word_counter_suffix = ""
 	if not result.no_result and result_count and result_count > 1 then
-		if style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KINDLE then
+		if is_kobo_family or style_id == C.POPUP_STYLE_KINDLE then
 			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
 		else
 			dict_name = string.format("%s · %d/%d", dict_name, result_index or 1, result_count)
@@ -338,7 +340,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	end
 
 	local word_html
-	if (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KINDLE) and word_counter_suffix ~= "" then
+	if (is_kobo_family or style_id == C.POPUP_STYLE_KINDLE) and word_counter_suffix ~= "" then
 		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html
 			.. '<span class="floatingdictionary-word-counter">' .. U.htmlEscape(word_counter_suffix) .. "</span></div>"
 	else
@@ -356,7 +358,27 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	end
 
 	local html_body
-	if style_id == C.POPUP_STYLE_KOBO then
+	local header_word
+	local header_counter
+	local header_pron
+	local header_font_face
+	local header_font_is_bold
+	local header_meta_face
+	if is_kobo_compact then
+		-- Headword and hairline separator are rendered as a native widget row
+		-- alongside the compact action buttons in FloatingDictionaryPopup.
+		html_body = table.concat({
+			definition_html,
+			meta_html,
+		}, "\n")
+		header_word = shown_word
+		header_counter = word_counter_suffix ~= "" and word_counter_suffix or nil
+		header_pron = pron_text
+		local header_word_size = math.floor(popup_font_size * 1.35 + 0.5)
+		local header_meta_size = math.max(10, math.floor(popup_font_size * 0.8 + 0.5))
+		header_font_face, header_font_is_bold = Styles.getDocFontFace(self, header_word_size, true, true)
+		header_meta_face = Styles.getDocFontFace(self, header_meta_size)
+	elseif style_id == C.POPUP_STYLE_KOBO then
 		html_body = table.concat({
 			word_html,
 			separator_html,
@@ -387,6 +409,12 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		button_icon_size = button_icon_size,
 		button_row_height = button_row_height,
 		style_id = style_id,
+		header_word = header_word,
+		header_counter = header_counter,
+		header_pron = header_pron,
+		header_font_face = header_font_face,
+		header_font_is_bold = header_font_is_bold,
+		header_meta_face = header_meta_face,
 	}
 end
 
@@ -823,6 +851,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			header_word = preview_payload.header_word,
+			header_counter = preview_payload.header_counter,
+			header_pron = preview_payload.header_pron,
+			header_font_face = preview_payload.header_font_face,
+			header_font_is_bold = preview_payload.header_font_is_bold,
+			header_meta_face = preview_payload.header_meta_face,
 			card_height_ratio = self:getCardHeightRatio(),
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),
@@ -1054,6 +1088,12 @@ function FloatingDictionary:showReviewPopup(word, results)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			header_word = preview_payload.header_word,
+			header_counter = preview_payload.header_counter,
+			header_pron = preview_payload.header_pron,
+			header_font_face = preview_payload.header_font_face,
+			header_font_is_bold = preview_payload.header_font_is_bold,
+			header_meta_face = preview_payload.header_meta_face,
 			card_height_ratio = self:getCardHeightRatio(),
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),

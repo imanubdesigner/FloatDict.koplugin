@@ -145,6 +145,7 @@ Constants.SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
 Constants.SETTING_POPUP_STYLE = "floatingdictionary_popup_style"
 Constants.POPUP_STYLE_CLASSIC = "classic"
 Constants.POPUP_STYLE_KOBO = "kobo"
+Constants.POPUP_STYLE_KOBO_COMPACT = "kobo_compact"
 -- "Kindle": word on top, definition body, dictionary source citation last
 -- (italic, flush left, hairline rule above it).
 Constants.POPUP_STYLE_KINDLE = "kindle"
