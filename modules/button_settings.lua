@@ -9,6 +9,7 @@ local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
 
 local function requireLocal(name)
 	local loader = package.loaded["floatingdictionary._require"]
@@ -888,8 +889,8 @@ function FloatingDictionary:genVisibleActionsMenu()
 		end,
 		separator = true,
 		keep_menu_open = true,
-		sub_item_table_func = function()
-			return self:genActionCustomIconMenu(self._action_order_selected)
+		callback = function(touchmenu_instance)
+			self:showActionCustomIconPicker(self._action_order_selected, touchmenu_instance)
 		end,
 	})
 
@@ -1033,6 +1034,264 @@ function FloatingDictionary:genActionCustomIconMenu(action_id)
 
 	items.max_per_page = 8
 	return items
+end
+
+-- Visual SVG icon picker modal styled like showButtonSettingsMenu: shows a
+-- pinned "None (use text)" row with the button's current text fallback, then
+-- paginated rows with rendered SVG previews (via PreviewButton/IconWidget)
+-- alongside each icon's name. Selecting any row saves the icon, closes the
+-- modal, and refreshes the parent TouchMenu.
+function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_instance, refresh_menu_func)
+	local action = self:getActionById(action_id)
+	if not action then
+		return
+	end
+	refresh_menu_func = refresh_menu_func or self.genVisibleActionsMenu
+
+	local RADIO_ON = "●"
+	local RADIO_OFF = "○"
+	local ROW_HEIGHT = Screen:scaleBySize(52)
+	local ICON_SIZE = math.max(C.KOREADER_ICON_SIZE, Screen:scaleBySize(28))
+	local RADIO_WIDTH = Screen:scaleBySize(38)
+	local ICON_COL_WIDTH = Screen:scaleBySize(52)
+	local ARROW_WIDTH = Screen:scaleBySize(50)
+	local JUMP_WIDTH = Screen:scaleBySize(38)
+	local POPUP_WIDTH = math.floor(Screen:getWidth() * 0.82)
+	local NAME_WIDTH = math.max(1, POPUP_WIDTH - RADIO_WIDTH - ICON_COL_WIDTH)
+	local row_face = Font:getFace("cfont", C.UI_FONT_SIZE)
+
+	local dir = self:getCustomIconsDir()
+	local icons = self:getAvailableCustomIcons()
+	local current_icon = self:getActionCustomIcon(action_id)
+
+	local row_step = ROW_HEIGHT + C.BUTTON_SEPARATOR_WIDTH
+	local max_body_height = math.floor(Screen:getHeight() * 0.78)
+	local chrome_height = 3 * row_step + Screen:scaleBySize(30)
+	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
+	local total_pages = math.max(1, math.ceil(#icons / per_page))
+
+	-- Start on the page containing the currently selected icon, if any.
+	local current_page = 1
+	if current_icon and dir then
+		for idx, filename in ipairs(icons) do
+			if dir .. "/" .. filename == current_icon then
+				current_page = math.floor((idx - 1) / per_page) + 1
+				break
+			end
+		end
+	end
+
+	local popup
+
+	local function closePopup()
+		if popup then
+			local ok, err = pcall(UIManager.close, UIManager, popup)
+			if not ok then
+				logger.warn("FloatingDictionary: failed to close icon picker:", err)
+			end
+			popup = nil
+		end
+	end
+
+	local function selectAndClose(filename)
+		self:setActionCustomIcon(action_id, filename)
+		closePopup()
+		if touchmenu_instance then
+			touchmenu_instance.item_table = refresh_menu_func(self)
+			touchmenu_instance:updateItems()
+		end
+	end
+
+	local function makeChip(text, width, callback, align, bold, disabled)
+		return PreviewButton:new({
+			text = text,
+			face = row_face,
+			width = width,
+			height = ROW_HEIGHT,
+			align = align or "center",
+			callback = callback,
+			bold = bold,
+			disabled = disabled,
+		})
+	end
+
+	local function makeIconChip(icon, width, callback, disabled)
+		return PreviewButton:new({
+			icon = icon,
+			width = width,
+			height = ROW_HEIGHT,
+			icon_width = C.KOREADER_ICON_SIZE,
+			icon_height = C.KOREADER_ICON_SIZE,
+			callback = callback,
+			disabled = disabled,
+		})
+	end
+
+	local function makeSvgPreviewChip(fullpath, callback)
+		local ok, widget = pcall(PreviewButton.new, PreviewButton, {
+			icon_file = fullpath,
+			width = ICON_COL_WIDTH,
+			height = ROW_HEIGHT,
+			icon_width = ICON_SIZE,
+			icon_height = ICON_SIZE,
+			callback = callback,
+		})
+		if ok and widget then
+			return widget
+		end
+		logger.warn("FloatingDictionary: failed to render SVG preview:", fullpath, widget)
+		return makeChip("?", ICON_COL_WIDTH, callback, "center", false, true)
+	end
+
+	local function makeSeparatorLine()
+		return LineWidget:new({
+			background = Blitbuffer.COLOR_LIGHT_GRAY,
+			dimen = Geom:new({ w = POPUP_WIDTH, h = C.BUTTON_SEPARATOR_WIDTH }),
+		})
+	end
+
+	local function makeBlankRow()
+		return HorizontalGroup:new({ makeChip("", POPUP_WIDTH, nil, "left", false) })
+	end
+
+	local rebuild
+
+	local function buildRows()
+		local rows = {}
+		local selected_path = self:getActionCustomIcon(action_id)
+
+		table.insert(rows, HorizontalGroup:new({
+			makeChip(T(_("Button icon: %1"), action.label), POPUP_WIDTH - ARROW_WIDTH, nil, "left", true),
+			makeChip("✕", ARROW_WIDTH, function()
+				if popup then
+					popup:onClose()
+				end
+			end),
+		}))
+		table.insert(rows, makeSeparatorLine())
+
+		local none_selected = selected_path == nil
+		local on_select_none = function()
+			selectAndClose(nil)
+		end
+		table.insert(rows, HorizontalGroup:new({
+			makeChip(none_selected and RADIO_ON or RADIO_OFF, RADIO_WIDTH, on_select_none, "center", false),
+			makeChip(self:getActionButtonLabel(action), ICON_COL_WIDTH, on_select_none, "center", true),
+			makeChip(_("None (use text)"), NAME_WIDTH, on_select_none, "left", none_selected),
+		}))
+		table.insert(rows, makeSeparatorLine())
+
+		if #icons == 0 then
+			table.insert(rows, HorizontalGroup:new({
+				makeChip(
+					dir and T(_("No .svg files found in %1"), C.CUSTOM_ICONS_DIR_NAME)
+						or _("Plugin folder not found."),
+					POPUP_WIDTH,
+					nil,
+					"left",
+					false,
+					true
+				),
+			}))
+			return rows
+		end
+
+		if current_page > total_pages then
+			current_page = total_pages
+		end
+		local start_idx = (current_page - 1) * per_page + 1
+		local end_idx = math.min(#icons, start_idx + per_page - 1)
+
+		for idx = start_idx, end_idx do
+			local filename = icons[idx]
+			local fullpath = dir .. "/" .. filename
+			local is_selected = selected_path == fullpath
+			local display_name = filename:gsub("%.[sS][vV][gG]$", "")
+			local on_select = function()
+				selectAndClose(filename)
+			end
+			table.insert(rows, HorizontalGroup:new({
+				makeChip(is_selected and RADIO_ON or RADIO_OFF, RADIO_WIDTH, on_select, "center", false),
+				makeSvgPreviewChip(fullpath, on_select),
+				makeChip(display_name, NAME_WIDTH, on_select, "left", is_selected),
+			}))
+			table.insert(rows, makeSeparatorLine())
+		end
+
+		if total_pages > 1 then
+			local shown = math.max(0, end_idx - start_idx + 1)
+			for _i = shown + 1, per_page do
+				table.insert(rows, makeBlankRow())
+				table.insert(rows, makeSeparatorLine())
+			end
+
+			table.insert(rows, HorizontalGroup:new({
+				makeChip("<<", JUMP_WIDTH, function()
+					if current_page > 1 then
+						current_page = 1
+						rebuild()
+					end
+				end, "center", false, current_page <= 1),
+				makeIconChip(C.ICON_PREVIOUS, ARROW_WIDTH, function()
+					if current_page > 1 then
+						current_page = current_page - 1
+						rebuild()
+					end
+				end, current_page <= 1),
+				makeChip(
+					string.format("%d / %d", current_page, total_pages),
+					POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
+					nil
+				),
+				makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
+					if current_page < total_pages then
+						current_page = current_page + 1
+						rebuild()
+					end
+				end, current_page >= total_pages),
+				makeChip(">>", JUMP_WIDTH, function()
+					if current_page < total_pages then
+						current_page = total_pages
+						rebuild()
+					end
+				end, "center", false, current_page >= total_pages),
+			}))
+		else
+			table.remove(rows)
+		end
+
+		return rows
+	end
+
+	rebuild = function()
+		closePopup()
+		popup = FloatingDictionaryButtonSettingsPopup:new({
+			body = VerticalGroup:new(buildRows()),
+			close_callback = function()
+				popup = nil
+			end,
+			border_thickness = self:getPopupBorderThickness(),
+			border_color = self:getPopupBorderColor(),
+			on_swipe = function(direction)
+				if total_pages <= 1 then
+					return false
+				end
+				if direction == "west" and current_page < total_pages then
+					current_page = current_page + 1
+					rebuild()
+					return true
+				elseif direction == "east" and current_page > 1 then
+					current_page = current_page - 1
+					rebuild()
+					return true
+				end
+				return false
+			end,
+		})
+		UIManager:show(popup)
+	end
+
+	rebuild()
 end
 
 -- Centered popup opened from the gear button next to the word: one row per
