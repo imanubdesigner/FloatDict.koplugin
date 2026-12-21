@@ -13,7 +13,7 @@
 [![Version](https://img.shields.io/github/v/release/imanubdesigner/FloatDict.koplugin?label=Version&color=1F6FEB&style=for-the-badge)](https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest)
 [![Lua](https://img.shields.io/badge/Lua-LuaJIT-2C2D72?style=for-the-badge&logo=lua&logoColor=white)](https://luajit.org)
 [![Platforms](https://img.shields.io/badge/Kobo_·_Kindle_·_Android_·_Linux-555555?style=for-the-badge)](https://koreader.rocks)
-[![i18n](https://img.shields.io/badge/i18n-EN_·_ES_·_PT_·_PT--BR-0E8A16?style=for-the-badge)](l10n)
+[![i18n](https://img.shields.io/badge/i18n-EN_·_ES_·_IT_·_PT_·_PT--BR-0E8A16?style=for-the-badge)](l10n)
 [![Carrying the light](https://img.shields.io/badge/Carrying_the_light_of-DisastrousPatience83-8957E5?style=for-the-badge)](#a-light-left-on-the-path)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Usage](#usage-and-examples) · [Contributing](#contributing) · [The Story](#a-light-left-on-the-path)
@@ -65,7 +65,7 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 - **Smart Highlight:** turn any 2+ word selection into an instant highlight (off by default).
 - **Word Review:** save words while reading, review them per book with cascade lookup support, and optionally mirror them to **Vocabulary Builder**.
 - **Appearance controls:** font, size, card height, border, position, highlight style, transition animations.
-- **Localization:** English, Spanish, Portuguese and Brazilian Portuguese.
+- **Localization:** English, Spanish, Italian, Portuguese and Brazilian Portuguese.
 - **Built-in updater** that checks GitHub Releases from inside KOReader.
 
 ---
@@ -96,7 +96,7 @@ flowchart LR
     WR -. optional .-> VB["Vocabulary Builder"]
 
     MAIN --> UPD["updater.lua<br/>GitHub Releases"]
-    MAIN --> I18N["l10n.lua + l10n/*.po<br/>en · es · pt · pt-BR"]
+    MAIN --> I18N["l10n.lua + l10n/*.po<br/>en · es · it · pt · pt-BR"]
 ```
 
 <details>
@@ -283,7 +283,7 @@ Word Review keeps a per-book history file named `wordreview_history.lua`.
 
 **6.3.0**
 
-- *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker grid modal for button icons; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions.
+- *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker grid modal for button icons; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions; Italian translation (`l10n/it.po`) and complete translations across all catalogs.
 - *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges.
 
 **6.2.5: first FloatDict release**
