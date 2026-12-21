@@ -327,11 +327,11 @@ The original author left the code free to use "with complete freedom," and Float
 
 ## Star History
 
-<a href="https://star-history.com/#imanubdesigner/FloatDict.koplugin&Date">
+<a href="https://www.star-history.com/#imanubdesigner/floatdict.koplugin&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=imanubdesigner/FloatDict.koplugin&type=Date&theme=dark">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=imanubdesigner/FloatDict.koplugin&type=Date">
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=imanubdesigner/FloatDict.koplugin&type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=imanubdesigner/floatdict.koplugin&type=Date&theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=imanubdesigner/floatdict.koplugin&type=Date">
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=imanubdesigner/floatdict.koplugin&type=Date">
   </picture>
 </a>
 
