@@ -624,3 +624,114 @@ msgstr "Fechar"
 
 msgid "No published release found on GitHub yet."
 msgstr "Ainda não há nenhuma versão publicada no GitHub."
+
+msgid "    Button Text: %1"
+msgstr "    Texto do botão: %1"
+
+msgid "%1 darkness"
+msgstr "Intensidade de %1"
+
+msgid "Added \"%1\" to Vocabulary Builder."
+msgstr "Adicionada \"%1\" ao Vocabulário."
+
+msgid "Added \"%1\" to Word Review and Vocabulary Builder."
+msgstr "Adicionada \"%1\" à Revisão de Palavras e ao Vocabulário."
+
+msgid "Button icon: %1"
+msgstr "Ícone do botão: %1"
+
+msgid "Choose up to %1 buttons for the small selection menu, and set their order."
+msgstr "Escolha até %1 botões para o menu pequeno de seleção e defina a sua ordem."
+
+msgid "Darkness: %1 %"
+msgstr "Intensidade: %1 %"
+
+msgid "Diagonal"
+msgstr "Diagonal"
+
+msgid "Double underline"
+msgstr "Sublinhado duplo"
+
+msgid "Enable small menu"
+msgstr "Ativar menu pequeno"
+
+msgid "Grid"
+msgstr "Grelha"
+
+msgid "How dark or light this style's lines/dots are, from 0 (very light) to 1 (solid dark)."
+msgstr "Quão escuras ou claras são as linhas/pontos deste estilo, de 0 (muito claro) a 1 (escuro sólido)."
+
+msgid "Kindle"
+msgstr "Kindle"
+
+msgid "Kobo Compact"
+msgstr "Kobo Compact"
+
+msgid "Near word"
+msgstr "Perto da palavra"
+
+msgid "Near word (hug the selection)"
+msgstr "Perto da palavra (junto à seleção)"
+
+msgid "Next word"
+msgstr "Palavra seguinte"
+
+msgid "No highlight styles available"
+msgstr "Sem estilos de realce disponíveis"
+
+msgid "No other dictionary plugins detected."
+msgstr "Nenhum outro extra de dicionário detetado."
+
+msgid "Other plugins"
+msgstr "Outros extras"
+
+msgid "Popup position: %1"
+msgstr "Posição do popup: %1"
+
+msgid "Previous word"
+msgstr "Palavra anterior"
+
+msgid "Save destination (requires Vocabulary Builder)"
+msgstr "Destino de gravação (requer Vocabulário)"
+
+msgid "Save destination: %1"
+msgstr "Destino de gravação: %1"
+
+msgid "Screen edge"
+msgstr "Margem do ecrã"
+
+msgid "Screen edge (top/bottom, always)"
+msgstr "Margem do ecrã (topo/fundo, sempre)"
+
+msgid "Show buttons from other plugins"
+msgstr "Mostrar botões de outros extras"
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection. This is independent from the floating dictionary card above: you can turn either one off on its own."
+msgstr "Mostra o menu pequeno Realçar / Adicionar nota / Guardar para revisão junto à seleção. É independente do cartão de dicionário flutuante: pode desativar qualquer um separadamente."
+
+msgid "Smart Highlight"
+msgstr "Realce inteligente"
+
+msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
+msgstr "Toque num extra para o selecionar e use \"Mover para cima\" / \"Mover para baixo\" para definir a posição. Use a caixa de seleção para mostrar/ocultar."
+
+msgid "Text buttons"
+msgstr "Botões de texto"
+
+msgid "Text shown on this button. Leave blank to use the plugin's own name."
+msgstr "Texto mostrado neste botão. Deixe vazio para usar o nome do extra."
+
+msgid "Thickness: %1 px"
+msgstr "Espessura: %1 px"
+
+msgid "Treat a 2+ word selection as a highlight instead of a dictionary lookup. The text is highlighted instantly with no popup, using your current highlight settings. Single words (including hyphenated ones like well-known) are unaffected. When this is off, multi-word selections follow KOReader's own \"long-press on text\" setting instead, exactly as if this plugin were not installed."
+msgstr "Trata uma seleção de 2 ou mais palavras como realce em vez de consulta no dicionário. O texto é realçado de imediato sem popup, usando as definições atuais de realce. Palavras isoladas (incluindo com hífen) não são afetadas. Quando desativado, seleções de várias palavras seguem a definição \"pressão longa no texto\" do KOReader, como se este extra não estivesse instalado."
+
+msgid "Use this style"
+msgstr "Usar este estilo"
+
+msgid "Vocabulary Builder only"
+msgstr "Apenas Vocabulário"
+
+msgid "Word Review only"
+msgstr "Apenas Revisão de Palavras"
