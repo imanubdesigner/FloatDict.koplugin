@@ -284,7 +284,7 @@ Word Review keeps a per-book history file named `wordreview_history.lua`.
 **6.3.0**
 
 - *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker grid modal for button icons; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions; Italian translation (`l10n/it.po`) and complete translations across all catalogs.
-- *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges.
+- *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges; built-in Vocabulary Builder detection now checks `ui.vocabbuilder` (enabling the **Save destination** menu and word mirroring).
 
 **6.2.5: first FloatDict release**
 
