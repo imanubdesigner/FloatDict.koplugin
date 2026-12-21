@@ -12,7 +12,7 @@
 #   tools/release-zip.sh            HEAD
 #   tools/release-zip.sh v6.2.6     a branch, tag or commit
 #
-# Output goes to $FLOATDICT_RELEASE_DIR (default: ./dist).
+# Output goes to $FLOATDICT_RELEASE_DIR (default: /tmp).
 set -euo pipefail
 
 case "${1:-}" in
@@ -83,7 +83,7 @@ for tool in unzip luac5.1; do
     fi
 done
 
-out_dir="${FLOATDICT_RELEASE_DIR:-dist}"
+out_dir="${FLOATDICT_RELEASE_DIR:-/tmp}"
 out="$out_dir/FloatDict.koplugin.zip"
 mkdir -p "$out_dir"
 
