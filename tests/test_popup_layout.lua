@@ -1,0 +1,302 @@
+--[[--
+Regression tests for popup horizontal margin symmetry and Kobo Compact header
+icon sizing (feedback from u/Ramo_Rami on Kindle Oasis 1264x1680):
+  1. FrameContainer outer width (inner content + 2 * border_thickness) equals
+     self.width = screen_width - 2 * side_margin across Classic, Kobo, Kobo
+     Compact, and Kindle, at both default and thick borders — so left and right
+     screen margins stay identical.
+  2. Kobo Compact header icons scale up above base button_icon_size (larger
+     than Kobo's footer icons and surrounding text letters) without clipping
+     inside PreviewButton.
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+-- Simulate Kindle Oasis 3 (1264x1680, 2x scale)
+local SCREEN_W = 1264
+local SCREEN_H = 1680
+local SCALE = 2
+
+package.loaded["ui/uimanager"] = {
+    show = function() end,
+    close = function() end,
+    scheduleIn = function() end,
+    setDirty = function() end,
+}
+
+package.loaded["device"] = {
+    screen = {
+        scaleBySize = function(_, n) return math.floor(n * SCALE) end,
+        getWidth = function() return SCREEN_W end,
+        getHeight = function() return SCREEN_H end,
+        getSize = function() return { w = SCREEN_W, h = SCREEN_H } end,
+    },
+    isTouchDevice = function() return true end,
+    hasKeys = function() return false end,
+}
+
+local InputContainer = {}
+function InputContainer:extend(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+function InputContainer:new(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    if o.init then
+        o:init()
+    end
+    return o
+end
+function InputContainer:getSize()
+    return self.dimen or { w = 0, h = 0 }
+end
+package.loaded["ui/widget/container/inputcontainer"] = InputContainer
+package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/size"] = {
+    padding = { button = 5 * SCALE, default = 6 * SCALE, small = 4 * SCALE, large = 10 * SCALE },
+    border = { thin = 1 * SCALE, window = 2 * SCALE, default = 1 * SCALE },
+    line = { thin = 1 },
+    margin = { default = 10 * SCALE },
+}
+package.loaded["ffi/blitbuffer"] = {
+    COLOR_WHITE = 0,
+    COLOR_BLACK = 1,
+    COLOR_GRAY = 2,
+    COLOR_LIGHT_GRAY = 3,
+    Color8 = function(v) return v end,
+}
+package.loaded["ui/font"] = { getFace = function(_, _, sz) return { size = sz } end }
+
+local function widgetSize(w)
+    if type(w) == "table" and type(w.getSize) == "function" then
+        return w:getSize()
+    end
+    if type(w) == "table" and w.dimen then
+        return w.dimen
+    end
+    return { w = 0, h = 0 }
+end
+
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        local sz = (o.face and o.face.size) or 20
+        local w = #(o.text or "") * math.floor(sz * 0.6)
+        if o.max_width and w > o.max_width then
+            w = o.max_width
+        end
+        local h = math.floor(sz * SCALE * 1.4)
+        o.getSize = function() return { w = w, h = h } end
+        o.free = function() end
+        return o
+    end,
+}
+
+local created_icons = {}
+package.loaded["ui/widget/iconwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = o.width or 24, h = o.height or 24 } end
+        table.insert(created_icons, o)
+        return o
+    end,
+}
+
+package.loaded["ui/widget/container/centercontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return o.dimen or { w = 0, h = 0 } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/container/framecontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        local child = o[1]
+        local csz = widgetSize(child)
+        local b = o.bordersize or 0
+        local pad_l = o.padding_left or o.padding or 0
+        local pad_r = o.padding_right or o.padding or 0
+        local pad_t = o.padding_top or o.padding or 0
+        local pad_b = o.padding_bottom or o.padding or 0
+        local w = csz.w + 2 * b + pad_l + pad_r
+        local h = csz.h + 2 * b + pad_t + pad_b
+        o.dimen = { x = 0, y = 0, w = w, h = h }
+        o.getSize = function() return { w = w, h = h } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/horizontalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        local sum_w, max_h = 0, 0
+        for _, child in ipairs(o) do
+            local sz = widgetSize(child)
+            sum_w = sum_w + (sz.w or 0)
+            if (sz.h or 0) > max_h then
+                max_h = sz.h or 0
+            end
+        end
+        o.getSize = function() return { w = sum_w, h = max_h } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/verticalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        local max_w, sum_h = 0, 0
+        for _, child in ipairs(o) do
+            local sz = widgetSize(child)
+            if (sz.w or 0) > max_w then
+                max_w = sz.w or 0
+            end
+            sum_h = sum_h + (sz.h or 0)
+        end
+        o.getSize = function() return { w = max_w, h = sum_h } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/horizontalspan"] = {
+    new = function(_, o)
+        o = o or {}
+        local w = o.width or 0
+        o.getSize = function() return { w = w, h = 0 } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/verticalspan"] = {
+    new = function(_, o)
+        o = o or {}
+        local h = o.width or 0
+        o.getSize = function() return { w = 0, h = h } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/linewidget"] = {
+    new = function(_, o)
+        o = o or {}
+        local d = o.dimen or { w = 0, h = 0 }
+        o.getSize = function() return { w = d.w or 0, h = d.h or 0 } end
+        return o
+    end,
+}
+
+package.loaded["ui/widget/scrollhtmlwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = o.width or 0, h = o.height or 0 } end
+        return o
+    end,
+}
+
+package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+
+local noop = function() end
+local proxy_mt = { __index = function() return noop end }
+table.insert(package.loaders, function()
+    return function() return setmetatable({}, proxy_mt) end
+end)
+
+G_reader_settings = {
+    readSetting = function() return nil end,
+    saveSetting = function() end,
+    isTrue = function() return false end,
+    nilOrTrue = function() return true end,
+}
+
+local PLUGIN_DIR = T.plugin .. "/"
+package.loaded["floatingdictionary._require"] = function(name)
+    local key = "floatingdictionary." .. name
+    if package.loaded[key] == nil then
+        package.loaded[key] = assert(dofile(PLUGIN_DIR .. name .. ".lua"))
+    end
+    return package.loaded[key]
+end
+
+local C = package.loaded["floatingdictionary._require"]("modules/constants")
+local Styles = package.loaded["floatingdictionary._require"]("modules/styles")
+local Popup = package.loaded["floatingdictionary._require"]("modules/popup_widget")
+
+local function makePopup(style_id, border_thickness)
+    created_icons = {}
+    local p = Popup:new({
+        style_id = style_id,
+        border_thickness = border_thickness,
+        html_body = "<p>A very large pterosaur.</p>",
+        header_word = "Quetzalcoatlus",
+        button_icon_size = math.floor(24 * 0.8 * SCALE), -- 16pt popup font size
+        button_row_height = math.floor(46 * 0.8 * SCALE),
+        actions = {
+            { spec = { icon = "appbar.search" }, callback = noop },
+            { spec = { icon = "appbar.settings" }, callback = noop },
+            { spec = { text = "W" }, callback = noop },
+        },
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    return p
+end
+
+-- 1. Symmetric outer margins across all styles and border thicknesses
+for _, style_id in ipairs({
+    C.POPUP_STYLE_CLASSIC,
+    C.POPUP_STYLE_KOBO,
+    C.POPUP_STYLE_KOBO_COMPACT,
+    C.POPUP_STYLE_KINDLE,
+}) do
+    local layout = Styles.getPopupStyleLayout(style_id)
+    local expected_card_w = SCREEN_W - 2 * layout.card_outer_side_margin
+    for _, border in ipairs({ 0, 2, 6, 10 }) do
+        local p = makePopup(style_id, border)
+        local container_w = p.container:getSize().w
+        local outer_row = p[1][2] -- VerticalGroup { VerticalSpan(card_y), card_row }
+        local outer_row_w = outer_row:getSize().w
+        T.check(
+            container_w == expected_card_w,
+            string.format("%s (border=%d): container width %d == expected %d", style_id, border, container_w, expected_card_w)
+        )
+        T.check(
+            outer_row_w == SCREEN_W,
+            string.format("%s (border=%d): card_row width %d == screen width %d (symmetric left/right margins)", style_id, border, outer_row_w, SCREEN_W)
+        )
+    end
+end
+
+-- 2. Kobo Compact header icons are larger than base icon size and Kobo footer icons
+do
+    local base_icon = math.floor(24 * 0.8 * SCALE)
+    makePopup(C.POPUP_STYLE_KOBO, 2)
+    local kobo_icon_w = created_icons[1] and created_icons[1].width or 0
+
+    local compact_popup = makePopup(C.POPUP_STYLE_KOBO_COMPACT, 2)
+    local compact_icon_w = created_icons[1] and created_icons[1].width or 0
+    local compact_icon_h = created_icons[1] and created_icons[1].height or 0
+
+    T.check(
+        compact_icon_w > base_icon and compact_icon_h > base_icon,
+        string.format("Kobo Compact icon (%dx%d) scales above base icon size (%d)", compact_icon_w, compact_icon_h, base_icon)
+    )
+    T.check(
+        compact_icon_w > kobo_icon_w,
+        string.format("Kobo Compact icon (%d) is larger than Kobo footer icon (%d)", compact_icon_w, kobo_icon_w)
+    )
+    -- Header row must still fit cleanly without overflowing container width
+    T.check(
+        compact_popup.container:getSize().w == SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_side_margin,
+        "Kobo Compact larger icons do not widen the card frame"
+    )
+end
+
+T.finish("test_popup_layout")

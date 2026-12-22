@@ -181,9 +181,19 @@ function FloatingDictionaryPopup:init()
 		}
 	end
 
-	local content_width = math.max(C.MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
+	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
+	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
+	-- top_border_only (Kindle style): a single rule along the very top
+	-- edge instead of a border on all four sides. FrameContainer gets
+	-- bordersize 0, so horizontal width is the full self.width; Classic/Kobo
+	-- draw a border on left and right, so inner rows must leave room for
+	-- 2 * frame_bordersize or FrameContainer overflows into the right margin.
+	local frame_bordersize = layout.top_border_only and 0 or border_thickness
+	local inner_card_width = math.max(1, self.width - 2 * frame_bordersize)
+
+	local content_width = math.max(C.MIN_CONTENT_WIDTH, inner_card_width - layout.content_padding_left - layout.content_padding_right)
 	local buttons_in_header = layout.buttons_in_header and true or false
-	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT))
+	local buttons_full_width = inner_card_width
 	local panel_padding_top = layout.panel_padding_top
 	local panel_padding_bottom = layout.panel_padding_bottom
 	local breadcrumb_gap = layout.breadcrumb_gap
@@ -300,14 +310,12 @@ function FloatingDictionaryPopup:init()
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = breadcrumb_gap }))
 		table.insert(breadcrumb_rows, LineWidget:new({
 			background = layout.breadcrumb_separator_color,
-			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT)), h = layout.button_row_separator_width }),
+			dimen = Geom:new({ w = inner_card_width, h = layout.button_row_separator_width }),
 		}))
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
 		breadcrumb_extra_height = top_height + breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
 	end
 
-	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
-	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	-- top_border_only (Kindle): only the top edge gets a border-thickness
 	-- worth of extra height (a single rule); Classic/Kobo reserve
 	-- border_thickness on both the top and bottom edge, since their
@@ -379,14 +387,6 @@ function FloatingDictionaryPopup:init()
 	self.height = fixed_height + html_height
 
 	local body_rows = {}
-	-- top_border_only (Kindle style): a single rule along the very top
-	-- edge instead of a border on all four sides -- see the layout comment
-	-- above. The FrameContainer itself gets bordersize 0 below, so this is
-	-- the *only* border drawn.
-	local frame_bordersize = border_thickness
-	if layout.top_border_only then
-		frame_bordersize = 0
-	end
 	if layout.top_border_only and not kindle_top_docked then
 		table.insert(body_rows, LineWidget:new({
 			background = border_color,
@@ -410,7 +410,7 @@ function FloatingDictionaryPopup:init()
 		if body_sep_h > 0 then
 			table.insert(body_rows, LineWidget:new({
 				background = body_sep_color,
-				dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
+				dimen = Geom:new({ w = inner_card_width, h = body_sep_h }),
 			}))
 		end
 		table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
@@ -782,8 +782,11 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local button_height = self.button_row_height or C.BUTTON_HEIGHT
 	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
-	local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
 	local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+	local compact_height = math.max(
+		math.floor(button_height * (layout.button_height_scale or 1)),
+		compact_icon_size + Screen:scaleBySize(4)
+	)
 	local button_gap = layout.button_compact_gap or 0
 	local header_gap = Screen:scaleBySize(8)
 

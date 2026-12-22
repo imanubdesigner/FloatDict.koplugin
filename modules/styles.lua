@@ -118,10 +118,11 @@ local POPUP_STYLE_LAYOUT = {
 		button_compact_gap = Screen:scaleBySize(14),
 	},
 	[C.POPUP_STYLE_KOBO_COMPACT] = {
-		-- Kobo Compact: reuses Kobo's rectangular card, margins, and compact
-		-- icon sizing, but moves the action buttons into a single native
-		-- header row beside the headword and omits the bottom footer bar.
-		panel_padding_top = Screen:scaleBySize(8),
+		-- Kobo Compact: reuses Kobo's rectangular card and margins, moves the
+		-- action buttons into a single native header row beside the headword
+		-- (with larger icons sized to balance the header row), and omits the
+		-- bottom footer bar.
+		panel_padding_top = Screen:scaleBySize(6),
 		panel_padding_bottom = Screen:scaleBySize(8),
 		text_button_gap = 0,
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
@@ -138,8 +139,8 @@ local POPUP_STYLE_LAYOUT = {
 		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
 		button_layout_mode = "compact_left",
 		buttons_in_header = true,
-		button_height_scale = 0.72,
-		button_icon_scale = 0.8,
+		button_height_scale = 0.85,
+		button_icon_scale = 1.25,
 		button_compact_gap = Screen:scaleBySize(4),
 		header_separator_gap_top = Screen:scaleBySize(4),
 		header_separator_gap_bottom = Screen:scaleBySize(6),
