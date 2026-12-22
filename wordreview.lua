@@ -481,9 +481,10 @@ WordReview.HISTORY_FILENAME = "wordreview_history.lua"
 -- Persisted, user-facing toggles: whether the review popup should be shown
 -- automatically when a book is opened, and/or whenever KOReader wakes up
 -- from suspend. Two fully independent settings -- either, both, or neither
--- can be on at once. Off by default would defeat the point of a discovery
--- feature, so both default to *on* (nilOrTrue), same convention as every
--- other boolean setting in this plugin.
+-- can be on at once. Both default to *on* (nilOrTrue) so saving a word via
+-- "Save for review" works immediately without extra setup, while the default
+-- source mode (SOURCE_MODE_SAVED below) ensures zero popups and zero startup
+-- lookup work on books where the user has not saved any words.
 WordReview.SETTING_ENABLED_ON_OPEN = "floatingdictionary_wordreview_on_open"
 WordReview.SETTING_ENABLED_ON_RESUME = "floatingdictionary_wordreview_on_resume"
 
@@ -496,8 +497,10 @@ WordReview.SETTING_ENABLED_ON_RESUME = "floatingdictionary_wordreview_on_resume"
 --              original behavior.
 --   "both"   -- try the user's saved words first, falling back to a random
 --              headword when there's nothing saved yet for this book.
--- Defaults to "both" so the feature still shows something useful before the
--- user has manually saved any word.
+-- Defaults to "saved" so new users who have not saved any words are never
+-- interrupted by unexpected random-word popups or dictionary scans on book
+-- open, while users who tap "Save for review" get automatic reviews right
+-- away.
 WordReview.SETTING_REVIEW_SOURCE_MODE = "floatingdictionary_wordreview_source_mode"
 WordReview.SOURCE_MODE_SAVED = "saved"
 WordReview.SOURCE_MODE_RANDOM = "random"
@@ -514,12 +517,12 @@ function WordReview:getReviewSourceMode()
 	if type(saved) == "string" and VALID_SOURCE_MODES[saved] then
 		return saved
 	end
-	return self.SOURCE_MODE_BOTH
+	return self.SOURCE_MODE_SAVED
 end
 
 function WordReview:setReviewSourceMode(mode)
 	if not VALID_SOURCE_MODES[mode] then
-		mode = self.SOURCE_MODE_BOTH
+		mode = self.SOURCE_MODE_SAVED
 	end
 	G_reader_settings:saveSetting(self.SETTING_REVIEW_SOURCE_MODE, mode)
 end
@@ -1068,15 +1071,18 @@ function WordReview:pickFallbackWord(plugin)
 		end
 	end
 
-	-- Respects the user's configured dictionary priority order: dictionaries
-	-- are tried in that exact order (rather than picked uniformly at random
-	-- across all installed dictionaries), so which dictionary the fallback
-	-- word happens to come from is consistent with the rest of the plugin's
-	-- behavior, even though the word itself is randomly chosen.
-	local order = plugin:getDictionaryOrderSetting()
+	-- Respects KOReader's currently active dictionaries (active preset/profile,
+	-- dicts_order, per-book preferred/disabled dicts) so fallback words only
+	-- come from dictionaries enabled for the current book.
+	local active = plugin.getActiveDictionaryNames
+		and plugin:getActiveDictionaryNames(rd)
+		or plugin:getDictionaryOrderSetting()
+	if type(active) ~= "table" or #active == 0 then
+		return nil
+	end
 
 	for _ = 1, FALLBACK_SAMPLE_ATTEMPTS do
-		for _, dict_name in ipairs(order) do
+		for _, dict_name in ipairs(active) do
 			local ok, ifo_path = pcall(findIfoFileForDictionary, data_dirs, dict_name)
 			if ok and ifo_path then
 				local ok2, word = pcall(randomWordFromIdx, ifo_path)
@@ -1100,15 +1106,14 @@ end
 -- headword (see the migration comment in maybeShowReview).
 --
 -- Which sources are even tried is gated by getReviewSourceMode():
+--   * SOURCE_MODE_SAVED (default) never falls back to a random word -- if the
+--     user hasn't manually saved anything yet (via the small selection menu's
+--     "Save for review" button), this simply returns nil and no review popup
+--     is shown at all, avoiding unwanted popups and startup dictionary scans.
 --   * SOURCE_MODE_RANDOM skips the saved-history lookup entirely, going
 --     straight to a random dictionary word every time.
---   * SOURCE_MODE_SAVED never falls back to a random word -- if the user
---     hasn't manually saved anything yet (via the small selection menu's
---     "Save for review" button), this simply returns nil and no review
---     popup is shown at all, rather than silently substituting a random
---     word the user didn't ask for.
---   * SOURCE_MODE_BOTH (default) is the original behavior: prefer a saved
---     word, fall back to random when there isn't one yet.
+--   * SOURCE_MODE_BOTH prefers a saved word, falling back to random when
+--     there isn't one yet.
 function WordReview:pickWordToReview(plugin)
 	local mode = self:getReviewSourceMode()
 
@@ -1239,16 +1244,18 @@ function WordReview:maybeShowReview(plugin, trigger)
 		return
 	end
 
-	-- Full lookup across every installed dictionary (not restricted to a
-	-- single one), same as a normal search, so the review card shows every
-	-- dictionary's entry for the word exactly like a real lookup would --
-	-- just as the user asked for ("Debe mostrar todos los diccionarios
-	-- exactamente igual que una búsqueda normal").
-	local order = plugin:getDictionaryOrderSetting()
+	-- Look up only across KOReader's currently active dictionaries (respecting
+	-- dictionary presets, profiles, and per-book disabled/preferred dicts).
+	local active = plugin.getActiveDictionaryNames
+		and plugin:getActiveDictionaryNames(rd)
+		or plugin:getDictionaryOrderSetting()
+	if type(active) ~= "table" or #active == 0 then
+		return
+	end
 	local saved_msg = rd.lookup_progress_msg
 	rd.lookup_progress_msg = nil
 	local ok, results = pcall(function()
-		return rd:startSdcv(choice.word, order, false)
+		return rd:startSdcv(choice.word, active, false)
 	end)
 	rd.lookup_progress_msg = saved_msg
 
@@ -2330,9 +2337,17 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		local row = rows[index]
 		local rd = plugin.ui and plugin.ui.dictionary
 		if not rd then return end
-		local order = plugin:getDictionaryOrderSetting()
+		local active = plugin.getActiveDictionaryNames
+			and plugin:getActiveDictionaryNames(rd)
+			or plugin:getDictionaryOrderSetting()
+		if type(active) ~= "table" or #active == 0 then
+			if plugin.notify then
+				plugin:notify(T(_("No definition found for \"%1\"."), row.word))
+			end
+			return
+		end
 		local ok, results = pcall(function()
-			return rd:startSdcv(row.word, order, false)
+			return rd:startSdcv(row.word, active, false)
 		end)
 		local entries = {}
 		if ok and results and type(results) == "table" then

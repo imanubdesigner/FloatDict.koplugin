@@ -96,14 +96,50 @@ local M = {
 
 function M.attach(FloatingDictionary)
 
+-- Active KOReader dictionaries ---------------------------------------------
+-- Returns the list of currently enabled dictionary booknames as configured by
+-- KOReader (including any active dictionary preset / profile, global
+-- dicts_order, and per-book preferred_dictionaries), minus any dictionary
+-- disabled specifically for the current book (doc_disabled_dicts).
+-- Falls back to getDictionaryOrderSetting() only when ReaderDictionary is not
+-- available (e.g. docless file-browser context or minimal test stubs).
+function FloatingDictionary:getActiveDictionaryNames(rd)
+	rd = rd or (self.ui and self.ui.dictionary)
+	if rd and type(rd.enabled_dict_names) == "table" then
+		local doc_disabled = type(rd.doc_disabled_dicts) == "table" and rd.doc_disabled_dicts or nil
+		local active = {}
+		local seen = {}
+		for _, name in ipairs(rd.enabled_dict_names) do
+			if not seen[name] and not (doc_disabled and doc_disabled[name]) then
+				seen[name] = true
+				table.insert(active, name)
+			end
+		end
+		return active
+	end
+	return self:getDictionaryOrderSetting()
+end
+
+function FloatingDictionary:hasCustomDictionaryOrder()
+	local saved = G_reader_settings:readSetting(C.SETTING_DICTIONARY_ORDER)
+	return type(saved) == "table" and #saved > 0
+end
+
+function FloatingDictionary:resetDictionaryOrderSetting()
+	if G_reader_settings.delSetting then
+		G_reader_settings:delSetting(C.SETTING_DICTIONARY_ORDER)
+	else
+		G_reader_settings:saveSetting(C.SETTING_DICTIONARY_ORDER, nil)
+	end
+end
+
 -- Dictionary display order -------------------------------------------------
 -- User-ranked list of installed dictionaries (see SETTING_DICTIONARY_ORDER
--- above for the full rationale). Any dictionary present on disk but missing
--- from the saved order is appended at the end (alphabetically, keeping
--- getInstalledDictionaryNames's own sort), and any name in the saved order
--- that no longer corresponds to an installed dictionary (uninstalled since)
--- is silently dropped -- exactly the same "stays in sync automatically"
--- behavior already used for the footer-button order.
+-- above for the full rationale). When no custom FloatDict order has been
+-- saved yet, starts from KOReader's active dictionary order (preserving
+-- presets/profiles and per-book priority) followed by any remaining installed
+-- dictionaries on disk. Any name in a saved order that no longer corresponds
+-- to an installed dictionary is silently dropped.
 function FloatingDictionary:getDictionaryOrderSetting()
 	local installed = self:getInstalledDictionaryNames()
 	local installed_set = {}
@@ -122,6 +158,16 @@ function FloatingDictionary:getDictionaryOrderSetting()
 		if installed_set[name] and not seen[name] then
 			seen[name] = true
 			table.insert(order, name)
+		end
+	end
+
+	local rd = self.ui and self.ui.dictionary
+	if rd and type(rd.enabled_dict_names) == "table" then
+		for _, name in ipairs(rd.enabled_dict_names) do
+			if installed_set[name] and not seen[name] then
+				seen[name] = true
+				table.insert(order, name)
+			end
 		end
 	end
 
@@ -166,14 +212,20 @@ function FloatingDictionary:moveDictionaryInOrder(dict_name, direction)
 end
 
 -- Returns { [dict_name] = rank_number, ... } for O(1) lookups when sorting
--- lookup results (sortResultsByDictionaryOrder below), rank 1 = shown first.
--- Kept separate from getDictionaryOrderSetting so callers that just need to
--- test membership/position don't all re-walk the ordered array themselves.
+-- lookup results, rank 1 = shown first -- ONLY when the user explicitly saved
+-- a custom FloatDict "Dictionary order". Returns nil otherwise so KOReader's
+-- own dictionary order (presets, profiles, dicts_order, per-book preferred
+-- dictionaries) is preserved untouched.
 function FloatingDictionary:getDictionaryRankMap()
-	local order = self:getDictionaryOrderSetting()
+	local saved = G_reader_settings:readSetting(C.SETTING_DICTIONARY_ORDER)
+	if type(saved) ~= "table" or #saved == 0 then
+		return nil
+	end
 	local ranks = {}
-	for pos, name in ipairs(order) do
-		ranks[name] = pos
+	for pos, name in ipairs(saved) do
+		if not ranks[name] then
+			ranks[name] = pos
+		end
 	end
 	return ranks
 end
@@ -240,9 +292,21 @@ function FloatingDictionary:genDictionaryOrderMenu()
 			return T(_("Move down: %1"), self._dict_order_selected)
 		end,
 		keep_menu_open = true,
-		separator = true,
 		callback = function(touchmenu_instance)
 			self:moveDictionaryInOrder(self._dict_order_selected, 1)
+			refresh(touchmenu_instance)
+		end,
+	})
+	table.insert(items, {
+		text = _("Reset to default"),
+		enabled_func = function()
+			return self:hasCustomDictionaryOrder()
+		end,
+		keep_menu_open = true,
+		separator = true,
+		callback = function(touchmenu_instance)
+			self:resetDictionaryOrderSetting()
+			self._dict_order_selected = nil
 			refresh(touchmenu_instance)
 		end,
 	})

@@ -25,27 +25,18 @@ local FloatingDictionaryPopup = requireLocal("modules/popup_widget")
 local Dictionaries = requireLocal("modules/dictionaries")
 local Screen = Device.screen
 
--- translation_first (default false) swaps which group leads when
--- rank_map is nil/empty -- currently never set to true by any caller
--- (the old "Language learner" display mode that used to pass true has
--- been removed). Kept as a parameter purely for backward compatibility
--- with the ordering logic below, which still uses it as the tie-break
--- grouping for unranked results.
+-- Builds the ordered list of preview entries to display from KOReader's raw
+-- `results` array.
 --
--- rank_map (optional) is the { [dict_name] = rank_number } table built by
--- FloatingDictionary:getDictionaryRankMap(), reflecting the user's manually
--- configured "Dictionary order" (see genDictionaryOrderMenu). When present,
--- it takes priority over the definition/translation split above: results
--- are primarily ordered by ascending rank (lower number = shown first),
--- which works uniformly for definitions, translations, synonyms, antonyms,
--- etymology, conjugations, pronunciation, usage examples, thesauri, or any
--- other dictionary type -- the plugin never needs to know which kind a
--- dictionary is to place it correctly. Any result whose dictionary isn't in
--- rank_map (e.g. getDictionaryRankMap was unavailable, or a dictionary was
--- installed after the map was built) keeps its relative order via the
--- definition/translation fallback grouping, and sorts after every ranked
--- result -- so an incomplete or missing rank_map degrades gracefully to the
--- previous behavior instead of hiding anything.
+-- By default (rank_map == nil and translation_first == false), KOReader's own
+-- order is preserved verbatim -- respecting active dictionary presets,
+-- profiles, global dicts_order, and per-book preferred dictionaries (including
+-- bilingual dictionaries placed first by a preset).
+--
+-- When `rank_map` is explicitly supplied (the user configured a custom
+-- FloatDict "Dictionary order"), entries are stable-sorted by ascending rank
+-- with KOReader's original order as tie-breaker and for unranked dictionaries.
+-- `translation_first` is kept only for backward compatibility.
 local function buildPreviewResults(results, translation_first, rank_map)
 	local preview_results = {}
 
@@ -53,44 +44,37 @@ local function buildPreviewResults(results, translation_first, rank_map)
 		return preview_results
 	end
 
-	-- Split into "definition" and "translation-looking" dictionary results,
-	-- based on the dictionary's own name (classifyDictionaryName): even if
-	-- the user has a translation dictionary enabled as a regular KOReader
-	-- dictionary (mixed in with normal definition dictionaries), it gets
-	-- pushed to the end of the navigable pages instead of interleaved. Used
-	-- as the ordering when rank_map is absent, and as the tie-break/fallback
-	-- ordering for unranked results when rank_map is present.
-	local definition_results = {}
-	local translation_results = {}
-
 	-- Ignore no-result placeholders when at least one dictionary has a real
 	-- definition. This keeps navigation focused only on usable dictionary hits.
-	for index, result in ipairs(results) do
-		if result and not result.no_result then
-			local entry = { result = result, source_index = index }
-			local is_translation_dict = Dictionaries.classifyDictionaryName(result.dict)
-			if is_translation_dict then
-				table.insert(translation_results, entry)
-			else
-				table.insert(definition_results, entry)
+	if translation_first then
+		local definition_results = {}
+		local translation_results = {}
+		for index, result in ipairs(results) do
+			if result and not result.no_result then
+				local entry = { result = result, source_index = index }
+				if Dictionaries.classifyDictionaryName(result.dict) then
+					table.insert(translation_results, entry)
+				else
+					table.insert(definition_results, entry)
+				end
+			end
+		end
+		for _, entry in ipairs(translation_results) do
+			table.insert(preview_results, entry)
+		end
+		for _, entry in ipairs(definition_results) do
+			table.insert(preview_results, entry)
+		end
+	else
+		for index, result in ipairs(results) do
+			if result and not result.no_result then
+				table.insert(preview_results, { result = result, source_index = index })
 			end
 		end
 	end
 
-	local first_group = translation_first and translation_results or definition_results
-	local second_group = translation_first and definition_results or translation_results
-
-	for _, entry in ipairs(first_group) do
-		table.insert(preview_results, entry)
-	end
-	for _, entry in ipairs(second_group) do
-		table.insert(preview_results, entry)
-	end
-
-	-- Manual "Dictionary order" takes priority when available: stable-sort
-	-- (Lua's table.sort isn't guaranteed stable, so ties are broken by the
-	-- fallback position computed above) by ascending rank, unranked results
-	-- keep their fallback position and sort after every ranked one.
+	-- Explicit custom "Dictionary order" takes priority only when configured:
+	-- stable-sort by ascending rank, keeping KOReader's order as tie-breaker.
 	if type(rank_map) == "table" and next(rank_map) ~= nil then
 		for fallback_pos, entry in ipairs(preview_results) do
 			entry.fallback_pos = fallback_pos
@@ -118,7 +102,9 @@ local function buildPreviewResults(results, translation_first, rank_map)
 	return preview_results
 end
 
-local M = {}
+local M = {
+	buildPreviewResults = buildPreviewResults,
+}
 
 function M.attach(FloatingDictionary)
 
