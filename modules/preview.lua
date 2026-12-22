@@ -227,7 +227,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	local icon_scale = math.max(0.92, math.min(1.15, 1 + (button_scale - 1) * 0.4))
 	local row_scale = math.max(0.9, math.min(1.2, 1 + (button_scale - 1) * 0.5))
 	local button_face = Styles.getDocFontFace(self, math.max(16, math.min(24, math.floor(popup_font_size * 0.9 + 0.5))))
-	local button_icon_size = Screen:scaleBySize(24 * icon_scale)
+	local button_icon_size = Screen:scaleBySize(26 * icon_scale)
 	local button_row_height = Screen:scaleBySize(46 * row_scale)
 
 
