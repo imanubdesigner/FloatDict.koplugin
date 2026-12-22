@@ -789,3 +789,33 @@ msgstr "Search with preset"
 
 msgid "No matches for '%1' were found."
 msgstr "No matches for '%1' were found."
+
+msgid "Kindle options"
+msgstr "Kindle options"
+
+msgid "Use icons for Kindle tabs"
+msgstr "Use icons for Kindle tabs"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."
+msgstr "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."
+
+msgid "Dictionary tab icon: %1"
+msgstr "Dictionary tab icon: %1"
+
+msgid "Top bar height: %1"
+msgstr "Top bar height: %1"
+
+msgid "Top bar height"
+msgstr "Top bar height"
+
+msgid "Height of the top tab bar in Kindle style."
+msgstr "Height of the top tab bar in Kindle style."
+
+msgid "Bottom bar height: %1"
+msgstr "Bottom bar height: %1"
+
+msgid "Bottom bar height"
+msgstr "Bottom bar height"
+
+msgid "Height of the bottom navigation bar in Kindle style."
+msgstr "Height of the bottom navigation bar in Kindle style."

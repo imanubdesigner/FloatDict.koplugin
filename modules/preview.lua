@@ -810,6 +810,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		end
 
 		local kindle_style = (preview_payload.style_id == C.POPUP_STYLE_KINDLE)
+		local kindle_tab_icons = kindle_style and self:isKindleTabIconsEnabled()
 		-- Under Kindle the button row is ALWAYS the tab row next to
 		-- "Dictionary" -- also while the cascade breadcrumb is showing
 		-- (the popup draws the breadcrumb above it), so the buttons never
@@ -817,13 +818,18 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		local kindle_tabs_shown = kindle_style
 		local kindle_tabs = nil
 		if kindle_tabs_shown then
-			kindle_tabs = {
-				{
-					label = _("Dictionary"),
-					active = true,
-					callback = preview_count > 1 and showDictionaryResultsMenu or nil,
-				},
+			local dict_tab = {
+				label = _("Dictionary"),
+				active = true,
+				callback = preview_count > 1 and showDictionaryResultsMenu or nil,
 			}
+			if kindle_tab_icons then
+				local dict_icon = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
+				if dict_icon then
+					dict_tab.icon_file = dict_icon
+				end
+			end
+			kindle_tabs = { dict_tab }
 			-- getVisibleActions() already returns every shown button in the
 			-- exact order the user configured (text buttons and external
 			-- plugin buttons interleaved as they set them). Nothing is
@@ -831,10 +837,13 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			for _, action in ipairs(self:getVisibleActions()) do
 				-- The user's own Button Text wins over the default name.
 				local tab_label = self:getActionCustomLabel(action.id) or action.label
+				local icon_spec = kindle_tab_icons and self:getActionIconSpec(action.id) or nil
 				if not action.kind then
 					local tab_action_id = action.id
 					table.insert(kindle_tabs, {
 						label = tab_label,
+						icon_file = icon_spec and icon_spec.icon_file or nil,
+						icon = icon_spec and icon_spec.icon or nil,
 						callback = function()
 							return self:runAction(
 								tab_action_id, dict_self, search_text, dict_close_callback)
@@ -845,6 +854,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					if candidate then
 						table.insert(kindle_tabs, {
 							label = tab_label,
+							icon_file = icon_spec and icon_spec.icon_file or nil,
+							icon = icon_spec and icon_spec.icon or nil,
 							callback = function()
 								return self:runExternalButtonCallback(dict_self, candidate, false)
 							end,
@@ -1005,6 +1016,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 				return self:onBreadcrumbSelect(index)
 			end,
 			kindle_tabs = kindle_tabs,
+			kindle_top_bar_height = kindle_style and self:getKindleTopBarHeight() or nil,
+			kindle_bottom_bar_height = kindle_style and self:getKindleBottomBarHeight() or nil,
 			lookup_word_callback = function(text)
 				return self:lookupSelectedWord(dict_self, text)
 			end,

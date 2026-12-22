@@ -154,6 +154,20 @@ Constants.POPUP_STYLE_KOBO_COMPACT = "kobo_compact"
 Constants.POPUP_STYLE_KINDLE = "kindle"
 Constants.POPUP_STYLE_DEFAULT = Constants.POPUP_STYLE_CLASSIC
 
+-- Kindle style customization settings ----------------------------------------
+Constants.SETTING_KINDLE_TAB_ICONS = "floatingdictionary_kindle_tab_icons"
+Constants.SETTING_KINDLE_TOP_BAR_HEIGHT = "floatingdictionary_kindle_top_bar_height"
+Constants.SETTING_KINDLE_BOTTOM_BAR_HEIGHT = "floatingdictionary_kindle_bottom_bar_height"
+Constants.KINDLE_TOP_BAR_HEIGHT_DEFAULT = 40
+Constants.KINDLE_TOP_BAR_HEIGHT_MIN = 24
+Constants.KINDLE_TOP_BAR_HEIGHT_MAX = 90
+Constants.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT = 46
+Constants.KINDLE_BOTTOM_BAR_HEIGHT_MIN = 26
+Constants.KINDLE_BOTTOM_BAR_HEIGHT_MAX = 96
+-- Virtual action id used only for customizing the Kindle "Dictionary" tab icon
+-- via the standard icon picker (never included in C.ACTIONS).
+Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
+
 -- Popup text size: a fixed, user-chosen point size (not a delta off
 -- UI_FONT_SIZE).
 Constants.POPUP_FONT_SIZES = { 12, 16, 20, 22, 24, 26, 28, 30, 34, 38, 44 }

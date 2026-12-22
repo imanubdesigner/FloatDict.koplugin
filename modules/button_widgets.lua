@@ -140,26 +140,22 @@ function PreviewButton:init()
 	-- button frame so the footer looks like a native icon toolbar.
 	local bordersize = 0
 	local padding_h = Size.padding.button
-	local padding_v = Size.padding.button
 	local auto_width = self.width == nil and self.auto_width
-	-- With auto_width there is deliberately NO outer width yet: the label's
-	-- own natural size decides it below. (The previous expression
-	-- `self.width or (auto_width and nil) or 80px` always evaluated to the
-	-- fixed 80px fallback when auto_width was true, because `x and nil` is
-	-- always nil -- which capped the label's max_width at ~80px and is the
-	-- real cause of custom Button Text showing up as "Tradu...".)
 	local outer_w
 	if not auto_width then
 		outer_w = self.width or Screen:scaleBySize(80)
 	end
 	local outer_h = self.height or Screen:scaleBySize(48)
-	-- With an explicit/fallback width, size the label to fit inside it as
-	-- before. With auto_width, there's no outer_w yet -- the label's own
-	-- natural size *is* inner_w, computed just below once the label exists.
+	local is_text_label = not self.icon_file and not self.icon
+	local padding_v = Size.padding.button
+	if not is_text_label and self.icon_height then
+		padding_v = math.min(padding_v, math.max(0, math.floor((outer_h - self.icon_height) / 2)))
+	else
+		padding_v = math.min(padding_v, math.max(0, math.floor(outer_h / 6)))
+	end
 	local inner_w = outer_w and math.max(1, outer_w - 2 * bordersize - 2 * padding_h) or nil
 	local inner_h = math.max(1, outer_h - 2 * bordersize - 2 * padding_v)
 	local label
-	local is_text_label = not self.icon_file and not self.icon
 
 	if self.icon_file then
 		label = IconWidget:new({
@@ -324,8 +320,70 @@ function BreadcrumbWord:onTapBreadcrumbWord()
 	return true
 end
 
+-- Borderless tappable icon used for Kindle top tabs when icon mode is enabled.
+-- Supports visual dimming (inactive tabs) without disabling taps, and wraps
+-- the icon in a comfortable touch slot centered horizontally and vertically.
+local BreadcrumbIcon = InputContainer:extend({
+	icon = nil,
+	icon_file = nil,
+	icon_width = C.KOREADER_ICON_SIZE,
+	icon_height = C.KOREADER_ICON_SIZE,
+	width = nil,
+	height = nil,
+	dim = false,
+	callback = nil,
+})
+
+function BreadcrumbIcon:init()
+	local icon_widget
+	if self.icon_file then
+		icon_widget = IconWidget:new({
+			file = resolveIconFile(self.icon_file),
+			width = self.icon_width,
+			height = self.icon_height,
+			alpha = true,
+			is_icon = true,
+			dim = self.dim,
+		})
+	else
+		icon_widget = IconWidget:new({
+			icon = self.icon or C.ICON_SEARCH,
+			width = self.icon_width,
+			height = self.icon_height,
+			alpha = true,
+			dim = self.dim,
+		})
+	end
+
+	local slot_w = math.max(self.icon_width or 1, self.width or 0)
+	local slot_h = math.max(self.icon_height or 1, self.height or 0)
+	local box = CenterContainer:new({
+		dimen = Geom:new({ w = slot_w, h = slot_h }),
+		icon_widget,
+	})
+	self.icon_widget = icon_widget
+	self.dimen = box:getSize()
+	self[1] = box
+
+	if self.callback then
+		self.ges_events = {
+			TapBreadcrumbIcon = {
+				GestureRange:new({ ges = "tap", range = self.dimen }),
+			},
+		}
+	end
+end
+
+function BreadcrumbIcon:onTapBreadcrumbIcon()
+	if self.callback then
+		self.callback()
+	end
+	return true
+end
+
 return {
 	PreviewButton = PreviewButton,
 	BreadcrumbWord = BreadcrumbWord,
+	BreadcrumbIcon = BreadcrumbIcon,
 	resolveIconFile = resolveIconFile,
 }

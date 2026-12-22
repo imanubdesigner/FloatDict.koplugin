@@ -34,6 +34,7 @@ local Styles = requireLocal("modules/styles")
 local ButtonWidgets = requireLocal("modules/button_widgets")
 local PreviewButton = ButtonWidgets.PreviewButton
 local BreadcrumbWord = ButtonWidgets.BreadcrumbWord
+local BreadcrumbIcon = ButtonWidgets.BreadcrumbIcon
 local Screen = Device.screen
 
 -- Preview popup --------------------------------------------------------------
@@ -103,15 +104,11 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                    -- plain left-aligned title (used by the word-review
 	                    -- popup instead of the cascade breadcrumb/navigation).
 	kindle_tabs = nil, -- Kindle style only: ordered list of
-	                   -- { label = string, active = boolean, callback = function|nil }
-	                   -- rendered as a full-width row of text tabs ("Dictionary
-	                   -- / Wikipedia / Translate / Search", matching the
-	                   -- reference screenshot) in place of the cascade
-	                   -- breadcrumb strip. Built by showResult (see
-	                   -- FloatingDictionary:showDict) only when the active
-	                   -- style is Kindle; nil under every other style, or
-	                   -- whenever a real cascade trail (2+ deep) needs to be
-	                   -- shown instead, so back-navigation isn't lost.
+	                   -- { label = string, icon_file = string|nil, icon = string|nil, active = boolean, callback = function|nil }
+	                   -- rendered as a left-packed row of tabs (words or icons)
+	                   -- in place of the cascade breadcrumb strip.
+	kindle_top_bar_height = nil, -- Kindle style only: logical px height for the top tab bar
+	kindle_bottom_bar_height = nil, -- Kindle style only: logical px height for the bottom bar
 	style_id = nil, -- popup presentation style id (POPUP_STYLE_CLASSIC/
 	                -- POPUP_STYLE_KOBO/POPUP_STYLE_KOBO_COMPACT/...), as chosen
 	                -- by the user in the settings menu; falls back to
@@ -187,6 +184,22 @@ function FloatingDictionaryPopup:init()
 	local content_width = math.max(C.MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
 	local buttons_in_header = layout.buttons_in_header and true or false
 	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT))
+	local panel_padding_top = layout.panel_padding_top
+	local panel_padding_bottom = layout.panel_padding_bottom
+	local breadcrumb_gap = layout.breadcrumb_gap
+
+	-- Preserve original icon size for Kindle top tabs before any bottom-bar
+	-- height override adjusts the footer button row independently.
+	self._kindle_tab_icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
+
+	if self.style_id == C.POPUP_STYLE_KINDLE and type(self.kindle_bottom_bar_height) == "number" then
+		local bottom_h = Screen:scaleBySize(self.kindle_bottom_bar_height)
+		self.button_row_height = bottom_h
+		local max_icon = math.max(Screen:scaleBySize(16), bottom_h - Screen:scaleBySize(12))
+		self.button_icon_size = math.min(self.button_icon_size or C.KOREADER_ICON_SIZE, max_icon)
+		panel_padding_bottom = math.min(layout.panel_padding_bottom, math.max(0, math.floor(bottom_h * 0.12)))
+	end
+
 	local buttons
 	local buttons_height = 0
 	local header_rows = {}
@@ -244,6 +257,11 @@ function FloatingDictionaryPopup:init()
 	local kindle_tabs_widget
 	if not self.custom_title and type(self.kindle_tabs) == "table" and #self.kindle_tabs > 0 then
 		kindle_tabs_widget = self:makeKindleTabsRow(content_width)
+		if self.style_id == C.POPUP_STYLE_KINDLE and type(self.kindle_top_bar_height) == "number" then
+			local target_h = Screen:scaleBySize(self.kindle_top_bar_height)
+			panel_padding_top = math.min(Screen:scaleBySize(4), math.max(0, math.floor(target_h * 0.1)))
+			breadcrumb_gap = math.min(layout.breadcrumb_gap, math.max(1, math.floor(target_h * 0.1)))
+		end
 	end
 	local breadcrumb_rows = {}
 	local breadcrumb_extra_height = 0
@@ -279,13 +297,13 @@ function FloatingDictionaryPopup:init()
 			}))
 			top_height = top_height + widget_height
 		end
-		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_gap }))
+		table.insert(breadcrumb_rows, VerticalSpan:new({ width = breadcrumb_gap }))
 		table.insert(breadcrumb_rows, LineWidget:new({
 			background = layout.breadcrumb_separator_color,
 			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT)), h = layout.button_row_separator_width }),
 		}))
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
-		breadcrumb_extra_height = top_height + layout.breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
+		breadcrumb_extra_height = top_height + breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
 	end
 
 	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
@@ -318,9 +336,9 @@ function FloatingDictionaryPopup:init()
 
 	local footer_gap_top = buttons_in_header and 0 or layout.text_button_gap
 	local footer_gap_sep = buttons_in_header and 0 or layout.button_row_separator_gap
-	local fixed_height = layout.panel_padding_top + breadcrumb_extra_height + header_extra_height
+	local fixed_height = panel_padding_top + breadcrumb_extra_height + header_extra_height
 		+ footer_gap_top + body_sep_h + footer_gap_sep + buttons_height
-		+ layout.panel_padding_bottom + border_height_allowance + kindle_end_line_h
+		+ panel_padding_bottom + border_height_allowance + kindle_end_line_h
 	local min_html_height = Screen:scaleBySize(40)
 	local max_html_height = math.max(max_popup_height - fixed_height, min_html_height)
 
@@ -375,7 +393,7 @@ function FloatingDictionaryPopup:init()
 			dimen = Geom:new({ w = self.width, h = math.max(1, border_thickness) }),
 		}))
 	end
-	table.insert(body_rows, VerticalSpan:new({ width = layout.panel_padding_top }))
+	table.insert(body_rows, VerticalSpan:new({ width = panel_padding_top }))
 	for _, row in ipairs(breadcrumb_rows) do
 		table.insert(body_rows, row)
 	end
@@ -398,7 +416,7 @@ function FloatingDictionaryPopup:init()
 		table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
 		table.insert(body_rows, buttons)
 	end
-	table.insert(body_rows, VerticalSpan:new({ width = layout.panel_padding_bottom }))
+	table.insert(body_rows, VerticalSpan:new({ width = panel_padding_bottom }))
 	if kindle_end_line_h > 0 then
 		table.insert(body_rows, LineWidget:new({
 			background = border_color,
@@ -610,39 +628,75 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	local bar_gap = Screen:scaleBySize(3)
 	local gap_count = #tabs - 1
 
-	-- Total width of all the (full, untruncated) labels at a given font size.
-	local function measureLabels(font_size)
-		local face = Font:getFace("cfont", font_size)
-		local total = 0
-		for _, tab in ipairs(tabs) do
-			local probe = TextWidget:new({
-				text = tab.label or "",
-				face = face,
-				bold = tab.active and true or false,
-			})
-			local size = probe:getSize()
-			total = total + (size and size.w or 0)
-			probe:free()
-		end
-		return face, total
+	local target_bar_h = type(self.kindle_top_bar_height) == "number"
+		and Screen:scaleBySize(self.kindle_top_bar_height) or nil
+	local max_content_h = target_bar_h
+		and math.max(Screen:scaleBySize(16), target_bar_h - bar_thickness - bar_gap) or nil
+	local base_icon_size = self._kindle_tab_icon_size or self.button_icon_size or C.KOREADER_ICON_SIZE
+	if max_content_h then
+		base_icon_size = math.min(base_icon_size, math.max(Screen:scaleBySize(16), max_content_h - Screen:scaleBySize(4)))
+	end
+	local min_icon_size = Screen:scaleBySize(16)
+
+	local function tabHasIcon(tab)
+		return tab.icon_file ~= nil or tab.icon ~= nil
 	end
 
-	local function computeGap(labels_total)
+	-- Total width of all tabs (icons + full, untruncated text labels) at given sizes.
+	local function measureTabs(font_size, icon_size, icon_slot_w)
+		local face = Font:getFace("cfont", font_size)
+		local total = 0
+		local max_h = 0
+		for _, tab in ipairs(tabs) do
+			if tabHasIcon(tab) then
+				total = total + math.max(icon_size, icon_slot_w)
+				max_h = math.max(max_h, icon_size)
+			else
+				local probe = TextWidget:new({
+					text = tab.label or "",
+					face = face,
+					bold = tab.active and true or false,
+				})
+				local size = probe:getSize()
+				total = total + (size and size.w or 0)
+				max_h = math.max(max_h, size and size.h or 0)
+				probe:free()
+			end
+		end
+		return face, total, max_h
+	end
+
+	local function computeGap(tabs_total)
 		if gap_count <= 0 then
 			return 0
 		end
-		local free = math.floor((width - labels_total) / gap_count)
+		local free = math.floor((width - tabs_total) / gap_count)
 		return math.max(min_gap, math.min(base_gap, free))
 	end
 
 	local font_size = base_font_size
-	local face, labels_total = measureLabels(font_size)
-	local gap = computeGap(labels_total)
-	while font_size > min_font_size and labels_total + gap * gap_count > width do
-		font_size = font_size - 1
-		face, labels_total = measureLabels(font_size)
-		gap = computeGap(labels_total)
+	local icon_size = base_icon_size
+	local icon_slot_w = math.max(icon_size, Screen:scaleBySize(32))
+	local face, tabs_total, content_max_h = measureTabs(font_size, icon_size, icon_slot_w)
+	local gap = computeGap(tabs_total)
+	while (font_size > min_font_size or icon_size > min_icon_size or icon_slot_w > icon_size)
+		and tabs_total + gap * gap_count > width do
+		if icon_slot_w > icon_size then
+			icon_slot_w = math.max(icon_size, icon_slot_w - Screen:scaleBySize(2))
+		else
+			if font_size > min_font_size then
+				font_size = font_size - 1
+			end
+			if icon_size > min_icon_size then
+				icon_size = math.max(min_icon_size, icon_size - Screen:scaleBySize(2))
+				icon_slot_w = icon_size
+			end
+		end
+		face, tabs_total, content_max_h = measureTabs(font_size, icon_size, icon_slot_w)
+		gap = computeGap(tabs_total)
 	end
+
+	local slot_h = max_content_h and math.max(content_max_h, max_content_h) or content_max_h
 
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
@@ -650,27 +704,58 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 			table.insert(widgets, HorizontalSpan:new({ width = gap }))
 		end
 
-		local label = BreadcrumbWord:new({
-			text = tab.label,
-			face = face,
-			bold = tab.active and true or false,
-			-- Explicit pure black for the active tab (rather than leaving
-			-- fgcolor nil) so it never reads as a lighter default/gray on
-			-- devices where "unset" isn't quite black.
-			fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
-			callback = tab.callback,
-		})
-		local label_width = label:getSize() and label:getSize().w or 0
+		local tab_widget
+		local tab_width
+		if tabHasIcon(tab) then
+			tab_widget = BreadcrumbIcon:new({
+				icon_file = tab.icon_file,
+				icon = tab.icon,
+				icon_width = icon_size,
+				icon_height = icon_size,
+				width = icon_slot_w,
+				height = slot_h,
+				dim = not tab.active,
+				callback = tab.callback,
+			})
+			tab_width = (tab_widget:getSize() and tab_widget:getSize().w) or icon_slot_w
+		else
+			local label = BreadcrumbWord:new({
+				text = tab.label,
+				face = face,
+				bold = tab.active and true or false,
+				-- Explicit pure black for the active tab (rather than leaving
+				-- fgcolor nil) so it never reads as a lighter default/gray on
+				-- devices where "unset" isn't quite black.
+				fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
+				callback = tab.callback,
+			})
+			local label_sz = label:getSize()
+			tab_width = (label_sz and label_sz.w) or 0
+			local label_h = (label_sz and label_sz.h) or 0
+			local extra_v = math.max(0, slot_h - label_h)
+			if extra_v > 0 then
+				local pad_top = math.floor(extra_v / 2)
+				local pad_bottom = extra_v - pad_top
+				tab_widget = VerticalGroup:new({
+					align = "left",
+					VerticalSpan:new({ width = pad_top }),
+					label,
+					VerticalSpan:new({ width = pad_bottom }),
+				})
+			else
+				tab_widget = label
+			end
+		end
 
 		-- Underline indicator: a solid bar under the active tab only, the
-		-- same width as its label. Inactive tabs get an invisible spacer of
-		-- identical height so every tab's label still lines up on the same
-		-- baseline regardless of which one is active.
+		-- same width as its tab. Inactive tabs get an invisible spacer of
+		-- identical height so every tab still lines up cleanly regardless
+		-- of which one is active.
 		local indicator
 		if tab.active then
 			indicator = LineWidget:new({
 				background = Blitbuffer.COLOR_BLACK,
-				dimen = Geom:new({ w = label_width, h = bar_thickness }),
+				dimen = Geom:new({ w = tab_width, h = bar_thickness }),
 			})
 		else
 			indicator = VerticalSpan:new({ width = bar_thickness })
@@ -678,7 +763,7 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 
 		table.insert(widgets, VerticalGroup:new({
 			align = "left",
-			label,
+			tab_widget,
 			VerticalSpan:new({ width = bar_gap }),
 			indicator,
 		}))
