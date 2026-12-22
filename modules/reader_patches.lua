@@ -140,10 +140,9 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
 
-		-- Word review history is now recorded ONLY from the small selection
-		-- menu's dedicated "Save for review" button (see
-		-- addSelectionToWordReview / showFloatingActionMenuForSelection
-		-- below), never automatically here on every real lookup.
+		-- Word review history is recorded manually via "Save for review", or
+		-- automatically here when the user enables Word Review's opt-in
+		-- "Auto-save looked-up words" setting (off by default).
 
 		if plugin.native_dict_popup_active then
 			plugin.pending_cascade_step = false
@@ -152,6 +151,7 @@ function FloatingDictionary:patchDictionary()
 		end
 
 		plugin:rememberSelection(dict_self)
+		plugin:maybeAutoSaveLookup(word, results, is_root_selection)
 
 		if dict_self.dismissLookupInfo then
 			pcall(function()

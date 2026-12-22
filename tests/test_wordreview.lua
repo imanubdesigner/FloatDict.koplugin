@@ -99,4 +99,92 @@ T.check(fired and fired.name == "WordLookedUp"
 T.check(make_fd({}):mirrorWordToVocabBuilder("serendipity") == false,
     "mirrorWordToVocabBuilder returns false without vocabbuilder")
 
+-- 5. Opt-in auto-save of looked-up words into Word Review (off by default)
+local wr_settings = {}
+G_reader_settings = {
+    readSetting = function(_, k) return wr_settings[k] end,
+    saveSetting = function(_, k, v) wr_settings[k] = v end,
+    isTrue = function(_, k) return wr_settings[k] == true end,
+    nilOrTrue = function(_, k) return wr_settings[k] == nil or wr_settings[k] == true end,
+}
+
+T.check(WordReview:isAutoSaveEnabled() == false,
+    "WordReview auto-save is off by default")
+
+local recorded = {}
+local orig_recordLookup = WordReview.recordLookup
+-- Actions loaded WordReview via package.loaded["floatingdictionary.wordreview"]
+local loaded_wr = package.loaded["floatingdictionary.wordreview"] or WordReview
+local orig_loaded_record = loaded_wr.recordLookup
+local function hookRecord(fn)
+    WordReview.recordLookup = fn
+    loaded_wr.recordLookup = fn
+end
+hookRecord(function(_, _, w, ctx)
+    table.insert(recorded, { word = w, context = ctx })
+end)
+
+local vb_events = 0
+local fd_auto = make_fd({
+    vocabbuilder = {},
+    doc_props = { display_title = "Solenoide" },
+    handleEvent = function() vb_events = vb_events + 1 end,
+})
+fd_auto.getResolvedLookupWord = function(_, _word, results)
+    return results and results[1] and results[1].word or _word
+end
+fd_auto.getSelectionContext = function(_, w)
+    return "context around " .. w
+end
+
+local real_results = { { word = "informe", dict = "RAE", definition = "Noticia" } }
+local empty_results = { { word = "xyz", dict = "Not available", definition = "No results.", no_result = true } }
+
+T.check(fd_auto:maybeAutoSaveLookup("informes", real_results, true) == false,
+    "maybeAutoSaveLookup does nothing while setting is off")
+T.check(#recorded == 0, "nothing recorded while auto-save is off")
+
+WordReview:setAutoSaveEnabled(true)
+T.check(WordReview:isAutoSaveEnabled() == true, "setAutoSaveEnabled(true) enables auto-save")
+
+T.check(fd_auto:maybeAutoSaveLookup("xyz", empty_results, true) == false,
+    "maybeAutoSaveLookup skips no_result placeholders")
+T.check(#recorded == 0, "no_result lookup is not recorded")
+
+fd_auto.ui.vocabbuilder.widget = {}
+T.check(fd_auto:maybeAutoSaveLookup("informes", real_results, true) == false,
+    "maybeAutoSaveLookup skips lookups from inside Vocabulary Builder review screen")
+fd_auto.ui.vocabbuilder.widget = nil
+
+T.check(fd_auto:maybeAutoSaveLookup("informes", real_results, true) == true,
+    "maybeAutoSaveLookup records real root lookup when enabled")
+T.check(#recorded == 1 and recorded[1].word == "informe"
+    and recorded[1].context == "context around informe",
+    "root auto-save stores resolved headword with book context")
+T.check(vb_events == 0,
+    "auto-save to Word Review does not mirror WordLookedUp to Vocabulary Builder")
+
+T.check(fd_auto:maybeAutoSaveLookup("noticia", { { word = "noticia", dict = "RAE", definition = "Info" } }, false) == true,
+    "maybeAutoSaveLookup records cascaded lookup when enabled")
+T.check(#recorded == 2 and recorded[2].word == "noticia" and recorded[2].context == nil,
+    "cascaded auto-save omits root book context")
+
+-- Verify menu entry toggles setting
+local menu = WordReview:genMenu(fd_auto)
+local auto_item
+for _, item in ipairs(menu) do
+    if item.text == "Auto-save looked-up words" then
+        auto_item = item
+        break
+    end
+end
+T.check(auto_item ~= nil, "WordReview:genMenu includes Auto-save looked-up words entry")
+T.check(auto_item and auto_item.checked_func() == true, "menu item reflects enabled state")
+auto_item.callback()
+T.check(WordReview:isAutoSaveEnabled() == false and auto_item.checked_func() == false,
+    "menu callback toggles auto-save back off")
+
+WordReview.recordLookup = orig_recordLookup
+loaded_wr.recordLookup = orig_loaded_record
+
 T.finish("test_wordreview")

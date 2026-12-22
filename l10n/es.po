@@ -637,6 +637,12 @@ msgstr "Añadida \"%1\" a Vocabulario."
 msgid "Added \"%1\" to Word Review and Vocabulary Builder."
 msgstr "Añadida \"%1\" a Repaso de palabras y Vocabulario."
 
+msgid "Auto-save looked-up words"
+msgstr "Guardar automáticamente palabras buscadas"
+
+msgid "Automatically add words you look up in the dictionary to Word Review (does not duplicate entries in KOReader's Vocabulary Builder, which has its own auto-add setting)."
+msgstr "Añade automáticamente a Repaso de palabras cada palabra buscada en el diccionario (no duplica entradas en el Desarrollador de vocabulario de KOReader, que tiene su propia opción automática)."
+
 msgid "Button icon: %1"
 msgstr "Icono del botón: %1"
 
