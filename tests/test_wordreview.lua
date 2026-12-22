@@ -62,4 +62,41 @@ local all_mastered = {
 T.check(WordReview:pickFromHistory(all_mastered) == nil,
     "nil when every entry is mastered")
 
+-- 4. Vocabulary Builder detection matches KOReader's ui.vocabbuilder registration
+package.loaded["ui/event"] = {
+    new = function(_, name, ...)
+        return { name = name, args = { ... } }
+    end,
+}
+local Actions = dofile(T.plugin .. "/modules/actions.lua")
+local FD = {}
+Actions.attach(FD)
+
+local function make_fd(ui)
+    return setmetatable({ ui = ui }, { __index = FD })
+end
+
+T.check(make_fd(nil):hasVocabBuilder() == false, "false when ui is nil")
+T.check(make_fd({}):hasVocabBuilder() == false, "false when vocabbuilder not loaded")
+T.check(make_fd({ vocabbuilder = {} }):hasVocabBuilder() == true,
+    "true when KOReader registers ui.vocabbuilder")
+T.check(make_fd({ vocabulary_builder = {} }):hasVocabBuilder() == true,
+    "true on legacy ui.vocabulary_builder fallback")
+
+local fired
+local fd_with_vb = make_fd({
+    vocabbuilder = {},
+    doc_props = { display_title = "Test Book" },
+    handleEvent = function(_, ev) fired = ev end,
+})
+T.check(fd_with_vb:mirrorWordToVocabBuilder("serendipity") == true,
+    "mirrorWordToVocabBuilder succeeds with ui.vocabbuilder")
+T.check(fired and fired.name == "WordLookedUp"
+    and fired.args[1] == "serendipity"
+    and fired.args[2] == "Test Book"
+    and fired.args[3] == true,
+    "mirrorWordToVocabBuilder emits manual WordLookedUp event")
+T.check(make_fd({}):mirrorWordToVocabBuilder("serendipity") == false,
+    "mirrorWordToVocabBuilder returns false without vocabbuilder")
+
 T.finish("test_wordreview")

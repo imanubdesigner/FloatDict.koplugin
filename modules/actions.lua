@@ -32,13 +32,14 @@ local M = {}
 function M.attach(FloatingDictionary)
 
 -- Direct integration with KOReader's built-in Vocabulary Builder plugin
--- (plugins/vocabbuilder.koplugin -- registers itself on the reader as
--- self.ui.vocabulary_builder, see that plugin's own main.lua:
--- `WidgetContainer:extend{ name = "vocabulary_builder", ... }`). This
--- plugin has shipped as part of KOReader itself since October 2022, so on
--- any reasonably current KOReader it is NOT something the user installs
--- separately -- it's present whenever they have it switched on in Tools ->
--- Plugin management, exactly as described in github issue #10.
+-- (plugins/vocabbuilder.koplugin). Although its main.lua declares
+-- `name = "vocabulary_builder"`, PluginLoader overwrites `plugin_module.name`
+-- with the plugin directory name ("vocabbuilder"), so ReaderUI and FileManager
+-- register the instance on `self.ui.vocabbuilder` (we still check
+-- `self.ui.vocabulary_builder` as a fallback). This plugin has shipped as part
+-- of KOReader itself since October 2022, so on any reasonably current KOReader
+-- it is NOT something the user installs separately; it is present whenever
+-- switched on in Tools -> Plugin management.
 --
 -- BUG FIX (issue #10): this integration previously tried to reach a
 -- *different*, third-party plugin instead -- require("widget/
@@ -61,7 +62,7 @@ function M.attach(FloatingDictionary)
 -- (word/book_title/prev_context/next_context/highlight) -- it just asks,
 -- the same way the stock button does.
 function FloatingDictionary:hasVocabBuilder()
-	return (self.ui and self.ui.vocabulary_builder) ~= nil
+	return (self.ui and (self.ui.vocabbuilder or self.ui.vocabulary_builder)) ~= nil
 end
 
 -- Best-effort mirror of one saved word into Vocabulary Builder, so it shows
