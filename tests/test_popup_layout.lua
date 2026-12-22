@@ -274,29 +274,73 @@ for _, style_id in ipairs({
     end
 end
 
--- 2. Kobo Compact header icons are larger than base icon size and Kobo footer icons
+-- 2. Homogeneous icon size (1.0x) and symmetric inner padding across ALL 4 styles
 do
     local base_icon = math.floor(24 * 0.8 * SCALE)
-    makePopup(C.POPUP_STYLE_KOBO, 2)
-    local kobo_icon_w = created_icons[1] and created_icons[1].width or 0
+    local sizes_by_style = {}
+    for _, style_id in ipairs({
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }) do
+        local layout = Styles.getPopupStyleLayout(style_id)
+        T.check(
+            layout.content_padding_left == layout.content_padding_right,
+            string.format("%s: inner left (%d) == right (%d) padding", style_id, layout.content_padding_left, layout.content_padding_right)
+        )
+        local p = makePopup(style_id, 2)
+        local icon_w = created_icons[1] and created_icons[1].width or 0
+        local icon_h = created_icons[1] and created_icons[1].height or 0
+        sizes_by_style[style_id] = icon_w
+        T.check(
+            icon_w == base_icon and icon_h == base_icon,
+            string.format("%s: icon size (%dx%d) matches base_icon (%d)", style_id, icon_w, icon_h, base_icon)
+        )
+        T.check(
+            p.container:getSize().w == SCREEN_W - 2 * layout.card_outer_side_margin,
+            string.format("%s: icons do not widen the card frame", style_id)
+        )
+    end
 
-    local compact_popup = makePopup(C.POPUP_STYLE_KOBO_COMPACT, 2)
-    local compact_icon_w = created_icons[1] and created_icons[1].width or 0
-    local compact_icon_h = created_icons[1] and created_icons[1].height or 0
+    T.check(
+        sizes_by_style[C.POPUP_STYLE_CLASSIC] == sizes_by_style[C.POPUP_STYLE_KOBO]
+            and sizes_by_style[C.POPUP_STYLE_KOBO] == sizes_by_style[C.POPUP_STYLE_KOBO_COMPACT]
+            and sizes_by_style[C.POPUP_STYLE_KOBO_COMPACT] == sizes_by_style[C.POPUP_STYLE_KINDLE],
+        "All 4 styles (Classic, Kobo, Kobo Compact, Kindle) render icons at the exact same size"
+    )
+end
 
-    T.check(
-        compact_icon_w > base_icon and compact_icon_h > base_icon,
-        string.format("Kobo Compact icon (%dx%d) scales above base icon size (%d)", compact_icon_w, compact_icon_h, base_icon)
-    )
-    T.check(
-        compact_icon_w > kobo_icon_w,
-        string.format("Kobo Compact icon (%d) is larger than Kobo footer icon (%d)", compact_icon_w, kobo_icon_w)
-    )
-    -- Header row must still fit cleanly without overflowing container width
-    T.check(
-        compact_popup.container:getSize().w == SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_side_margin,
-        "Kobo Compact larger icons do not widen the card frame"
-    )
+-- 3. Kindle top-tab icons also match base_icon at default bar height
+do
+    created_icons = {}
+    local base_icon = math.floor(24 * 0.8 * SCALE)
+    local p = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        button_icon_size = base_icon,
+        button_row_height = math.floor(46 * 0.8 * SCALE),
+        kindle_top_bar_height = C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+        kindle_bottom_bar_height = C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT,
+        kindle_tabs = {
+            { label = "Dictionary", icon = "appbar.search", active = true },
+            { label = "Highlight", icon = "appbar.settings", active = false, callback = noop },
+        },
+        actions = {
+            { spec = { icon = "chevron.left" }, callback = noop },
+            { spec = { icon = "chevron.right" }, callback = noop },
+        },
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(p ~= nil and #created_icons == 4, "Kindle builds both bottom-bar and top-tab icons")
+    for idx, ic in ipairs(created_icons) do
+        T.check(
+            ic.width == base_icon and ic.height == base_icon,
+            string.format("Kindle icon #%d (%dx%d) matches homogeneous base_icon (%d)", idx, ic.width, ic.height, base_icon)
+        )
+    end
 end
 
 T.finish("test_popup_layout")

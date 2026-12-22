@@ -1001,8 +1001,11 @@ function FloatingDictionaryPopup:makeButtons(width)
 	-- together and pinned to the left, with the rest of the row left empty
 	-- -- never stretched/justified to fill the full width like Classic.
 	if layout.button_layout_mode == "compact_left" then
-		local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
 		local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+		local compact_height = math.max(
+			math.floor(button_height * (layout.button_height_scale or 1)),
+			compact_icon_size + Screen:scaleBySize(4)
+		)
 		local gap = layout.button_compact_gap or 0
 
 		local function makeCompactButton(spec, callback, hold_callback)
@@ -1025,12 +1028,29 @@ function FloatingDictionaryPopup:makeButtons(width)
 			})
 		end
 
+		local built_buttons = {}
+		local sum_w = 0
+		for _, item in ipairs(button_specs) do
+			local btn = makeCompactButton(item.spec, item.callback, item.hold_callback)
+			local sz = btn:getSize()
+			sum_w = sum_w + (sz and sz.w or 0)
+			table.insert(built_buttons, btn)
+		end
+
+		local left_margin = layout.content_padding_left or 0
+		local right_margin = layout.content_padding_right or 0
+		local gap_count = math.max(0, #built_buttons - 1)
+		local max_row_w = math.max(1, width - left_margin - right_margin)
+		if gap_count > 0 and sum_w + gap * gap_count > max_row_w then
+			gap = math.max(0, math.floor((max_row_w - sum_w) / gap_count))
+		end
+
 		local widgets = {}
-		for index, item in ipairs(button_specs) do
+		for index, btn in ipairs(built_buttons) do
 			if index > 1 and gap > 0 then
 				table.insert(widgets, HorizontalSpan:new({ width = gap }))
 			end
-			table.insert(widgets, makeCompactButton(item.spec, item.callback, item.hold_callback))
+			table.insert(widgets, btn)
 		end
 
 		-- Left-align the packed group within the full row width, but start
@@ -1042,7 +1062,6 @@ function FloatingDictionaryPopup:makeButtons(width)
 		-- invisible spacer absorbing whatever width is left over on the
 		-- right, so buttons never get stretched or redistributed across
 		-- the row.
-		local left_margin = layout.content_padding_left or 0
 		local group = HorizontalGroup:new(widgets)
 		local group_width = group:getSize().w or 0
 		local leftover = math.max(0, width - left_margin - group_width)
