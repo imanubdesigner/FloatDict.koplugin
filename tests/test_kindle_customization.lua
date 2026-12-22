@@ -237,6 +237,25 @@ do
     local kindle_menu = plugin:genKindleOptionsMenu()
     T.check(#kindle_menu == 4, "genKindleOptionsMenu exposes all 4 Kindle customization rows")
 
+    -- Kindle options entry appears in Appearance ONLY when Kindle style is active
+    local function hasKindleOptionsEntry(menu_items)
+        for _, item in ipairs(menu_items) do
+            if item.text == "Kindle options" then
+                return true
+            end
+        end
+        return false
+    end
+    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    T.check(not hasKindleOptionsEntry(plugin:genAppearanceMenu()),
+        "Kindle options is hidden in Appearance when Classic style is active")
+    plugin:setPopupStyle(C.POPUP_STYLE_KOBO)
+    T.check(not hasKindleOptionsEntry(plugin:genAppearanceMenu()),
+        "Kindle options is hidden in Appearance when Kobo style is active")
+    plugin:setPopupStyle(C.POPUP_STYLE_KINDLE)
+    T.check(hasKindleOptionsEntry(plugin:genAppearanceMenu()),
+        "Kindle options is visible in Appearance when Kindle style is active")
+
     shown_widgets = {}
     plugin:showKindleTopBarHeightDialog(nil)
     plugin:showKindleBottomBarHeightDialog(nil)

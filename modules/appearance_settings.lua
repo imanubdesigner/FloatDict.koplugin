@@ -52,7 +52,7 @@ function M.attach(FloatingDictionary)
 -- Popup style now governs Kindle layout (Dictionary-first tab row) and
 -- visibility continues to be driven solely by "Buttons shown in preview".
 function FloatingDictionary:genAppearanceMenu()
-	return {
+	local items = {
 		{
 			text_func = function()
 				for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
@@ -92,12 +92,18 @@ function FloatingDictionary:genAppearanceMenu()
 				return self:genPopupStyleMenu()
 			end,
 		},
-		{
+	}
+
+	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
+		table.insert(items, {
 			text = _("Kindle options"),
 			sub_item_table_func = function()
 				return self:genKindleOptionsMenu()
 			end,
-		},
+		})
+	end
+
+	local remaining = {
 		{
 			text_func = function()
 				local label = self:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
@@ -192,6 +198,11 @@ function FloatingDictionary:genAppearanceMenu()
 			end,
 		},
 	}
+
+	for _, item in ipairs(remaining) do
+		table.insert(items, item)
+	end
+	return items
 end
 
 -- Dictionary: the lookup engine itself -- which installed dictionaries are
@@ -607,8 +618,17 @@ function FloatingDictionary:genPopupStyleMenu()
 			checked_func = function()
 				return self:getPopupStyle() == style.id
 			end,
-			callback = function()
+			callback = function(touchmenu_instance)
 				self:setPopupStyle(style.id)
+				-- Refresh the parent Appearance menu in TouchMenu's stack so
+				-- "Kindle options" appears/disappears immediately on going back.
+				local stack = touchmenu_instance and touchmenu_instance.item_table_stack
+				if type(stack) == "table" and #stack > 0 then
+					local parent = stack[#stack]
+					local updated = self:genAppearanceMenu()
+					updated.title = parent and parent.title or _("Appearance")
+					stack[#stack] = updated
+				end
 			end,
 		})
 	end
