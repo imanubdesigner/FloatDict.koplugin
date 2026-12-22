@@ -780,3 +780,12 @@ msgstr "No hay iconos que coincidan con \"%1\""
 
 msgid "Go to page"
 msgstr "Ir a la página"
+
+msgid "Find in definition"
+msgstr "Buscar en la definición"
+
+msgid "Search with preset"
+msgstr "Buscar con preajuste"
+
+msgid "No matches for '%1' were found."
+msgstr "No se encontraron coincidencias para '%1'."

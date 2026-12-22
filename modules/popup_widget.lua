@@ -98,6 +98,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	breadcrumb_labels = nil, -- ordered list of strings for the cascade trail; nil/short = hidden
 	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
 	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
+	open_results_menu_callback = nil, -- function() called when user taps dictionary counter/name/tab to pick a result directly
 	custom_title = nil, -- string; when set, replaces the breadcrumb strip with a
 	                    -- plain left-aligned title (used by the word-review
 	                    -- popup instead of the cascade breadcrumb/navigation).
@@ -721,6 +722,9 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 			callback = function()
 				return self:onActionButton(index)
 			end,
+			hold_callback = action.hold_callback and function()
+				return self:onHoldActionButton(index)
+			end or nil,
 		})
 		local sz = btn:getSize()
 		sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
@@ -774,12 +778,23 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		suffix_w = suffix_w + pron_gap + (sz and sz.w or 0)
 	end
 	if self.header_counter and self.header_counter ~= "" then
-		local counter_widget = TextWidget:new({
-			text = self.header_counter,
-			face = meta_face,
-			bold = false,
-			fgcolor = Blitbuffer.COLOR_GRAY,
-		})
+		local counter_widget
+		if self.open_results_menu_callback then
+			counter_widget = BreadcrumbWord:new({
+				text = self.header_counter,
+				face = meta_face,
+				bold = false,
+				fgcolor = Blitbuffer.COLOR_GRAY,
+				callback = self.open_results_menu_callback,
+			})
+		else
+			counter_widget = TextWidget:new({
+				text = self.header_counter,
+				face = meta_face,
+				bold = false,
+				fgcolor = Blitbuffer.COLOR_GRAY,
+			})
+		end
 		local sz = counter_widget:getSize()
 		table.insert(suffix_widgets, counter_widget)
 		suffix_w = suffix_w + (sz and sz.w or 0)
@@ -881,6 +896,9 @@ function FloatingDictionaryPopup:makeButtons(width)
 			callback = function()
 				return self:onActionButton(index)
 			end,
+			hold_callback = action.hold_callback and function()
+				return self:onHoldActionButton(index)
+			end or nil,
 		})
 	end
 
@@ -899,7 +917,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 		local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
 		local gap = layout.button_compact_gap or 0
 
-		local function makeCompactButton(spec, callback)
+		local function makeCompactButton(spec, callback, hold_callback)
 			spec = spec or {}
 			return PreviewButton:new({
 				text = spec.text,
@@ -915,6 +933,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 				icon_height = compact_icon_size,
 				show_parent = self,
 				callback = callback,
+				hold_callback = hold_callback,
 			})
 		end
 
@@ -923,7 +942,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 			if index > 1 and gap > 0 then
 				table.insert(widgets, HorizontalSpan:new({ width = gap }))
 			end
-			table.insert(widgets, makeCompactButton(item.spec, item.callback))
+			table.insert(widgets, makeCompactButton(item.spec, item.callback, item.hold_callback))
 		end
 
 		-- Left-align the packed group within the full row width, but start
@@ -1007,7 +1026,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 		return math.max(w, min_widths[index] or 0)
 	end
 
-	local function makeButton(spec, callback, index)
+	local function makeButton(spec, callback, hold_callback, index)
 		spec = spec or {}
 		return PreviewButton:new({
 			text = spec.text,
@@ -1022,6 +1041,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 			icon_height = icon_size,
 			show_parent = self,
 			callback = callback,
+			hold_callback = hold_callback,
 		})
 	end
 
@@ -1040,7 +1060,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 		if index > 1 then
 			table.insert(widgets, makeSeparator())
 		end
-		table.insert(widgets, makeButton(item.spec, item.callback, index))
+		table.insert(widgets, makeButton(item.spec, item.callback, item.hold_callback, index))
 	end
 
 	return HorizontalGroup:new(widgets)
@@ -1199,6 +1219,7 @@ function FloatingDictionaryPopup:estimateHtmlContentHeight(content_width, html_b
 end
 
 function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body)
+	local open_results = self.open_results_menu_callback
 	return ScrollHtmlWidget:new({
 		html_body = html_body or self.html_body,
 		is_xhtml = true,
@@ -1211,7 +1232,35 @@ function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body
 		text_scroll_span = Screen:scaleBySize(8),
 		dialog = self.dialog,
 		highlight_text_selection = true,
+		html_link_tapped_callback = open_results and function(link)
+			local uri = type(link) == "table" and link.uri or link
+			if uri == "floatdict://dicts" then
+				open_results()
+			end
+		end or nil,
 	})
+end
+
+function FloatingDictionaryPopup:searchInDefinition(text)
+	if type(text) ~= "string" or text == "" then
+		return false
+	end
+	local htmlwidget = self.htmlwidget
+	local box = htmlwidget and htmlwidget.htmlbox_widget
+	if not box or type(box.findText) ~= "function" then
+		return false
+	end
+	local ok, found = pcall(box.findText, box, text)
+	if not ok or not found then
+		return false
+	end
+	if type(htmlwidget._updateScrollBar) == "function" then
+		pcall(htmlwidget._updateScrollBar, htmlwidget)
+	end
+	UIManager:setDirty(self, function()
+		return "partial", htmlwidget.dimen
+	end)
+	return true
 end
 
 function FloatingDictionaryPopup:onShow()
@@ -1273,6 +1322,18 @@ function FloatingDictionaryPopup:onActionButton(action_index)
 		return entry.callback()
 	end
 	return true
+end
+
+function FloatingDictionaryPopup:onHoldActionButton(action_index)
+	local entry = self.actions and self.actions[action_index]
+	if not entry or not entry.hold_callback then
+		return true
+	end
+	if entry.keep_open then
+		return entry.hold_callback()
+	end
+	UIManager:close(self)
+	return entry.hold_callback()
 end
 
 

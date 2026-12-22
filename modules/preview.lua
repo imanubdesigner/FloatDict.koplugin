@@ -200,8 +200,7 @@ function FloatingDictionary:popCard()
 	self.cascade_history = {}
 	self.cascade_dict_self = nil
 	self.selection_snapshot = nil
-	self:clearOriginalHighlight(dict_self)
-	self:clearSelection()
+	self:scheduleClearOriginalHighlight(dict_self)
 
 	return true
 end
@@ -325,14 +324,23 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		word_pron_html = '<span class="floatingdictionary-word-pron">' .. U.htmlEscape(pron_text) .. "</span>"
 	end
 
+	local has_multi_results = (not result.no_result and result_count and result_count > 1) and true or false
 	local word_html
 	if (is_kobo_family or style_id == C.POPUP_STYLE_KINDLE) and word_counter_suffix ~= "" then
+		local counter_html = U.htmlEscape(word_counter_suffix)
+		if has_multi_results then
+			counter_html = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. counter_html .. "</a>"
+		end
 		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html
-			.. '<span class="floatingdictionary-word-counter">' .. U.htmlEscape(word_counter_suffix) .. "</span></div>"
+			.. '<span class="floatingdictionary-word-counter">' .. counter_html .. "</span></div>"
 	else
 		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html .. "</div>"
 	end
-	local meta_html = '<div class="floatingdictionary-meta">' .. U.htmlEscape(dict_name) .. "</div>"
+	local meta_inner = U.htmlEscape(dict_name)
+	if has_multi_results then
+		meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
+	end
+	local meta_html = '<div class="floatingdictionary-meta">' .. meta_inner .. "</div>"
 	local separator_html = '<div class="floatingdictionary-separator"></div>'
 	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
 	-- definition markup in a class the header CSS above can target, so the
@@ -738,15 +746,64 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		-- available for this lookup. Shared by the Kindle tab row and the
 		-- regular footer so an external button is wired up exactly the same
 		-- way in both places.
+		local ordered_results = {}
+		for i, entry in ipairs(preview_results) do
+			ordered_results[i] = entry.result
+		end
+
+		local function showDictionaryResultsMenu()
+			if preview_count <= 1 then
+				return true
+			end
+			local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+			if not ok_bd or not ButtonDialog then
+				return false
+			end
+			local menu_width = math.floor(Screen:getWidth() * 0.78)
+			local right_width = math.floor(menu_width * 0.5)
+			local button_dialog
+			local rows = {}
+			for idx, entry in ipairs(preview_results) do
+				local entry_res = entry.result or {}
+				local bold = (idx == current_index)
+				local function jumpToEntry()
+					if button_dialog then
+						UIManager:close(button_dialog)
+					end
+					showResult(idx)
+				end
+				table.insert(rows, {
+					{
+						text = entry_res.word or word or "",
+						font_size = 18,
+						font_bold = bold,
+						align = "left",
+						callback = jumpToEntry,
+					},
+					{
+						text = entry_res.dict or _("Dictionary"),
+						font_size = 18,
+						font_bold = bold,
+						width = right_width,
+						callback = jumpToEntry,
+					},
+				})
+			end
+			button_dialog = ButtonDialog:new({
+				width = menu_width,
+				buttons = rows,
+			})
+			UIManager:show(button_dialog)
+			return true
+		end
+
 		local external_specs
-		local function getExternalCallback(action)
+		local function getExternalCandidate(action)
 			external_specs = external_specs
-				or self:discoverExternalButtons(dict_self, word, result, current_index, results, boxes, link)
+				or self:discoverExternalButtons(dict_self, word, result, current_index, ordered_results, boxes, link)
 			for _, candidate in ipairs(external_specs) do
 				if self:getExternalButtonKey(candidate) == action.ext_key then
-					return function()
-						return self:runExternalButtonCallback(dict_self, candidate)
-					end
+					return candidate
 				end
 			end
 			return nil
@@ -761,7 +818,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		local kindle_tabs = nil
 		if kindle_tabs_shown then
 			kindle_tabs = {
-				{ label = _("Dictionary"), active = true },
+				{
+					label = _("Dictionary"),
+					active = true,
+					callback = preview_count > 1 and showDictionaryResultsMenu or nil,
+				},
 			}
 			-- getVisibleActions() already returns every shown button in the
 			-- exact order the user configured (text buttons and external
@@ -780,17 +841,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 						end,
 					})
 				elseif action.kind == "external_button" then
-					local ext_callback = getExternalCallback(action)
-					if ext_callback then
+					local candidate = getExternalCandidate(action)
+					if candidate then
 						table.insert(kindle_tabs, {
 							label = tab_label,
 							callback = function()
-								-- Same as a footer button tap: close this card,
-								-- then run the plugin's own callback.
-								if popup then
-									UIManager:close(popup)
-								end
-								return ext_callback()
+								return self:runExternalButtonCallback(dict_self, candidate, false)
 							end,
 						})
 					end
@@ -827,6 +883,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 							return showResult(current_index - 1)
 						end
 					end,
+					hold_callback = function()
+						if preview_count > 1 then
+							return showResult(1)
+						end
+					end,
 				})
 			elseif action.kind == "nav_next" then
 				local spec = self:getActionIconSpec(action.id)
@@ -836,6 +897,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					callback = function()
 						if preview_count > 1 then
 							return showResult(current_index + 1)
+						end
+					end,
+					hold_callback = function()
+						if preview_count > 1 then
+							return showResult(preview_count)
 						end
 					end,
 				})
@@ -866,11 +932,23 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					end,
 				})
 			elseif action.kind == "external_button" then
-				local ext_callback = getExternalCallback(action)
-				if ext_callback then
+				local candidate = getExternalCandidate(action)
+				if candidate then
+					local spec = self:getActionIconSpec(action.id)
+					if candidate.disabled then
+						spec.disabled = true
+					end
 					table.insert(action_specs, {
-						spec = self:getActionIconSpec(action.id),
-						callback = ext_callback,
+						spec = spec,
+						-- Let runExternalButtonCallback close cards AFTER the
+						-- plugin callback reads popup/definition/highlight state.
+						keep_open = true,
+						callback = function()
+							return self:runExternalButtonCallback(dict_self, candidate, false)
+						end,
+						hold_callback = candidate.hold_callback and function()
+							return self:runExternalButtonCallback(dict_self, candidate, true)
+						end or nil,
 					})
 				end
 			else
@@ -930,6 +1008,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			lookup_word_callback = function(text)
 				return self:lookupSelectedWord(dict_self, text)
 			end,
+			open_results_menu_callback = preview_count > 1 and showDictionaryResultsMenu or nil,
 			actions = action_specs,
 			open_callback = function()
 				return openFullPopup(current_index)

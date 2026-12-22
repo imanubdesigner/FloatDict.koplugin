@@ -131,6 +131,7 @@ local PreviewButton = InputContainer:extend({
 	fgcolor = nil, -- optional explicit text color for a text-fallback label (e.g. the Kindle
 	              -- style's inactive tabs); falls back to the disabled/normal default below
 	callback = nil,
+	hold_callback = nil,
 	show_parent = nil,
 })
 
@@ -253,6 +254,14 @@ function PreviewButton:init()
 			}),
 		},
 	}
+	if self.hold_callback then
+		self.ges_events.HoldSelectButton = {
+			GestureRange:new({
+				ges = "hold",
+				range = self.dimen,
+			}),
+		}
+	end
 end
 
 function PreviewButton:onTapSelectButton()
@@ -261,6 +270,16 @@ function PreviewButton:onTapSelectButton()
 	end
 	if self.callback then
 		self.callback()
+	end
+	return true
+end
+
+function PreviewButton:onHoldSelectButton()
+	if self.disabled then
+		return true
+	end
+	if self.hold_callback then
+		self.hold_callback()
 	end
 	return true
 end

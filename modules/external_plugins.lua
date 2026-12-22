@@ -310,11 +310,17 @@ function FloatingDictionary:armAssistantHighlightCleanup(dict_self)
 	end
 end
 
--- Runs a button from another plugin, tapped in the dictionary card. Closes
--- the small menu (and any dictionary cards) immediately, runs the plugin's
--- own callback unchanged, and makes sure the original word's highlight is
--- removed once that plugin's window is closed again.
-function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
+-- Runs a button from another plugin, tapped (or held) in the dictionary card.
+-- Executes the plugin's callback while the dictionary popup and highlight are
+-- still live (so plugins like Anki can inspect the definition/selection), then
+-- closes FloatDict's own cards and clears the original highlight once any
+-- window opened by the plugin closes.
+function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_hold)
+	local cb = (is_hold and candidate and candidate.hold_callback) or (candidate and candidate.callback)
+	if type(cb) ~= "function" then
+		return true
+	end
+
 	-- Widgets already on screen: whatever appears after the callback and is
 	-- not in this set belongs to the external plugin.
 	local before = {}
@@ -324,18 +330,19 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
 		end
 	end
 
-	-- Small menu (and the dictionary cards) vanish right away.
-	self:closeAllCards(false)
-
 	local is_assistant = self:isAssistantButtonId(candidate.id)
 	if is_assistant then
 		self:armAssistantHighlightCleanup(dict_self)
 	end
 
-	local ok, err = pcall(candidate.callback)
+	local ok, err = pcall(cb)
 	if not ok then
 		logger.warn("FloatingDictionary: external dict button failed:", err)
 	end
+
+	-- Small menu and dictionary cards vanish after the callback has read any
+	-- live popup/selection state, without touching newly opened plugin windows.
+	self:closeAllCards(false)
 
 	if not is_assistant then
 		self:armExternalHighlightCleanup(dict_self, before)
@@ -351,8 +358,12 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 	local function finish()
 		owner.selection_snapshot = nil
 		pcall(function()
-			owner:clearOriginalHighlight(dict_self)
-			owner:clearSelection()
+			if type(owner.scheduleClearOriginalHighlight) == "function" then
+				owner:scheduleClearOriginalHighlight(dict_self)
+			else
+				owner:clearOriginalHighlight(dict_self)
+				owner:clearSelection()
+			end
 		end)
 	end
 
@@ -379,7 +390,24 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 					end
 					pending = pending - 1
 					if pending == 0 then
-						finish()
+						-- Re-check shortly in case a temporary loading popup
+						-- (e.g. WordReference's Trapper message) was just
+						-- replaced by the plugin's actual result window.
+						UIManager:scheduleIn(0.2, function()
+							local replacement_found = false
+							for _, entry in ipairs(UIManager._window_stack or {}) do
+								local next_w = entry.widget
+								if next_w and not before[next_w] and not next_w._floatingdictionary_watch then
+									replacement_found = true
+									break
+								end
+							end
+							if replacement_found then
+								poll()
+							else
+								finish()
+							end
+						end)
 					end
 					return result
 				end
@@ -446,32 +474,58 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		getButtonById = function() return dummy_button end,
 	}
 
-	local fake_popup = {
+	local plugin_owner = self
+	local fake_popup = setmetatable({
 		ui = self.ui,
 		dialog = dict_self and dict_self.dialog,
-		highlight = dict_self and dict_self.highlight,
+		highlight = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight),
 
 		word = word,
 		lookupword = result.word or word,
+		displayword = result.word or word,
+		definition = result.definition,
+		is_html = result.is_html,
+		dictionary_resource_directory = result.dictionary_resource_directory,
+		images = result.images,
 		results = results,
 		word_boxes = boxes,
 		selected_link = link,
 		is_wiki = false,
+		is_wiki_fullpage = false,
 
 		dict_index = result_index or 1,
 		dictionary = result.dict,
 		lang = result.lang,
+		lang_in = result.ifo_lang and result.ifo_lang.lang_in or nil,
+		lang_out = result.ifo_lang and result.ifo_lang.lang_out or nil,
 
 		button_table = fake_button_table,
 
-		-- Dummy close methods, mirroring the no-op button_table stand-in
-		-- above: some plugin callbacks (via either registration path) poke
-		-- at the popup's own close/onClose/closeWidget after acting, and
-		-- fake_popup never gets shown or torn down for real.
+		-- Dummy close/highlight/event methods, mirroring the no-op button_table
+		-- stand-in above: plugins commonly call UIManager:close(dict_popup)
+		-- (which invokes widget:handleEvent("FlushSettings") and "CloseWidget")
+		-- or poke at close/onClose/closeWidget/clearDictionaryHighlight.
+		handleEvent = function() return false end,
 		close = function() end,
 		onClose = function() end,
 		closeWidget = function() end,
-	}
+		onCloseWidget = function() end,
+		clearDictionaryHighlight = function() end,
+	}, {
+		-- Resolve live htmlwidget lazily so plugins inspecting shw_widget or
+		-- definition_widget during their callback see the active card's widget.
+		__index = function(_, key)
+			if key == "shw_widget" then
+				return plugin_owner.current_popup and plugin_owner.current_popup.htmlwidget or nil
+			elseif key == "definition_widget" then
+				local hw = plugin_owner.current_popup and plugin_owner.current_popup.htmlwidget
+				if hw then
+					return { hw }
+				end
+				return nil
+			end
+		end,
+	})
 
 	local discovered = {}
 	local seen_ids = {}
@@ -526,14 +580,26 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 				end
 			end
 
+			local enabled = spec.enabled ~= false
+			if not include_hidden and type(spec.enable_func) == "function" then
+				local ok_en, res = pcall(spec.enable_func, fake_popup)
+				if ok_en then
+					enabled = res and true or false
+				end
+			end
+
 			table.insert(discovered, {
 				id = spec.id,
 				menu_text = spec.menu_text,
 				text = btn_text,
 				icon = spec.icon,
+				disabled = not enabled,
 				callback = function()
 					return spec.callback(fake_popup)
 				end,
+				hold_callback = type(spec.hold_callback) == "function" and function()
+					return spec.hold_callback(fake_popup)
+				end or nil,
 			})
 			if spec.id then
 				seen_ids[spec.id] = true
