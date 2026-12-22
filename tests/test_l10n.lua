@@ -56,8 +56,8 @@ for name in ls:lines() do
     end
 end
 ls:close()
-T.check(listed.en and listed.es and listed.pt and listed["pt-BR"],
-    "en, es, pt and pt-BR are all offered")
+T.check(listed.en and listed.es and listed.it and listed.pt and listed["pt-BR"],
+    "en, es, it, pt and pt-BR are all offered")
 
 -- 2. every catalog covers the same strings as en.po, with the same placeholders
 local en = readCatalog(L10N_DIR .. "/en.po")
@@ -89,7 +89,7 @@ T.check(L.gettext("string that does not exist") == "string that does not exist",
 L.setLanguage("klingon")
 T.check(L.getLanguage() == "en", "an unknown saved language falls back to en")
 
-for _, code in ipairs({ "es", "pt", "pt-BR" }) do
+for _, code in ipairs({ "es", "it", "pt", "pt-BR" }) do
     L.setLanguage(code)
     T.check(L.getLanguage() == code, code .. " can be selected")
     local cat = readCatalog(L10N_DIR .. "/" .. code .. ".po")

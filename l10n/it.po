@@ -1,0 +1,746 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: koreader-floatingdictionary\n"
+"Language-Team: Italian\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "%1 (thickness: %2)"
+msgstr "%1 (spessore: %2)"
+
+msgid "%1 - %2"
+msgstr "%1 - %2"
+
+msgid "%1 thickness"
+msgstr "%1: spessore"
+
+msgid "%1 word(s) selected"
+msgstr "Parole selezionate: %1"
+
+msgid "%1/%2"
+msgstr "%1/%2"
+
+msgid "(no context saved for this word)"
+msgstr "(nessun contesto salvato per questa parola)"
+
+msgid "+Vocab"
+msgstr "+Vocab"
+
+msgid "Add Note"
+msgstr "Aggiungi nota"
+
+msgid "Add to vocabulary builder"
+msgstr "Aggiungi alla raccolta vocaboli"
+
+msgid "Added \"%1\" to Word Review."
+msgstr "\"%1\" è ora nel Ripasso parole."
+
+msgid "Added to vocabulary builder."
+msgstr "Parola aggiunta alla raccolta vocaboli."
+
+msgid "All (%1)"
+msgstr "Tutte (%1)"
+
+msgid "Appearance"
+msgstr "Aspetto"
+
+msgid "Apply current style and color to all highlights"
+msgstr "Applica stile e colore attuali a tutte le evidenziazioni"
+
+msgid "Available buttons"
+msgstr "Pulsanti disponibili"
+
+msgid "Back"
+msgstr "Indietro"
+
+msgid "Border darkness for every dictionary popup, from 0 (white/invisible) to 1 (solid black)."
+msgstr "Intensità del bordo di tutti i popup del dizionario, da 0 (bianco/invisibile) a 1 (nero pieno)."
+
+msgid "Border thickness, in pixels, for every dictionary popup (%1-%2)."
+msgstr "Spessore del bordo, in pixel, di tutti i popup del dizionario (%1-%2)."
+
+msgid "Both"
+msgstr "Entrambi"
+
+msgid "Build index caches now"
+msgstr "Crea subito la cache degli indici"
+
+msgid "Button icon: %1 (currently: %2)"
+msgstr "Icona del pulsante: %1 (attuale: %2)"
+
+msgid "Button text: %1"
+msgstr "Testo del pulsante: %1"
+
+msgid "Button text: %1 (currently \"%2\")"
+msgstr "Testo del pulsante: %1 (attuale \"%2\")"
+
+msgid "Buttons"
+msgstr "Pulsanti"
+
+msgid "Buttons from other plugins"
+msgstr "Pulsanti di altri plugin"
+
+msgid "Buttons shown in preview"
+msgstr "Pulsanti mostrati nell'anteprima"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Card height"
+msgstr "Altezza della scheda"
+
+msgid "Card height: %1 % of screen"
+msgstr "Altezza della scheda: %1 % dello schermo"
+
+msgid "Check for updates"
+msgstr "Controlla aggiornamenti"
+
+msgid "Checking for updates…"
+msgstr "Ricerca aggiornamenti…"
+
+msgid "Choose up to 3 buttons for the small selection menu (shown when you select text), and set their order."
+msgstr "Scegli fino a 3 pulsanti per il mini menu che appare quando selezioni del testo e decidi in che ordine mostrarli."
+
+msgid "Classic"
+msgstr "Classico"
+
+msgid "Context"
+msgstr "Contesto"
+
+msgid "Context menu"
+msgstr "Menu contestuale"
+
+msgid "Could not add word to vocabulary builder."
+msgstr "Impossibile aggiungere la parola alla raccolta vocaboli."
+
+msgid "Could not check for updates."
+msgstr "Impossibile controllare gli aggiornamenti."
+
+msgid "Could not check for updates: %1"
+msgstr "Impossibile controllare gli aggiornamenti: %1"
+
+msgid "Could not save word for review."
+msgstr "Impossibile salvare la parola per il ripasso."
+
+msgid "Could not translate this word."
+msgstr "Impossibile tradurre questa parola."
+
+msgid "Crosshatch"
+msgstr "Tratteggio incrociato"
+
+msgid "Dash underline"
+msgstr "Sottolineatura tratteggiata"
+
+msgid "Delete"
+msgstr "Elimina"
+
+msgid "Delete %1 selected word(s)?"
+msgstr "Eliminare le parole selezionate (%1)?"
+
+msgid "Delete ALL saved words, from every book?\nThis cannot be undone."
+msgstr "Eliminare TUTTE le parole salvate, di tutti i libri?\nL'operazione non può essere annullata."
+
+msgid "Delete \"%1\" from your saved words?"
+msgstr "Eliminare \"%1\" dalle parole salvate?"
+
+msgid "Delete all saved words"
+msgstr "Elimina tutte le parole salvate"
+
+msgid "Delete selected"
+msgstr "Elimina selezionate"
+
+msgid "Deselect all"
+msgstr "Deseleziona tutto"
+
+msgid "Diagonal thick"
+msgstr "Diagonale spessa"
+
+msgid "Diagonal thin"
+msgstr "Diagonale sottile"
+
+msgid "Dictionary"
+msgstr "Dizionario"
+
+msgid "Dictionary lookup"
+msgstr "Ricerca nel dizionario"
+
+msgid "Dictionary order"
+msgstr "Ordine dei dizionari"
+
+msgid "Display mode"
+msgstr "Modalità di visualizzazione"
+
+msgid "Display mode: %1"
+msgstr "Modalità di visualizzazione: %1"
+
+msgid "Dotted"
+msgstr "Puntinato"
+
+msgid "Dotted underline"
+msgstr "Sottolineatura punteggiata"
+
+msgid "Download"
+msgstr "Scarica"
+
+msgid "Download and install now?"
+msgstr "Scaricare e installare ora?"
+
+msgid "Downloading Floating Dictionary %1…"
+msgstr "Scaricamento di Floating Dictionary %1…"
+
+msgid "Enable Floating Dictionary"
+msgstr "Attiva Floating Dictionary"
+
+msgid "Enable card transition animations"
+msgstr "Attiva le animazioni tra le schede"
+
+msgid "Enable instant lookups"
+msgstr "Attiva la ricerca istantanea"
+
+msgid "Exit Flashcards"
+msgstr "Esci dalle flashcard"
+
+msgid "Exit select mode"
+msgstr "Esci dalla selezione"
+
+msgid "Fast lookups (FastDict): off"
+msgstr "Ricerca rapida (FastDict): disattivata"
+
+msgid "Fast lookups (FastDict): on"
+msgstr "Ricerca rapida (FastDict): attivata"
+
+msgid "FastDict: building dictionary index caches…"
+msgstr "FastDict: creazione della cache degli indici dei dizionari…"
+
+msgid "FastDict: cache build failed: %1"
+msgstr "FastDict: creazione della cache non riuscita: %1"
+
+msgid "FastDict: caches ready (%1 s)."
+msgstr "FastDict: cache pronta (%1 s)."
+
+msgid "Fine underline"
+msgstr "Sottolineatura fine"
+
+msgid "Flashcards"
+msgstr "Flashcard"
+
+msgid "Floating Dictionary"
+msgstr "Floating Dictionary"
+
+msgid "Floating Dictionary %1 is available (you have %2)."
+msgstr "È disponibile Floating Dictionary %1 (hai la versione %2)."
+
+msgid "Floating Dictionary %1 – Release notes"
+msgstr "Floating Dictionary %1 – Note di rilascio"
+
+msgid "Floating Dictionary is up to date (%1)."
+msgstr "Floating Dictionary è aggiornato (%1)."
+
+msgid "Floating Dictionary settings"
+msgstr "Impostazioni di Floating Dictionary"
+
+msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
+msgstr "Floating Dictionary aggiornato alla versione %1.\nRiavvia KOReader per completare."
+
+msgid "Font"
+msgstr "Carattere"
+
+msgid "Font size for the word/definition text in every dictionary popup."
+msgstr "Dimensione del carattere di parole e definizioni in tutti i popup del dizionario."
+
+msgid "Full"
+msgstr "Completo"
+
+msgid "Fulltext search"
+msgstr "Ricerca a testo intero"
+
+msgid "Gray highlight opacity: "
+msgstr "Opacità dell'evidenziazione grigia: "
+
+msgid "Grid thick"
+msgstr "Griglia spessa"
+
+msgid "Grid thin"
+msgstr "Griglia sottile"
+
+msgid "Hide: %1"
+msgstr "Nascondi: %1"
+
+msgid "Highlight"
+msgstr "Evidenzia"
+
+msgid "Highlight color: "
+msgstr "Colore di evidenziazione: "
+
+msgid "Highlight line height: "
+msgstr "Altezza della riga evidenziata: "
+
+msgid "Highlight styles"
+msgstr "Stili di evidenziazione"
+
+msgid "Kobo"
+msgstr "Kobo"
+
+msgid "Language"
+msgstr "Lingua"
+
+msgid "Language learner"
+msgstr "Studio delle lingue"
+
+msgid "Language: %1"
+msgstr "Lingua: %1"
+
+msgid "Later"
+msgstr "Più tardi"
+
+msgid "Line thickness in pixels (%1-%2)."
+msgstr "Spessore della linea in pixel (%1-%2)."
+
+msgid "Manage saved words"
+msgstr "Gestisci parole salvate"
+
+msgid "Mark as Mastered"
+msgstr "Segna come imparata"
+
+msgid "Mastered (%1)"
+msgstr "Imparate (%1)"
+
+msgid "Maximum of %1 buttons. Remove one first."
+msgstr "Massimo %1 pulsanti. Rimuovine prima uno."
+
+msgid "Minimal"
+msgstr "Minimalista"
+
+msgid "Move down"
+msgstr "Sposta giù"
+
+msgid "Move down: %1"
+msgstr "Sposta giù: %1"
+
+msgid "Move to Review"
+msgstr "Rimetti nel ripasso"
+
+msgid "Move up"
+msgstr "Sposta su"
+
+msgid "Move up: %1"
+msgstr "Sposta su: %1"
+
+msgid "Next"
+msgstr "Succ."
+
+msgid "Next result"
+msgstr "Risultato successivo"
+
+msgid "No .svg files found in %1"
+msgstr "Nessun file .svg trovato in %1"
+
+msgid "No buttons available."
+msgstr "Nessun pulsante disponibile."
+
+msgid "No definition found for \"%1\"."
+msgstr "Nessuna definizione trovata per \"%1\"."
+
+msgid "No definition found."
+msgstr "Nessuna definizione trovata."
+
+msgid "No definition."
+msgstr "Nessuna definizione."
+
+msgid "No dictionaries found. Install or enable a dictionary first."
+msgstr "Nessun dizionario trovato. Prima installa o attiva un dizionario."
+
+msgid "No installable package found in this release."
+msgstr "Nessun pacchetto installabile in questa versione."
+
+msgid "No selection to annotate."
+msgstr "Nessuna selezione da annotare."
+
+msgid "No selection to highlight."
+msgstr "Nessuna selezione da evidenziare."
+
+msgid "No selection to look up."
+msgstr "Nessuna selezione da cercare."
+
+msgid "No text to translate."
+msgstr "Nessun testo da tradurre."
+
+msgid "No word to add."
+msgstr "Nessuna parola da aggiungere."
+
+msgid "No words in this view"
+msgstr "Nessuna parola in questa vista"
+
+msgid "No words saved yet"
+msgstr "Nessuna parola salvata"
+
+msgid "No words selected"
+msgstr "Nessuna parola selezionata"
+
+msgid "No words to review."
+msgstr "Nessuna parola da ripassare."
+
+msgid "None (use text)"
+msgstr "Nessuna (usa testo)"
+
+msgid "Note"
+msgstr "Nota"
+
+msgid "Note marker: "
+msgstr "Indicatore delle note: "
+
+msgid "Nothing to save."
+msgstr "Niente da salvare."
+
+msgid "Only random words"
+msgstr "Solo parole casuali"
+
+msgid "Only saved words"
+msgstr "Solo parole salvate"
+
+msgid "Open in browser"
+msgstr "Apri nel browser"
+
+msgid "Outline thick"
+msgstr "Contorno spesso"
+
+msgid "Percentage of the screen height used by the dictionary card (%1-%2)."
+msgstr "Percentuale dell'altezza dello schermo occupata dalla scheda del dizionario (%1-%2)."
+
+msgid "Personal"
+msgstr "Personale"
+
+msgid "Plain underline"
+msgstr "Sottolineatura semplice"
+
+msgid "Please enter a valid number."
+msgstr "Inserisci un numero valido."
+
+msgid "Plugin folder not found."
+msgstr "Cartella del plugin non trovata."
+
+msgid "Popup border darkness"
+msgstr "Intensità del bordo del popup"
+
+msgid "Popup border darkness: %1 %"
+msgstr "Intensità del bordo del popup: %1 %"
+
+msgid "Popup border thickness"
+msgstr "Spessore del bordo del popup"
+
+msgid "Popup border thickness: %1"
+msgstr "Spessore del bordo del popup: %1"
+
+msgid "Popup font size"
+msgstr "Dimensione carattere del popup"
+
+msgid "Popup font size: %1"
+msgstr "Dimensione carattere del popup: %1"
+
+msgid "Popup style"
+msgstr "Stile del popup"
+
+msgid "Popup style: %1"
+msgstr "Stile del popup: %1"
+
+msgid "Prev"
+msgstr "Prec."
+
+msgid "Preview font"
+msgstr "Carattere dell'anteprima"
+
+msgid "Preview font: %1"
+msgstr "Carattere dell'anteprima: %1"
+
+msgid "Previous result"
+msgstr "Risultato precedente"
+
+msgid "Random"
+msgstr "Casuale"
+
+msgid "Rebuild index caches"
+msgstr "Ricrea la cache degli indici"
+
+msgid "Remove from small menu"
+msgstr "Rimuovi dal mini menu"
+
+msgid "Reset to default"
+msgstr "Ripristina valore predefinito"
+
+msgid "Restart now"
+msgstr "Riavvia ora"
+
+msgid "Save"
+msgstr "Salva"
+
+msgid "Save for review"
+msgstr "Salva per il ripasso"
+
+msgid "Search"
+msgstr "Cerca"
+
+msgid "See Definition"
+msgstr "Vedi definizione"
+
+msgid "Select all"
+msgstr "Seleziona tutto"
+
+msgid "Select multiple"
+msgstr "Selezione multipla"
+
+msgid "Set"
+msgstr "Imposta"
+
+msgid "Show buttons from other dictionary plugins"
+msgstr "Mostra pulsanti di altri plugin dizionario"
+
+msgid "Show review word when opening a book"
+msgstr "Mostra una parola da ripassare all'apertura di un libro"
+
+msgid "Show review word when waking from sleep"
+msgstr "Mostra una parola da ripassare alla riattivazione"
+
+msgid "Show: %1"
+msgstr "Mostra: %1"
+
+msgid "Small menu buttons"
+msgstr "Pulsanti del mini menu"
+
+msgid "Solid light"
+msgstr "Riempimento chiaro"
+
+msgid "Solid medium"
+msgstr "Riempimento medio"
+
+msgid "Status: %1 dictionaries via FastDict, %2 via sdcv"
+msgstr "Stato: dizionari con FastDict: %1, con sdcv: %2"
+
+msgid "Status: error — using sdcv (see log)"
+msgstr "Stato: errore, viene usato sdcv (vedi log)"
+
+msgid "Status: idle (loads on first lookup)"
+msgstr "Stato: in attesa (si carica alla prima ricerca)"
+
+msgid "Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
+msgstr "Tocca un pulsante per selezionarlo, poi usa \"Sposta su\" / \"Sposta giù\" per impostarne la posizione. Usa la riga delle caselle per mostrarlo/nasconderlo."
+
+msgid "Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below to set its priority. Dictionaries higher on this list appear first when you look up a word."
+msgstr "Tocca un dizionario per selezionarlo, poi usa \"Sposta su\" / \"Sposta giù\" qui sotto per impostarne la priorità. I dizionari più in alto nell'elenco compaiono per primi quando cerchi una parola."
+
+msgid "Text shown on this button in the popup. Leave blank to use the default single-letter icon."
+msgstr "Testo mostrato su questo pulsante nel popup. Lascia vuoto per usare l'icona predefinita a lettera singola."
+
+msgid "Thick underline"
+msgstr "Sottolineatura spessa"
+
+msgid "This Book (%1)"
+msgstr "Questo libro (%1)"
+
+msgid "Translate"
+msgstr "Traduci"
+
+msgid "Unknown book"
+msgstr "Libro sconosciuto"
+
+msgid "Update cancelled."
+msgstr "Aggiornamento annullato."
+
+msgid "Update check cancelled."
+msgstr "Controllo aggiornamenti annullato."
+
+msgid "Update download failed: %1"
+msgstr "Scaricamento dell'aggiornamento non riuscito: %1"
+
+msgid "Update install failed: %1"
+msgstr "Installazione dell'aggiornamento non riuscita: %1"
+
+msgid "Use book font (default)"
+msgstr "Usa il carattere del libro (predefinito)"
+
+msgid "View full release notes"
+msgstr "Leggi le note di rilascio complete"
+
+msgid "Vocabulary builder is not available."
+msgstr "La raccolta vocaboli non è disponibile."
+
+msgid "Wavy fill"
+msgstr "Riempimento a onde"
+
+msgid "Wavy underline"
+msgstr "Sottolineatura ondulata"
+
+msgid "What's new:"
+msgstr "Novità:"
+
+msgid "Wiki"
+msgstr "Wiki"
+
+msgid "Wikipedia"
+msgstr "Wikipedia"
+
+msgid "Word Review"
+msgstr "Ripasso parole"
+
+msgid "Word Review (%1)"
+msgstr "Ripasso parole (%1)"
+
+msgid "Word source: %1"
+msgstr "Origine delle parole: %1"
+
+msgid "Word to review"
+msgstr "Parola da ripassare"
+
+msgid "Words mastered: %1"
+msgstr "Parole imparate: %1"
+
+msgid "hidden"
+msgstr "nascosto"
+
+msgid "none, using text"
+msgstr "nessuna, uso del testo"
+
+msgid "seen %1×"
+msgstr "vista %1×"
+
+msgid "shown"
+msgstr "visibile"
+
+msgid "About"
+msgstr "Informazioni"
+
+msgid "Version %1"
+msgstr "Versione %1"
+
+msgid "Carrying forward the work of"
+msgstr "Prosegue il lavoro di"
+
+msgid "FloatDict is a floating dictionary for KOReader, born from the beautiful work of its previous developer. I created it to keep his memory alive."
+msgstr "FloatDict è un dizionario fluttuante per KOReader, nato dal bellissimo lavoro del suo precedente sviluppatore. L'ho creato per mantenerne viva la memoria."
+
+msgid "Close"
+msgstr "Chiudi"
+
+msgid "No published release found on GitHub yet."
+msgstr "Non c'è ancora nessuna versione pubblicata su GitHub."
+
+msgid "    Button Text: %1"
+msgstr "    Testo del pulsante: %1"
+
+msgid "%1 darkness"
+msgstr "%1: intensità"
+
+msgid "Added \"%1\" to Vocabulary Builder."
+msgstr "\"%1\" è ora nella Raccolta vocaboli."
+
+msgid "Added \"%1\" to Word Review and Vocabulary Builder."
+msgstr "\"%1\" è ora nel Ripasso parole e nella Raccolta vocaboli."
+
+msgid "Button icon: %1"
+msgstr "Icona del pulsante: %1"
+
+msgid "Choose up to %1 buttons for the small selection menu, and set their order."
+msgstr "Scegli fino a %1 pulsanti per il mini menu di selezione e decidi in che ordine mostrarli."
+
+msgid "Darkness: %1 %"
+msgstr "Intensità: %1 %"
+
+msgid "Diagonal"
+msgstr "Diagonale"
+
+msgid "Double underline"
+msgstr "Sottolineatura doppia"
+
+msgid "Enable small menu"
+msgstr "Attiva il mini menu"
+
+msgid "Grid"
+msgstr "Griglia"
+
+msgid "How dark or light this style's lines/dots are, from 0 (very light) to 1 (solid dark)."
+msgstr "Quanto sono scure o chiare le linee/i punti di questo stile, da 0 (molto chiaro) a 1 (scuro pieno)."
+
+msgid "Kindle"
+msgstr "Kindle"
+
+msgid "Kobo Compact"
+msgstr "Kobo compatto"
+
+msgid "Near word"
+msgstr "Vicino alla parola"
+
+msgid "Near word (hug the selection)"
+msgstr "Vicino alla parola (accanto alla selezione)"
+
+msgid "Next word"
+msgstr "Parola successiva"
+
+msgid "No highlight styles available"
+msgstr "Nessuno stile di evidenziazione disponibile"
+
+msgid "No other dictionary plugins detected."
+msgstr "Nessun altro plugin dizionario rilevato."
+
+msgid "Other plugins"
+msgstr "Altri plugin"
+
+msgid "Popup position: %1"
+msgstr "Posizione del popup: %1"
+
+msgid "Previous word"
+msgstr "Parola precedente"
+
+msgid "Save destination (requires Vocabulary Builder)"
+msgstr "Dove salvare (richiede la Raccolta vocaboli)"
+
+msgid "Save destination: %1"
+msgstr "Salva in: %1"
+
+msgid "Screen edge"
+msgstr "Bordo dello schermo"
+
+msgid "Screen edge (top/bottom, always)"
+msgstr "Bordo dello schermo (in alto/in basso, sempre)"
+
+msgid "Show buttons from other plugins"
+msgstr "Mostra pulsanti di altri plugin"
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection. This is independent from the floating dictionary card above: you can turn either one off on its own."
+msgstr "Mostra il mini menu Evidenzia / Aggiungi nota / Salva per il ripasso accanto a una selezione. È indipendente dalla scheda fluttuante del dizionario qui sopra: puoi disattivare l'uno o l'altra separatamente."
+
+msgid "Smart Highlight"
+msgstr "Evidenziazione intelligente"
+
+msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
+msgstr "Tocca un plugin per selezionarlo, poi usa \"Sposta su\" / \"Sposta giù\" per impostarne la posizione. Usa la riga delle caselle per mostrarlo/nasconderlo."
+
+msgid "Text buttons"
+msgstr "Pulsanti di testo"
+
+msgid "Text shown on this button. Leave blank to use the plugin's own name."
+msgstr "Testo mostrato su questo pulsante. Lascia vuoto per usare il nome del plugin."
+
+msgid "Thickness: %1 px"
+msgstr "Spessore: %1 px"
+
+msgid "Treat a 2+ word selection as a highlight instead of a dictionary lookup. The text is highlighted instantly with no popup, using your current highlight settings. Single words (including hyphenated ones like well-known) are unaffected. When this is off, multi-word selections follow KOReader's own \"long-press on text\" setting instead, exactly as if this plugin were not installed."
+msgstr "Tratta una selezione di 2 o più parole come evidenziazione anziché come una ricerca nel dizionario. Il testo viene evidenziato subito, senza popup, con le impostazioni di evidenziazione attuali. Le parole singole (comprese quelle con trattino, come well-known) non sono interessate. Quando è disattivata, le selezioni di più parole seguono invece l'impostazione di KOReader \"pressione prolungata sul testo\", esattamente come se questo plugin non fosse installato."
+
+msgid "Use this style"
+msgstr "Usa questo stile"
+
+msgid "Vocabulary Builder only"
+msgstr "Solo Raccolta vocaboli"
+
+msgid "Word Review only"
+msgstr "Solo Ripasso parole"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Edit word"
+msgstr "Modifica parola"
+
+msgid "Enter word to look up"
+msgstr "Inserisci la parola da cercare"

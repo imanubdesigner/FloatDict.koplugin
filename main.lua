@@ -172,6 +172,7 @@ function FloatingDictionary:onSuspend()
 		end)
 		self.pending_word_review_task = nil
 	end
+	self._word_review_token = nil
 
 	if self.popup_stack and #self.popup_stack > 0 then
 		pcall(function()
@@ -189,22 +190,37 @@ function FloatingDictionary:onSuspend()
 	end
 end
 
--- Shared by onReaderReady and onResume. immediate_call decides how long to
--- wait before actually looking up and showing the review popup:
---   * onReaderReady (book just opened): the reader's own initial page has
---     already painted by the time this fires, so a same-tick nextTick is
---     enough to avoid racing that one paint.
---   * onResume (device just woke up): several more KOReader-internal steps
---     (screensaver close, repaint, input handling restore) are still
---     in-flight right as Resume fires, so a slightly longer, explicit delay
---     is used instead to reliably land after all of that has settled.
+-- Shared by onReaderReady and onResume.
+--   * Fast-returns when Word Review is disabled for this trigger so opening a
+--     book or waking up does zero extra work.
+--   * onReaderReady (book just opened): uses tickAfterNext so KOReader's
+--     Profiles auto-exec (which runs on nextTick during ReaderReady) finishes
+--     applying any book-language dictionary preset before WordReview runs.
+--   * onResume (device just woke up): uses a 1s delay so screensaver teardown,
+--     repaint, and input restoration settle before the card is painted.
 function FloatingDictionary:scheduleWordReview(is_resume)
+	if is_resume then
+		if not WordReview:isEnabledOnResume() then
+			return
+		end
+	else
+		if not WordReview:isEnabledOnOpen() then
+			return
+		end
+	end
+
 	local trigger = is_resume and "resume" or "open"
+	local token = {}
+	self._word_review_token = token
 	local function doShow()
+		if self._word_review_token ~= token then
+			return
+		end
+		self._word_review_token = nil
 		self.pending_word_review_task = nil
 		-- If the device suspended again while this was still waiting to
 		-- fire (e.g. screen turned off, briefly on, then off again inside
-		-- the 1s delay below), don't show a brand new popup into a screen
+		-- the delay window), don't show a brand new popup into a screen
 		-- that's already off again -- it would otherwise leak straight
 		-- through into the next wake-up exactly like the bug being fixed.
 		if self._suspended then
@@ -222,7 +238,12 @@ function FloatingDictionary:scheduleWordReview(is_resume)
 		self.pending_word_review_task = doShow
 		UIManager:scheduleIn(1, doShow)
 	else
-		UIManager:nextTick(doShow)
+		if type(UIManager.tickAfterNext) == "function" then
+			self.pending_word_review_task = UIManager:tickAfterNext(doShow)
+		else
+			self.pending_word_review_task = doShow
+			UIManager:nextTick(doShow)
+		end
 	end
 end
 
@@ -342,6 +363,7 @@ function FloatingDictionary:destroy()
 		end)
 		self.pending_word_review_task = nil
 	end
+	self._word_review_token = nil
 	if self.close_review_popup then
 		pcall(self.close_review_popup)
 	end
