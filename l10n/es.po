@@ -744,3 +744,15 @@ msgstr "Editar palabra"
 
 msgid "Enter word to look up"
 msgstr "Escribe la palabra a buscar"
+
+msgid "Folder: %1"
+msgstr "Carpeta: %1"
+
+msgid "Default"
+msgstr "Por defecto"
+
+msgid "Browse"
+msgstr "Explorar"
+
+msgid "No icon files found in %1"
+msgstr "No se encontraron iconos en %1"

@@ -1,0 +1,398 @@
+--[[--
+Regression tests for custom button icon folder browsing & preview:
+  1. Backwards-compatible bare filenames resolve inside floatingdictionary-images/,
+     and paths inside that folder normalize back to bare filenames on save.
+  2. External folders (including hidden /.*** directories) store absolute paths
+     per button and stay valid after switching the browsing folder.
+  3. getAvailableCustomIcons supports .svg and .png, ignores non-images, excludes
+     logo.svg/logo.png only in the plugin default folder.
+  4. Custom icons folder override persists, resets on nil/default, and falls back
+     gracefully when the saved folder is missing.
+  5. showCustomIconsFolderChooser temporarily enables FileChooser.show_hidden so
+     hidden /.*** folders are browsable, filters to .svg/.png, restores show_hidden
+     on close, and routes confirm/cancel/onHome cleanly.
+  6. showActionCustomIconPicker switches folders via PathChooser, renders previews
+     from the chosen folder, selects an external icon, and resets to Default.
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+local tmp_root = "/tmp/floatdict_test_icons_" .. tostring(os.time()) .. "_" .. tostring(math.random(10000, 99999))
+local plugin_dir = tmp_root .. "/FloatDict.koplugin"
+local default_icons_dir = plugin_dir .. "/floatingdictionary-images"
+local hidden_icons_dir = tmp_root .. "/.my-icons"
+
+local function sh(cmd)
+    local ok = os.execute(cmd)
+    assert(ok == 0 or ok == true, "shell command failed: " .. cmd)
+end
+
+local function writeStubFile(path, content)
+    local f = assert(io.open(path, "wb"))
+    f:write(content or "<svg/>")
+    f:close()
+end
+
+sh(string.format('mkdir -p "%s" "%s"', default_icons_dir, hidden_icons_dir))
+writeStubFile(default_icons_dir .. "/logo.svg")
+writeStubFile(default_icons_dir .. "/search.svg")
+writeStubFile(default_icons_dir .. "/notes.txt", "ignore")
+writeStubFile(hidden_icons_dir .. "/logo.svg")
+writeStubFile(hidden_icons_dir .. "/star.svg")
+writeStubFile(hidden_icons_dir .. "/Moon.PNG", "png")
+writeStubFile(hidden_icons_dir .. "/readme.md", "ignore")
+
+local function cleanup()
+    os.execute(string.format('rm -rf "%s"', tmp_root))
+end
+
+local ok_all, run_err = pcall(function()
+    local shown_widgets = {}
+    local closed_widgets = {}
+    local last_pathchooser = nil
+    local filechooser_mod = { show_hidden = false }
+
+    package.loaded["ui/uimanager"] = {
+        show = function(_, widget)
+            table.insert(shown_widgets, widget)
+        end,
+        close = function(_, widget)
+            table.insert(closed_widgets, widget)
+            if widget and widget.onCloseWidget then
+                widget:onCloseWidget()
+            end
+        end,
+        scheduleIn = function() end,
+    }
+
+    package.loaded["ui/widget/filechooser"] = filechooser_mod
+    package.loaded["ui/widget/pathchooser"] = {
+        new = function(_, opts)
+            local instance = {
+                opts = opts,
+                show_hidden_at_init = filechooser_mod.show_hidden,
+                onHome = function(self)
+                    package.loaded["ui/uimanager"]:close(self)
+                    return true
+                end,
+                onCloseWidget = function() end,
+            }
+            last_pathchooser = instance
+            return instance
+        end,
+    }
+
+    local created_chips = {}
+    package.loaded["floatingdictionary.modules/button_widgets"] = {
+        PreviewButton = {
+            new = function(_, opts)
+                table.insert(created_chips, opts)
+                return opts
+            end,
+        },
+    }
+
+    local last_popup = nil
+    package.loaded["floatingdictionary.modules/overlay_widgets"] = {
+        FloatingDictionaryButtonSettingsPopup = {
+            new = function(_, opts)
+                opts.onClose = function(self)
+                    package.loaded["ui/uimanager"]:close(self)
+                    if self.close_callback then
+                        self.close_callback()
+                    end
+                end
+                last_popup = opts
+                return opts
+            end,
+        },
+    }
+
+    -- Real filesystem checks backed by POSIX calls through io/os for test isolation
+    local function pathMode(p)
+        local f = io.open(p, "r")
+        if f then
+            local _, _, code = f:read(0)
+            f:close()
+            if code == 21 then
+                return "directory"
+            end
+            return "file"
+        end
+        return nil
+    end
+
+    package.loaded["libs/libkoreader-lfs"] = {
+        attributes = function(p, field)
+            local m = pathMode(p)
+            if not m then
+                return nil
+            end
+            if field == "mode" then
+                return m
+            end
+            return { mode = m }
+        end,
+        dir = function(p)
+            assert(pathMode(p) == "directory", "not a directory: " .. tostring(p))
+            local handle = assert(io.popen(string.format('ls -1A "%s"', p)))
+            local entries = { ".", ".." }
+            for line in handle:lines() do
+                table.insert(entries, line)
+            end
+            handle:close()
+            local idx = 0
+            return function()
+                idx = idx + 1
+                return entries[idx]
+            end
+        end,
+    }
+
+    package.loaded["device"] = {
+        screen = {
+            scaleBySize = function(_, n) return n end,
+            getWidth = function() return 800 end,
+            getHeight = function() return 1000 end,
+        },
+    }
+    package.loaded["ui/font"] = { getFace = function() return {} end }
+    package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/horizontalgroup"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/verticalgroup"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/linewidget"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/inputdialog"] = { new = function(_, o) return o or {} end }
+    package.loaded["ffi/blitbuffer"] = { COLOR_LIGHT_GRAY = 1 }
+    package.loaded["ffi/util"] = {
+        template = function(fmt, ...)
+            local args = { ... }
+            return (fmt:gsub("%%(%d)", function(i) return tostring(args[tonumber(i)] or "") end))
+        end,
+    }
+    package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+
+    local settings = {}
+    G_reader_settings = {
+        readSetting = function(_, k) return settings[k] end,
+        saveSetting = function(_, k, v) settings[k] = v end,
+    }
+
+    local C = dofile(T.plugin .. "/modules/constants.lua")
+    local ButtonSettings = dofile(T.plugin .. "/modules/button_settings.lua")
+
+    local Plugin = {}
+    Plugin.__index = Plugin
+    ButtonSettings.attach(Plugin)
+    function Plugin:getPopupBorderThickness() return 1 end
+    function Plugin:getPopupBorderColor() return 1 end
+    function Plugin:getExternalActions() return {} end
+
+    local plugin = setmetatable({ path = plugin_dir }, Plugin)
+
+    -- 1. Default folder scanning excludes logo.svg and non-image files
+    local default_list = plugin:getAvailableCustomIcons()
+    T.check(#default_list == 1 and default_list[1] == "search.svg",
+        "default folder scans only non-logo .svg/.png files")
+
+    -- 2. Hidden external folder scanning includes logo.svg, .svg, and .png (case-insensitive)
+    local hidden_list = plugin:getAvailableCustomIcons(hidden_icons_dir)
+    T.check(#hidden_list == 3
+        and hidden_list[1] == "logo.svg"
+        and hidden_list[2] == "Moon.PNG"
+        and hidden_list[3] == "star.svg",
+        "external hidden folder lists .svg and .png sorted case-insensitively without excluding logo.svg")
+
+    -- 3. Backwards-compatible bare filename + normalization when saving from default folder
+    plugin:setActionCustomIcon(C.ACTION_SEARCH_BOOK, default_icons_dir .. "/search.svg")
+    T.check(settings[C.SETTING_ACTION_CUSTOM_ICONS][C.ACTION_SEARCH_BOOK] == "search.svg",
+        "bundled icon path normalizes to bare filename")
+    T.check(plugin:getActionCustomIcon(C.ACTION_SEARCH_BOOK) == default_icons_dir .. "/search.svg",
+        "bare filename resolves inside default floatingdictionary-images/")
+
+    -- 4. External hidden folder icon stores full path and survives switching active folder
+    plugin:setActionCustomIcon(C.ACTION_WIKIPEDIA, hidden_icons_dir .. "/star.svg")
+    T.check(settings[C.SETTING_ACTION_CUSTOM_ICONS][C.ACTION_WIKIPEDIA] == hidden_icons_dir .. "/star.svg",
+        "external hidden icon stores full path")
+    T.check(plugin:getActionCustomIcon(C.ACTION_WIKIPEDIA) == hidden_icons_dir .. "/star.svg",
+        "external hidden icon resolves to full path")
+    T.check(plugin:getActionCustomIcon(C.ACTION_SEARCH_BOOK) == default_icons_dir .. "/search.svg",
+        "bundled icon on another button still resolves cleanly")
+
+    -- 5. Folder override persistence, reset, and missing-folder fallback
+    plugin:setCustomIconsDirOverride(hidden_icons_dir .. "/")
+    T.check(plugin:getCustomIconsDirOverride() == hidden_icons_dir,
+        "folder override trims trailing slash and persists")
+    T.check(plugin:getCustomIconsDir() == hidden_icons_dir,
+        "getCustomIconsDir returns active override")
+    plugin:setCustomIconsDirOverride(default_icons_dir)
+    T.check(settings[C.SETTING_CUSTOM_ICONS_DIR] == nil,
+        "setting default folder clears override")
+    T.check(plugin:getCustomIconsDir() == default_icons_dir,
+        "getCustomIconsDir returns default after reset")
+    settings[C.SETTING_CUSTOM_ICONS_DIR] = tmp_root .. "/.deleted-dir"
+    T.check(plugin:getCustomIconsDirOverride() == nil and plugin:getCustomIconsDir() == default_icons_dir,
+        "missing saved folder falls back gracefully to default")
+    settings[C.SETTING_CUSTOM_ICONS_DIR] = nil
+
+    -- 6. showCustomIconsFolderChooser toggles FileChooser.show_hidden and restores it
+    filechooser_mod.show_hidden = false
+    local confirmed, cancelled = nil, 0
+    plugin:showCustomIconsFolderChooser(
+        default_icons_dir,
+        function(dir) confirmed = dir end,
+        function() cancelled = cancelled + 1 end
+    )
+    T.check(last_pathchooser ~= nil, "PathChooser was created")
+    T.check(last_pathchooser.show_hidden_at_init == true,
+        "FileChooser.show_hidden is enabled while PathChooser initializes")
+    T.check(filechooser_mod.show_hidden == true,
+        "FileChooser.show_hidden remains enabled while PathChooser is open")
+    T.check(last_pathchooser.opts.select_directory == true and last_pathchooser.opts.select_file == false,
+        "PathChooser is configured for directory selection")
+    T.check(last_pathchooser.opts.file_filter("icon.svg") == true
+        and last_pathchooser.opts.file_filter("ICON.PNG") == true
+        and last_pathchooser.opts.file_filter("notes.txt") == false,
+        "PathChooser file_filter shows only .svg and .png files")
+
+    last_pathchooser.opts.onConfirm(hidden_icons_dir)
+    package.loaded["ui/uimanager"]:close(last_pathchooser)
+    T.check(filechooser_mod.show_hidden == false,
+        "FileChooser.show_hidden is restored after confirm close")
+    T.check(confirmed == hidden_icons_dir and cancelled == 0,
+        "on_confirm receives chosen folder without calling on_cancel")
+
+    -- Cancel path restores show_hidden and calls on_cancel
+    confirmed, cancelled = nil, 0
+    plugin:showCustomIconsFolderChooser(default_icons_dir, function(d) confirmed = d end, function() cancelled = cancelled + 1 end)
+    package.loaded["ui/uimanager"]:close(last_pathchooser)
+    T.check(filechooser_mod.show_hidden == false, "FileChooser.show_hidden is restored after cancel")
+    T.check(confirmed == nil and cancelled == 1, "cancel invokes on_cancel")
+
+    -- Home path restores show_hidden without invoking on_cancel
+    confirmed, cancelled = nil, 0
+    plugin:showCustomIconsFolderChooser(default_icons_dir, function(d) confirmed = d end, function() cancelled = cancelled + 1 end)
+    last_pathchooser:onHome()
+    T.check(filechooser_mod.show_hidden == false, "FileChooser.show_hidden is restored after onHome")
+    T.check(confirmed == nil and cancelled == 0, "onHome skips on_cancel")
+
+    -- 7. Visual picker modal opens, switches to hidden folder via Browse, previews and selects icon
+    local touchmenu_refreshed = 0
+    local fake_touchmenu = {
+        updateItems = function() touchmenu_refreshed = touchmenu_refreshed + 1 end,
+    }
+    created_chips = {}
+    plugin:showActionCustomIconPicker(C.ACTION_HIGHLIGHT, fake_touchmenu)
+
+    local browse_chip
+    for _, chip in ipairs(created_chips) do
+        if chip.text == "Browse" then
+            browse_chip = chip
+            break
+        end
+    end
+    T.check(browse_chip ~= nil, "picker shows Browse chip on default folder")
+
+    -- Tap Browse -> confirm hidden folder -> picker rebuilds with previews from hidden folder
+    created_chips = {}
+    browse_chip.callback()
+    last_pathchooser.opts.onConfirm(hidden_icons_dir)
+    package.loaded["ui/uimanager"]:close(last_pathchooser)
+
+    local found_star_preview, found_moon_preview, default_reset_chip = nil, nil, nil
+    for _, chip in ipairs(created_chips) do
+        if chip.icon_file == hidden_icons_dir .. "/star.svg" then
+            found_star_preview = chip
+        elseif chip.icon_file == hidden_icons_dir .. "/Moon.PNG" then
+            found_moon_preview = chip
+        elseif chip.text == "Default" then
+            default_reset_chip = chip
+        end
+    end
+    T.check(found_star_preview ~= nil and found_moon_preview ~= nil,
+        "picker renders previews for .svg and .png icons in hidden folder")
+    T.check(default_reset_chip ~= nil, "picker shows Default reset chip when viewing custom folder")
+    T.check(plugin:getCustomIconsDirOverride() == hidden_icons_dir,
+        "chosen folder is persisted as custom icons dir")
+
+    -- Select Moon.PNG from hidden folder
+    found_moon_preview.callback()
+    T.check(plugin:getActionCustomIcon(C.ACTION_HIGHLIGHT) == hidden_icons_dir .. "/Moon.PNG",
+        "selecting external icon saves full path and resolves")
+    T.check(touchmenu_refreshed == 1, "parent TouchMenu refreshes after selecting icon")
+
+    -- Reopen picker for ACTION_HIGHLIGHT and tap Default reset chip
+    created_chips = {}
+    plugin:showActionCustomIconPicker(C.ACTION_HIGHLIGHT, fake_touchmenu)
+    default_reset_chip = nil
+    for _, chip in ipairs(created_chips) do
+        if chip.text == "Default" then
+            default_reset_chip = chip
+            break
+        end
+    end
+    T.check(default_reset_chip ~= nil, "reopening picker opens in the action's external icon folder")
+
+    created_chips = {}
+    default_reset_chip.callback()
+    local saw_search_preview = false
+    for _, chip in ipairs(created_chips) do
+        if chip.icon_file == default_icons_dir .. "/search.svg" then
+            saw_search_preview = true
+        end
+    end
+    T.check(saw_search_preview and plugin:getCustomIconsDirOverride() == nil,
+        "tapping Default switches back to plugin icons folder and clears override")
+    T.check(plugin:getActionCustomIcon(C.ACTION_HIGHLIGHT) == hidden_icons_dir .. "/Moon.PNG",
+        "switching folder back to Default preserves already-selected external icon")
+
+    -- 8. resolveIconFile rewrites CSS currentColor SVGs to cached #000000 copies
+    --    without touching the user's original file or normal #000000 / PNG icons.
+    local svg_cache_root = tmp_root .. "/data"
+    sh(string.format('mkdir -p "%s/cache/floatdict-svg"', svg_cache_root))
+    package.loaded["datastorage"] = {
+        getDataDir = function() return svg_cache_root end,
+    }
+    package.loaded["util"] = {
+        makePath = function(p) sh(string.format('mkdir -p "%s"', p)) end,
+    }
+    package.loaded["ui/widget/container/centercontainer"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/container/framecontainer"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/container/inputcontainer"] = {
+        extend = function(_, o) return o or {} end,
+    }
+    package.loaded["ui/widget/horizontalspan"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/iconwidget"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/widget/textwidget"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
+    package.loaded["ui/size"] = { padding = { button = 4 } }
+
+    local RealButtonWidgets = dofile(T.plugin .. "/modules/button_widgets.lua")
+    local tabler_svg = hidden_icons_dir .. "/tabler-arrow.svg"
+    local tabler_content = '<svg stroke="currentColor" fill="none"><path d="M3 12h12"/></svg>'
+    writeStubFile(tabler_svg, tabler_content)
+    local black_svg = hidden_icons_dir .. "/plain-black.svg"
+    writeStubFile(black_svg, '<svg stroke="#000000" fill="none"><path d="M3 12h12"/></svg>')
+
+    T.check(RealButtonWidgets.resolveIconFile(black_svg) == black_svg,
+        "SVG without currentColor is returned untouched")
+    T.check(RealButtonWidgets.resolveIconFile(hidden_icons_dir .. "/Moon.PNG") == hidden_icons_dir .. "/Moon.PNG",
+        "PNG icon is returned untouched")
+
+    local resolved_tabler = RealButtonWidgets.resolveIconFile(tabler_svg)
+    T.check(resolved_tabler ~= tabler_svg and resolved_tabler:sub(-4) == ".svg",
+        "SVG with currentColor resolves to cached .svg copy")
+    local fixed_content = T.readFile(resolved_tabler)
+    T.check(fixed_content ~= nil and fixed_content:find('stroke="#000000"', 1, true) ~= nil
+        and not fixed_content:lower():find("currentcolor", 1, true),
+        "cached SVG replaces currentColor with #000000")
+    T.check(T.readFile(tabler_svg) == tabler_content,
+        "original user SVG file is never modified")
+end)
+
+cleanup()
+if not ok_all then
+    error(run_err)
+end
+
+T.finish("test_custom_icons")

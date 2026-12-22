@@ -28,6 +28,80 @@ end
 local C = requireLocal("modules/constants")
 local Screen = Device.screen
 
+-- KOReader's NanoSVG renderer does not resolve CSS `currentColor` (used by
+-- Tabler, Lucide, Heroicons, Feather, Bootstrap Icons, etc.) and renders it as
+-- gray (#808080). For any .svg file containing `currentColor`, write a cached
+-- copy with `currentColor` replaced by `#000000` so icons render crisp black
+-- without modifying the user's original file.
+local svg_resolve_cache = {}
+
+local function hashString(s)
+	local h = 5381
+	for i = 1, #s do
+		h = (h * 33 + s:byte(i)) % 4294967296
+	end
+	return string.format("%08x", h)
+end
+
+local function getSvgCacheDir()
+	local ok_ds, DataStorage = pcall(require, "datastorage")
+	local base = (ok_ds and DataStorage and type(DataStorage.getDataDir) == "function")
+		and (DataStorage:getDataDir() .. "/cache")
+		or "/tmp"
+	local dir = base .. "/floatdict-svg"
+	local ok_u, util = pcall(require, "util")
+	if ok_u and util and type(util.makePath) == "function" then
+		pcall(util.makePath, dir)
+	else
+		local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+		if ok_lfs and lfs and type(lfs.mkdir) == "function" then
+			pcall(lfs.mkdir, dir)
+		end
+	end
+	return dir
+end
+
+local function resolveIconFile(path)
+	if type(path) ~= "string" or not path:lower():match("%.svg$") then
+		return path
+	end
+
+	local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+	local attr = (ok_lfs and lfs and type(lfs.attributes) == "function") and lfs.attributes(path) or nil
+	local stamp = attr and (tostring(attr.modification or 0) .. ":" .. tostring(attr.size or 0)) or ""
+	local cache_key = path .. "|" .. stamp
+	if svg_resolve_cache[cache_key] then
+		return svg_resolve_cache[cache_key]
+	end
+
+	local fh = io.open(path, "rb")
+	if not fh then
+		return path
+	end
+	local raw = fh:read("*a")
+	fh:close()
+
+	if not raw or not raw:lower():find("currentcolor", 1, true) then
+		svg_resolve_cache[cache_key] = path
+		return path
+	end
+
+	local fixed = raw:gsub("[cC][uU][rR][rR][eE][nN][tT][cC][oO][lL][oO][rR]", "#000000")
+	local out_path = getSvgCacheDir() .. "/" .. hashString(cache_key) .. ".svg"
+	local out_attr = (ok_lfs and lfs and type(lfs.attributes) == "function") and lfs.attributes(out_path) or nil
+	if not (out_attr and out_attr.mode == "file") then
+		local out = io.open(out_path, "wb")
+		if not out then
+			return path
+		end
+		out:write(fixed)
+		out:close()
+	end
+
+	svg_resolve_cache[cache_key] = out_path
+	return out_path
+end
+
 -- Button helpers -------------------------------------------------------------
 -- ButtonTable only supports icons from KOReader's global icon search path.
 -- This small button keeps the same visual structure but can also render an
@@ -88,7 +162,7 @@ function PreviewButton:init()
 
 	if self.icon_file then
 		label = IconWidget:new({
-			file = self.icon_file,
+			file = resolveIconFile(self.icon_file),
 			width = self.icon_width,
 			height = self.icon_height,
 			alpha = true,
@@ -234,4 +308,5 @@ end
 return {
 	PreviewButton = PreviewButton,
 	BreadcrumbWord = BreadcrumbWord,
+	resolveIconFile = resolveIconFile,
 }
