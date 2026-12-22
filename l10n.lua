@@ -49,6 +49,7 @@ local L = {}
 L.AVAILABLE_LANGUAGES = {
 	{ code = "en", name = "English" },
 	{ code = "es", name = "Español" },
+	{ code = "it", name = "Italiano" },
 	{ code = "pt", name = "Português" },
 	{ code = "pt-BR", name = "Português (Brasil)" },
 }
