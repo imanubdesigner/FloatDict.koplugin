@@ -670,17 +670,19 @@ end
 
 -- Scans `dir` (defaulting to the currently selected custom icons folder) for
 -- .svg/.png files and returns their plain filenames sorted alphabetically.
+-- Uses single-field lfs.attributes(..., "mode") and pre-lowercased sort keys
+-- so large icon packs (thousands of files on e-reader flash) stay fast.
 -- Missing/unreadable directory yields an empty list rather than erroring.
 function FloatingDictionary:getAvailableCustomIcons(dir)
 	dir = normalizeDirPath(dir) or self:getCustomIconsDir()
-	local names = {}
+	local entries = {}
 	if not dir then
-		return names
+		return entries
 	end
 
 	local ok, iter, dir_obj = pcall(lfs.dir, dir)
 	if not ok then
-		return names
+		return entries
 	end
 
 	local default_dir = self:getDefaultCustomIconsDir()
@@ -691,19 +693,60 @@ function FloatingDictionary:getAvailableCustomIcons(dir)
 			local lower = entry:lower()
 			local skip_about_logo = is_default_dir and (lower == "logo.svg" or lower == "logo.png")
 			if not skip_about_logo and isSupportedIconFilename(entry) then
-				local fullpath = dir .. "/" .. entry
-				local attr = lfs.attributes(fullpath)
-				if attr and attr.mode == "file" then
-					table.insert(names, entry)
+				if lfs.attributes(dir .. "/" .. entry, "mode") == "file" then
+					table.insert(entries, { name = entry, key = lower })
 				end
 			end
 		end
 	end
 
-	table.sort(names, function(a, b)
-		return a:lower() < b:lower()
+	table.sort(entries, function(a, b)
+		return a.key < b.key
 	end)
+
+	local names = {}
+	for i = 1, #entries do
+		names[i] = entries[i].name
+	end
 	return names
+end
+
+-- Case-insensitive multi-token plain substring filter for icon filenames.
+-- Splitting on whitespace lets queries like "arrow left" match "arrow-left.svg"
+-- or "left_arrow_2.svg" cleanly across large icon packs.
+function FloatingDictionary:filterCustomIconNames(icons, query)
+	if type(icons) ~= "table" then
+		return {}
+	end
+	local trimmed = U.trim(query)
+	if trimmed == "" then
+		return icons
+	end
+
+	local tokens = {}
+	for token in trimmed:lower():gmatch("%S+") do
+		table.insert(tokens, token)
+	end
+	if #tokens == 0 then
+		return icons
+	end
+
+	local matched = {}
+	for i = 1, #icons do
+		local name = icons[i]
+		local lower = name:lower()
+		local all_match = true
+		for t = 1, #tokens do
+			if not lower:find(tokens[t], 1, true) then
+				all_match = false
+				break
+			end
+		end
+		if all_match then
+			table.insert(matched, name)
+		end
+	end
+	return matched
 end
 
 function FloatingDictionary:getActionCustomIconsSetting()
@@ -809,13 +852,13 @@ function FloatingDictionary:showCustomIconsFolderChooser(start_dir, on_confirm, 
 		return PathChooser:new({
 			path = chooser_path,
 			select_directory = true,
-			select_file = false,
+			select_file = true,
 			show_files = true,
 			file_filter = function(filename)
 				return isSupportedIconFilename(filename)
 			end,
-			onConfirm = function(chosen_dir)
-				confirmed_path = chosen_dir
+			onConfirm = function(chosen_path)
+				confirmed_path = chosen_path
 			end,
 		})
 	end)
@@ -1263,23 +1306,38 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	local chrome_height = 4 * row_step + Screen:scaleBySize(30)
 	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
 
+	local all_icons = {}
 	local icons = {}
+	local search_query = ""
 	local total_pages = 1
 	local current_page = 1
 
-	local function reloadIcons(seek_selected)
-		icons = self:getAvailableCustomIcons(active_dir)
-		total_pages = math.max(1, math.ceil(#icons / per_page))
+	local function getEffectivePerPage()
+		if search_query ~= "" then
+			return math.max(3, per_page - 1)
+		end
+		return per_page
+	end
+
+	local function applyFilter(seek_selected)
+		icons = self:filterCustomIconNames(all_icons, search_query)
+		local page_size = getEffectivePerPage()
+		total_pages = math.max(1, math.ceil(#icons / page_size))
 		current_page = 1
 		local selected = seek_selected and self:getActionCustomIcon(action_id) or nil
 		if selected and active_dir then
 			for idx, filename in ipairs(icons) do
 				if active_dir .. "/" .. filename == selected then
-					current_page = math.floor((idx - 1) / per_page) + 1
+					current_page = math.floor((idx - 1) / page_size) + 1
 					break
 				end
 			end
 		end
+	end
+
+	local function reloadIcons(seek_selected)
+		all_icons = self:getAvailableCustomIcons(active_dir)
+		applyFilter(seek_selected)
 	end
 	reloadIcons(true)
 
@@ -1358,15 +1416,97 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 
 	local rebuild
 
+	local function openSearchDialog()
+		local dialog
+		dialog = InputDialog:new({
+			title = _("Search icons"),
+			input = search_query,
+			input_hint = _("Filter by filename"),
+			buttons = {
+				{
+					{
+						text = _("Cancel"),
+						id = "close",
+						callback = function()
+							UIManager:close(dialog)
+						end,
+					},
+					{
+						text = _("Clear"),
+						callback = function()
+							search_query = ""
+							UIManager:close(dialog)
+							applyFilter(true)
+							rebuild()
+						end,
+					},
+					{
+						text = _("Search"),
+						is_enter_default = true,
+						callback = function()
+							search_query = U.trim(dialog:getInputText())
+							UIManager:close(dialog)
+							applyFilter(false)
+							rebuild()
+						end,
+					},
+				},
+			},
+		})
+		UIManager:show(dialog)
+		if dialog.onShowKeyboard then
+			dialog:onShowKeyboard()
+		end
+	end
+
+	local function openPageJumpDialog()
+		if total_pages <= 1 then
+			return
+		end
+		local ok_sw, SpinWidget = pcall(require, "ui/widget/spinwidget")
+		if not ok_sw or not SpinWidget then
+			return
+		end
+		local hold_step = math.max(10, math.floor(total_pages / 20))
+		local spin = SpinWidget:new({
+			title_text = _("Go to page"),
+			value = current_page,
+			value_min = 1,
+			value_max = total_pages,
+			value_step = 1,
+			value_hold_step = hold_step,
+			ok_always_enabled = true,
+			callback = function(s)
+				local target = tonumber(s and s.value) or current_page
+				target = math.max(1, math.min(total_pages, math.floor(target)))
+				if target ~= current_page then
+					current_page = target
+					rebuild()
+				end
+			end,
+		})
+		UIManager:show(spin)
+	end
+
 	local function openFolderChooser()
 		closePopup()
 		self:showCustomIconsFolderChooser(
 			active_dir,
-			function(chosen_dir)
-				local normalized = normalizeDirPath(chosen_dir)
+			function(chosen_path)
+				local mode = chosen_path and lfs.attributes(chosen_path, "mode") or nil
+				if mode == "file" and isSupportedIconFilename(chosen_path) then
+					local parent_dir = normalizeDirPath(chosen_path:match("^(.*)/[^/]+$"))
+					if parent_dir then
+						self:setCustomIconsDirOverride(parent_dir)
+					end
+					selectAndClose(chosen_path)
+					return
+				end
+				local normalized = normalizeDirPath(chosen_path)
 				if normalized then
 					self:setCustomIconsDirOverride(normalized)
 					active_dir = normalized
+					search_query = ""
 					reloadIcons(true)
 				end
 				rebuild()
@@ -1382,9 +1522,11 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		local selected_path = self:getActionCustomIcon(action_id)
 		local is_custom_dir = active_dir ~= nil and default_dir ~= nil and active_dir ~= default_dir
 		local folder_display = formatFolderLabel(active_dir, default_dir)
+		local page_size = getEffectivePerPage()
 
 		table.insert(rows, HorizontalGroup:new({
-			makeChip(T(_("Button icon: %1"), action.label), POPUP_WIDTH - ARROW_WIDTH, nil, "left", true),
+			makeChip(T(_("Button icon: %1"), action.label), POPUP_WIDTH - 2 * ARROW_WIDTH, nil, "left", true),
+			makeIconChip(C.ICON_SEARCH, ARROW_WIDTH, openSearchDialog, #all_icons == 0),
 			makeChip("✕", ARROW_WIDTH, function()
 				if popup then
 					popup:onClose()
@@ -1401,12 +1543,31 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 				and makeChip(_("Default"), folder_btn_width, function()
 					self:setCustomIconsDirOverride(nil)
 					active_dir = default_dir
+					search_query = ""
 					reloadIcons(true)
 					rebuild()
 				end, "center", true)
 				or makeChip(_("Browse"), folder_btn_width, openFolderChooser, "center", true),
 		}))
 		table.insert(rows, makeSeparatorLine())
+
+		if search_query ~= "" then
+			table.insert(rows, HorizontalGroup:new({
+				makeChip(
+					T(_("Filter: %1 (%2)"), search_query, #icons),
+					folder_label_width,
+					openSearchDialog,
+					"left",
+					false
+				),
+				makeChip(_("Clear"), folder_btn_width, function()
+					search_query = ""
+					applyFilter(true)
+					rebuild()
+				end, "center", true),
+			}))
+			table.insert(rows, makeSeparatorLine())
+		end
 
 		local none_selected = selected_path == nil
 		local on_select_none = function()
@@ -1420,16 +1581,16 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		table.insert(rows, makeSeparatorLine())
 
 		if #icons == 0 then
+			local empty_text
+			if search_query ~= "" then
+				empty_text = T(_("No matching icons for \"%1\""), search_query)
+			elseif active_dir then
+				empty_text = T(_("No icon files found in %1"), folder_display)
+			else
+				empty_text = _("Plugin folder not found.")
+			end
 			table.insert(rows, HorizontalGroup:new({
-				makeChip(
-					active_dir and T(_("No icon files found in %1"), folder_display)
-						or _("Plugin folder not found."),
-					POPUP_WIDTH,
-					nil,
-					"left",
-					false,
-					true
-				),
+				makeChip(empty_text, POPUP_WIDTH, nil, "left", false, true),
 			}))
 			return rows
 		end
@@ -1437,8 +1598,8 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		if current_page > total_pages then
 			current_page = total_pages
 		end
-		local start_idx = (current_page - 1) * per_page + 1
-		local end_idx = math.min(#icons, start_idx + per_page - 1)
+		local start_idx = (current_page - 1) * page_size + 1
+		local end_idx = math.min(#icons, start_idx + page_size - 1)
 
 		for idx = start_idx, end_idx do
 			local filename = icons[idx]
@@ -1458,7 +1619,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 
 		if total_pages > 1 then
 			local shown = math.max(0, end_idx - start_idx + 1)
-			for _i = shown + 1, per_page do
+			for _i = shown + 1, page_size do
 				table.insert(rows, makeBlankRow())
 				table.insert(rows, makeSeparatorLine())
 			end
@@ -1479,7 +1640,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 				makeChip(
 					string.format("%d / %d", current_page, total_pages),
 					POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
-					nil
+					openPageJumpDialog
 				),
 				makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
 					if current_page < total_pages then

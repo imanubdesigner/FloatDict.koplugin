@@ -162,7 +162,25 @@ local ok_all, run_err = pcall(function()
     package.loaded["ui/widget/horizontalgroup"] = { new = function(_, o) return o or {} end }
     package.loaded["ui/widget/verticalgroup"] = { new = function(_, o) return o or {} end }
     package.loaded["ui/widget/linewidget"] = { new = function(_, o) return o or {} end }
-    package.loaded["ui/widget/inputdialog"] = { new = function(_, o) return o or {} end }
+    local last_input_dialog = nil
+    local last_spin_widget = nil
+    package.loaded["ui/widget/inputdialog"] = {
+        new = function(_, o)
+            o = o or {}
+            o._text = o.input or ""
+            o.getInputText = function(self) return self._text end
+            o.onShowKeyboard = function() end
+            last_input_dialog = o
+            return o
+        end,
+    }
+    package.loaded["ui/widget/spinwidget"] = {
+        new = function(_, o)
+            o = o or {}
+            last_spin_widget = o
+            return o
+        end,
+    }
     package.loaded["ffi/blitbuffer"] = { COLOR_LIGHT_GRAY = 1 }
     package.loaded["ffi/util"] = {
         template = function(fmt, ...)
@@ -248,8 +266,8 @@ local ok_all, run_err = pcall(function()
         "FileChooser.show_hidden is enabled while PathChooser initializes")
     T.check(filechooser_mod.show_hidden == true,
         "FileChooser.show_hidden remains enabled while PathChooser is open")
-    T.check(last_pathchooser.opts.select_directory == true and last_pathchooser.opts.select_file == false,
-        "PathChooser is configured for directory selection")
+    T.check(last_pathchooser.opts.select_directory == true and last_pathchooser.opts.select_file == true,
+        "PathChooser allows selecting either a folder or an icon file directly")
     T.check(last_pathchooser.opts.file_filter("icon.svg") == true
         and last_pathchooser.opts.file_filter("ICON.PNG") == true
         and last_pathchooser.opts.file_filter("notes.txt") == false,
@@ -345,6 +363,111 @@ local ok_all, run_err = pcall(function()
         "tapping Default switches back to plugin icons folder and clears override")
     T.check(plugin:getActionCustomIcon(C.ACTION_HIGHLIGHT) == hidden_icons_dir .. "/Moon.PNG",
         "switching folder back to Default preserves already-selected external icon")
+
+    -- 7b. Direct file selection via Browse (PathChooser confirming a file path)
+    created_chips = {}
+    plugin:showActionCustomIconPicker(C.ACTION_TRANSLATE, fake_touchmenu)
+    browse_chip = nil
+    for _, chip in ipairs(created_chips) do
+        if chip.text == "Browse" then
+            browse_chip = chip
+            break
+        end
+    end
+    T.check(browse_chip ~= nil, "Browse chip available for direct file pick")
+    browse_chip.callback()
+    last_pathchooser.opts.onConfirm(hidden_icons_dir .. "/star.svg")
+    package.loaded["ui/uimanager"]:close(last_pathchooser)
+    T.check(plugin:getActionCustomIcon(C.ACTION_TRANSLATE) == hidden_icons_dir .. "/star.svg",
+        "picking an icon file directly in PathChooser saves it immediately")
+    T.check(plugin:getCustomIconsDirOverride() == hidden_icons_dir,
+        "picking an icon file directly also remembers its parent folder")
+
+    -- 7c. Multi-token plain substring filtering (handles large icon packs and pattern chars)
+    local sample_pack = { "A+.svg", "arrow-left.svg", "arrow-right.svg", "book-open.svg", "left_arrow_2.svg" }
+    local arrow_left = plugin:filterCustomIconNames(sample_pack, "arrow left")
+    T.check(#arrow_left == 2 and arrow_left[1] == "arrow-left.svg" and arrow_left[2] == "left_arrow_2.svg",
+        "multi-token filter matches all whitespace-separated tokens regardless of order")
+    local plus_match = plugin:filterCustomIconNames(sample_pack, "a+")
+    T.check(#plus_match == 1 and plus_match[1] == "A+.svg",
+        "filter uses plain substring matching so + and - are never Lua patterns")
+    T.check(#plugin:filterCustomIconNames(sample_pack, "   ") == #sample_pack,
+        "blank filter returns full list")
+
+    -- 7d. In-picker Search dialog filters without rescanning + Clear restores + Go to page jumps
+    local pack_dir = tmp_root .. "/.large-pack"
+    sh(string.format('mkdir -p "%s"', pack_dir))
+    for i = 1, 12 do
+        writeStubFile(string.format("%s/icon-%02d.svg", pack_dir, i))
+    end
+    writeStubFile(pack_dir .. "/translate-badge.svg")
+    plugin:setCustomIconsDirOverride(pack_dir)
+
+    created_chips = {}
+    plugin:showActionCustomIconPicker(C.ACTION_VOCABULARY, fake_touchmenu)
+    local search_chip, pager_chip = nil, nil
+    for _, chip in ipairs(created_chips) do
+        if chip.icon == C.ICON_SEARCH then
+            search_chip = chip
+        elseif type(chip.text) == "string" and chip.text:match("^1 / %d+$") then
+            pager_chip = chip
+        end
+    end
+    T.check(search_chip ~= nil and search_chip.disabled == false,
+        "picker header exposes enabled Search icon chip")
+    T.check(pager_chip ~= nil and type(pager_chip.callback) == "function",
+        "multi-page picker makes page indicator tappable for Go to page")
+
+    -- Jump to page 2 via SpinWidget
+    last_spin_widget = nil
+    pager_chip.callback()
+    T.check(last_spin_widget ~= nil and last_spin_widget.value_max >= 2,
+        "tapping page indicator opens SpinWidget bounded to total_pages")
+    created_chips = {}
+    last_spin_widget.callback({ value = 2 })
+    local on_page_2 = false
+    for _, chip in ipairs(created_chips) do
+        if type(chip.text) == "string" and chip.text:match("^2 / %d+$") then
+            on_page_2 = true
+            break
+        end
+    end
+    T.check(on_page_2, "confirming SpinWidget jumps to requested page")
+
+    -- Filter via Search InputDialog -> only translate-badge.svg shown -> Clear restores full list
+    last_input_dialog = nil
+    search_chip.callback()
+    T.check(last_input_dialog ~= nil, "tapping Search opens InputDialog")
+    last_input_dialog._text = "translate"
+    created_chips = {}
+    -- Button 3 in row 1 is "Search"
+    last_input_dialog.buttons[1][3].callback()
+    local saw_translate, saw_icon01, clear_chip = false, false, nil
+    for _, chip in ipairs(created_chips) do
+        if chip.icon_file == pack_dir .. "/translate-badge.svg" then
+            saw_translate = true
+        elseif chip.icon_file == pack_dir .. "/icon-01.svg" then
+            saw_icon01 = true
+        elseif chip.text == "Clear" then
+            clear_chip = chip
+        end
+    end
+    T.check(saw_translate and not saw_icon01 and clear_chip ~= nil,
+        "Search filters picker to matching icons and displays Clear button")
+
+    created_chips = {}
+    clear_chip.callback()
+    local restored_icon01 = false
+    for _, chip in ipairs(created_chips) do
+        if chip.icon_file == pack_dir .. "/icon-01.svg" then
+            restored_icon01 = true
+            break
+        end
+    end
+    T.check(restored_icon01, "tapping Clear restores full unfiltered icon list")
+
+    -- Restore hidden_icons_dir before SVG currentColor check below
+    plugin:setCustomIconsDirOverride(hidden_icons_dir)
 
     -- 8. resolveIconFile rewrites CSS currentColor SVGs to cached #000000 copies
     --    without touching the user's original file or normal #000000 / PNG icons.

@@ -756,3 +756,21 @@ msgstr "Explorar"
 
 msgid "No icon files found in %1"
 msgstr "Nenhum ícone encontrado em %1"
+
+msgid "Search icons"
+msgstr "Pesquisar ícones"
+
+msgid "Filter by filename"
+msgstr "Filtrar por nome do ficheiro"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "Filter: %1 (%2)"
+msgstr "Filtro: %1 (%2)"
+
+msgid "No matching icons for \"%1\""
+msgstr "Nenhum ícone correspondente a \"%1\""
+
+msgid "Go to page"
+msgstr "Ir para a página"
