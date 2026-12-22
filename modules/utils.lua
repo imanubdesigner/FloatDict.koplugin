@@ -435,6 +435,44 @@ local function reorderResultsFromIndex(results, index)
 	return reordered
 end
 
+-- Replaces entries belonging to `target_dict` inside `existing_results` with
+-- `new_results`, keeping every other dictionary's entries intact so stepping
+-- to a nearby word inside one dictionary never drops the rest of the list.
+local function mergeNearbyResults(existing_results, target_dict, new_results)
+	if type(new_results) ~= "table" or #new_results == 0 then
+		return existing_results
+	end
+	if type(existing_results) ~= "table" or #existing_results == 0 then
+		return new_results
+	end
+	if type(target_dict) ~= "string" or target_dict == "" then
+		return new_results
+	end
+
+	local merged = {}
+	local replaced = false
+	for _, entry in ipairs(existing_results) do
+		if entry and entry.dict == target_dict then
+			if not replaced then
+				for _, new_entry in ipairs(new_results) do
+					table.insert(merged, new_entry)
+				end
+				replaced = true
+			end
+		else
+			table.insert(merged, entry)
+		end
+	end
+
+	if not replaced then
+		for _, new_entry in ipairs(new_results) do
+			table.insert(merged, new_entry)
+		end
+	end
+
+	return merged
+end
+
 Utils.getButtonInitial = getButtonInitial
 Utils.trim = trim
 Utils.htmlToPlainText = htmlToPlainText
@@ -461,5 +499,6 @@ Utils.trimContextToSentenceEnd = trimContextToSentenceEnd
 Utils.getResultCount = getResultCount
 Utils.normalizeResultIndex = normalizeResultIndex
 Utils.reorderResultsFromIndex = reorderResultsFromIndex
+Utils.mergeNearbyResults = mergeNearbyResults
 
 return Utils
