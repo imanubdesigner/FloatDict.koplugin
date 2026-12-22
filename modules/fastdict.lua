@@ -106,8 +106,17 @@ function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
 	if type(target_word) ~= "string" or target_word == "" then
 		return nil
 	end
-	local fallback_names = (not dict_name and self.getDictionaryOrderSetting)
-		and self:getDictionaryOrderSetting() or nil
+	local fallback_names
+	if not dict_name then
+		if self.getActiveDictionaryNames then
+			fallback_names = self:getActiveDictionaryNames(rd)
+		elseif self.getDictionaryOrderSetting then
+			fallback_names = self:getDictionaryOrderSetting()
+		end
+		if type(fallback_names) == "table" and #fallback_names == 0 then
+			return nil
+		end
+	end
 	local ok, nb, reason = pcall(function()
 		return self:getFastDictEngine(rd):neighbors(dict_name, target_word, 1, fallback_names)
 	end)
