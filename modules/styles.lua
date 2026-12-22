@@ -478,6 +478,10 @@ ul, ol {
 a {
     color: black;
 }
+a.floatingdictionary-dict-picker {
+    color: inherit;
+    text-decoration: none;
+}
 ]] .. getPopupStyleHeaderCss(style_id)
 end
 
@@ -512,6 +516,10 @@ ol, ul, menu {
 }
 a {
     color: black;
+}
+a.floatingdictionary-dict-picker {
+    color: inherit;
+    text-decoration: none;
 }
 ]] .. getPopupStyleHeaderCss(style_id)
 

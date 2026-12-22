@@ -744,3 +744,12 @@ msgstr "Editar palavra"
 
 msgid "Enter word to look up"
 msgstr "Introduza a palavra a pesquisar"
+
+msgid "Find in definition"
+msgstr "Procurar na definição"
+
+msgid "Search with preset"
+msgstr "Pesquisar com predefinição"
+
+msgid "No matches for '%1' were found."
+msgstr "Não foram encontradas correspondências para '%1'."

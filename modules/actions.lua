@@ -588,6 +588,41 @@ function FloatingDictionary:clearOriginalHighlight(dict_self)
 	dict_self.highlight = nil
 end
 
+-- Mirrors KOReader's DictQuickLookup:onClose highlight clear: keeps the
+-- looked-up word briefly highlighted (DELAY_CLEAR_HIGHLIGHT_S) so the reader
+-- can find their reading position immediately after dismissing the popup.
+-- Uses highlight:getClearId() so a fresh selection made before the timer fires
+-- is never cleared by a stale timer.
+function FloatingDictionary:scheduleClearOriginalHighlight(dict_self)
+	local highlight = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+	if dict_self then
+		dict_self.highlight = nil
+	end
+
+	local delay = 0
+	if G_defaults and type(G_defaults.readSetting) == "function" then
+		local ok_d, val = pcall(G_defaults.readSetting, G_defaults, "DELAY_CLEAR_HIGHLIGHT_S")
+		if ok_d and type(val) == "number" and val > 0 then
+			delay = val
+		end
+	end
+
+	if highlight and delay > 0 and type(highlight.getClearId) == "function" and type(UIManager.scheduleIn) == "function" then
+		local ok_id, clear_id = pcall(highlight.getClearId, highlight)
+		if ok_id and clear_id then
+			UIManager:scheduleIn(delay, function()
+				pcall(highlight.clear, highlight, clear_id)
+			end)
+			return
+		end
+	end
+
+	if highlight and type(highlight.clear) == "function" then
+		pcall(highlight.clear, highlight)
+	end
+	self:clearSelection()
+end
+
 function FloatingDictionary:clearSelection()
 	if self.ui and self.ui.handleEvent then
 		pcall(function()
@@ -946,37 +981,137 @@ end
 
 -- Opens an InputDialog pre-filled with the looked-up word so the user can
 -- remove diacritics or adjust letters and re-run the dictionary lookup.
+-- Also surfaces "Find in definition" (when a floating card is open) and
+-- "Search with preset" (when KOReader dictionary presets are configured),
+-- matching the conveniences in KOReader's default dictionary dialog.
 -- Leaving the dialog via Cancel keeps the current floating card open.
 function FloatingDictionary:showEditWordDialog(dict_self, word)
 	local initial_word = type(word) == "string" and U.trim(word) or ""
 	local dialog
+	local buttons = {
+		{
+			{
+				text = _("Cancel"),
+				id = "close",
+				callback = function()
+					UIManager:close(dialog)
+				end,
+			},
+			{
+				text = _("Search"),
+				is_enter_default = true,
+				callback = function()
+					local edited = U.trim(dialog:getInputText())
+					if edited == "" then
+						return
+					end
+					UIManager:close(dialog)
+					self:lookupSelectedWord(dict_self, edited)
+				end,
+			},
+		},
+	}
+
+	local extra_row = {}
+	local active_popup = self.current_popup
+	if active_popup and type(active_popup.searchInDefinition) == "function" then
+		table.insert(extra_row, {
+			text = _("Find in definition"),
+			callback = function()
+				local needle = U.trim(dialog:getInputText())
+				if needle == "" then
+					return
+				end
+				UIManager:close(dialog)
+				local found = active_popup:searchInDefinition(needle)
+				if not found then
+					local ok_im, InfoMessage = pcall(require, "ui/widget/infomessage")
+					if ok_im and InfoMessage then
+						UIManager:show(InfoMessage:new({
+							text = T(_("No matches for '%1' were found."), needle),
+							timeout = 2,
+						}))
+					end
+				end
+			end,
+		})
+	end
+
+	local rd = dict_self or (self.ui and self.ui.dictionary)
+	local preset_names
+	if rd and rd.preset_obj and type(rd.buildPreset) == "function" and type(rd.loadPreset) == "function" then
+		local ok_p, Presets = pcall(require, "ui/presets")
+		if ok_p and Presets and type(Presets.getPresets) == "function" then
+			local ok_names, names = pcall(Presets.getPresets, rd.preset_obj)
+			if ok_names and type(names) == "table" and #names > 0 then
+				preset_names = names
+			end
+		end
+	end
+
+	if preset_names then
+		table.insert(extra_row, {
+			text = _("Search with preset"),
+			callback = function()
+				local edited = U.trim(dialog:getInputText())
+				if edited == "" then
+					return
+				end
+				local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+				if not ok_bd or not ButtonDialog then
+					return
+				end
+				local current_dict_state = rd:buildPreset()
+				local button_dialog
+				local dialog_buttons = {}
+				for _, preset_name in ipairs(preset_names) do
+					table.insert(dialog_buttons, {
+						{
+							align = "left",
+							text = preset_name,
+							callback = function()
+								local preset = rd.preset_obj and rd.preset_obj.presets and rd.preset_obj.presets[preset_name]
+								if preset then
+									rd:loadPreset(preset, true)
+								end
+								UIManager:close(button_dialog)
+								UIManager:close(dialog)
+								local function restorePreset()
+									if current_dict_state then
+										pcall(rd.loadPreset, rd, current_dict_state, true)
+									end
+								end
+								if self.ui and self.ui.handleEvent then
+									self.ui:handleEvent(Event:new("LookupWord", edited, true, nil, nil, nil, restorePreset))
+								else
+									self:lookupSelectedWord(rd, edited)
+									restorePreset()
+								end
+							end,
+						},
+					})
+				end
+				button_dialog = ButtonDialog:new({
+					buttons = dialog_buttons,
+					shrink_unneeded_width = true,
+				})
+				if dialog.onCloseKeyboard then
+					dialog:onCloseKeyboard()
+				end
+				UIManager:show(button_dialog)
+			end,
+		})
+	end
+
+	if #extra_row > 0 then
+		table.insert(buttons, extra_row)
+	end
+
 	dialog = InputDialog:new({
 		title = _("Edit word"),
 		input = initial_word,
 		input_hint = _("Enter word to look up"),
-		buttons = {
-			{
-				{
-					text = _("Cancel"),
-					id = "close",
-					callback = function()
-						UIManager:close(dialog)
-					end,
-				},
-				{
-					text = _("Search"),
-					is_enter_default = true,
-					callback = function()
-						local edited = U.trim(dialog:getInputText())
-						if edited == "" then
-							return
-						end
-						UIManager:close(dialog)
-						self:lookupSelectedWord(dict_self, edited)
-					end,
-				},
-			},
-		},
+		buttons = buttons,
 	})
 	UIManager:show(dialog)
 	if dialog.onShowKeyboard then

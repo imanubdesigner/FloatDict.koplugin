@@ -361,6 +361,11 @@ function FloatingActionMenu:init()
 
 	local target_x, target_y
 	if sel_left and sel_right and sel_top and sel_bottom then
+		local function overlapsSelection(y)
+			local card_top, card_bottom = y, y + card_h
+			return card_top < sel_bottom and card_bottom > sel_top
+		end
+
 		-- Hugging gap between the card and the selection -- small on
 		-- purpose, so the card reads as pointing at the selection rather
 		-- than floating independently of it.
@@ -371,8 +376,9 @@ function FloatingActionMenu:init()
 
 		-- Positioning priority (see feature request #4):
 		--   1. Opposite side from the dictionary (the normal case).
-		--   2. Same side as the dictionary, or stacked flush above/below the
-		--      dictionary card without overlapping it, closest to selection.
+		--   2. Same side as the dictionary, flush against the dictionary card,
+		--      or screen top/bottom edge without overlapping EITHER the
+		--      dictionary card OR the selected word, closest to selection.
 		--   3. Overlap the selection itself, but stay fully on screen.
 		--   4. Centered on the selection, as an absolute last resort.
 		local top_candidate = sel_top - gap - card_h
@@ -387,11 +393,13 @@ function FloatingActionMenu:init()
 			-- Tier 1, anchored bottom.
 			target_y = bottom_candidate
 		else
-			-- Tier 2: try the opposite candidate plus both edges flush
-			-- against the dictionary card, keeping the valid non-overlapping
-			-- position closest to the selected text.
+			-- Tier 2: try the opposite candidate, both edges flush against the
+			-- dictionary card, and screen margins, keeping the valid position
+			-- closest to the selected text that overlaps neither card nor word.
 			local candidates = {
 				self.anchor_top and bottom_candidate or top_candidate,
+				screen_margin,
+				screen_height - screen_margin - card_h,
 			}
 			if dict_top and dict_bottom then
 				table.insert(candidates, dict_top - gap - card_h)
@@ -403,7 +411,8 @@ function FloatingActionMenu:init()
 			for _, cand in ipairs(candidates) do
 				if cand >= screen_margin
 					and (cand + card_h) <= (screen_height - screen_margin)
-					and not overlapsDict(cand) then
+					and not overlapsDict(cand)
+					and not overlapsSelection(cand) then
 					local dist = math.abs((cand + card_h / 2) - sel_mid)
 					if not best_dist or dist < best_dist then
 						best_y = cand

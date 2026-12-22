@@ -1,0 +1,460 @@
+--[[--
+Regression tests for u/uanitasuanitatum feedback fixes:
+  1. External plugin / Anki compatibility: fake_popup exposes definition,
+     is_html, displayword, highlight (ui.highlight fallback), lazy shw_widget /
+     definition_widget, and runs callback BEFORE closeAllCards(false).
+  2. Delayed highlight clear on close using KOReader's DELAY_CLEAR_HIGHLIGHT_S
+     and highlight:getClearId().
+  3. FloatingActionMenu avoids overlapping BOTH the dictionary card AND the
+     selected word when non-overlapping space exists on screen.
+  4. Edit word dialog exposes "Find in definition" and "Search with preset"
+     (temporarily loads preset and restores original state after lookup).
+  5. PreviewButton wires hold_callback and FloatingDictionaryPopup supports
+     searchInDefinition().
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+local scheduled = {}
+local shown_widgets = {}
+local closed_widgets = {}
+local dirty_calls = 0
+
+package.loaded["ui/uimanager"] = {
+    _window_stack = {},
+    show = function(_, w) table.insert(shown_widgets, w) end,
+    close = function(_, w) table.insert(closed_widgets, w) end,
+    scheduleIn = function(_, delay, fn)
+        table.insert(scheduled, { delay = delay, fn = fn })
+    end,
+    setDirty = function() dirty_calls = dirty_calls + 1 end,
+}
+
+package.loaded["device"] = {
+    screen = {
+        scaleBySize = function(_, n) return n end,
+        getWidth = function() return 800 end,
+        getHeight = function() return 1000 end,
+    },
+    isTouchDevice = function() return true end,
+    hasKeys = function() return false end,
+}
+
+local InputContainer = {}
+function InputContainer:extend(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+function InputContainer:new(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    if o.init then
+        o:init()
+    end
+    return o
+end
+package.loaded["ui/widget/container/inputcontainer"] = InputContainer
+package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/size"] = {
+    padding = { button = 4, default = 6, small = 4, large = 10 },
+    border = { window = 2, default = 1 },
+    line = { thin = 1 },
+    margin = { default = 10 },
+}
+package.loaded["ui/widget/notification"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/scrollhtmlwidget"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/scrolltextwidget"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/container/movablecontainer"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/container/leftcontainer"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/container/rightcontainer"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/container/topcontainer"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/container/bottomcontainer"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/overlapgroup"] = { new = function(_, o) return o or {} end }
+
+local noop = function() end
+local proxy_mt = { __index = function() return noop end }
+table.insert(package.loaders, function()
+    return function() return setmetatable({}, proxy_mt) end
+end)
+package.loaded["ffi/blitbuffer"] = {
+    COLOR_WHITE = 0,
+    COLOR_BLACK = 1,
+    COLOR_GRAY = 2,
+    COLOR_LIGHT_GRAY = 3,
+    Color8 = function(v) return v end,
+}
+package.loaded["ui/font"] = { getFace = function() return {} end }
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 40, h = 20 } end
+        o.free = function() end
+        return o
+    end,
+}
+package.loaded["ui/widget/iconwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 24, h = 24 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/container/centercontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return o.dimen or { w = 48, h = 48 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/container/framecontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        local w = (o[1] and o[1].getSize and o[1]:getSize().w) or 200
+        local h = (o[1] and o[1].getSize and o[1]:getSize().h) or 60
+        o.dimen = { x = 0, y = 0, w = w, h = h }
+        o.getSize = function() return { w = w, h = h } end
+        return o
+    end,
+}
+package.loaded["ui/widget/horizontalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 200, h = 60 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/verticalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 200, h = 60 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/horizontalspan"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/verticalspan"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/linewidget"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/event"] = {
+    new = function(_, name, ...)
+        return { name = name, args = { ... } }
+    end,
+}
+package.loaded["ffi/util"] = {
+    template = function(fmt, ...)
+        local args = { ... }
+        return (fmt:gsub("%%(%d)", function(i) return tostring(args[tonumber(i)] or "") end))
+    end,
+}
+package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+package.loaded["util"] = {}
+
+local last_input_dialog = nil
+package.loaded["ui/widget/inputdialog"] = {
+    new = function(_, opts)
+        local text = opts.input or ""
+        local dlg = {
+            title = opts.title,
+            input = opts.input,
+            buttons = opts.buttons,
+            setInputText = function(_, v) text = v end,
+            getInputText = function() return text end,
+            onShowKeyboard = function() end,
+            onCloseKeyboard = function() end,
+        }
+        last_input_dialog = dlg
+        return dlg
+    end,
+}
+
+local last_button_dialog = nil
+package.loaded["ui/widget/buttondialog"] = {
+    new = function(_, opts)
+        last_button_dialog = opts
+        return opts
+    end,
+}
+
+local last_info_message = nil
+package.loaded["ui/widget/infomessage"] = {
+    new = function(_, opts)
+        last_info_message = opts
+        return opts
+    end,
+}
+
+local mock_presets = { "English", "Japanese" }
+package.loaded["ui/presets"] = {
+    getPresets = function() return mock_presets end,
+}
+
+local settings = {}
+G_reader_settings = {
+    readSetting = function(_, k) return settings[k] end,
+    saveSetting = function(_, k, v) settings[k] = v end,
+    nilOrTrue = function(_, k) return settings[k] ~= false end,
+}
+G_defaults = {
+    readSetting = function(_, k)
+        if k == "DELAY_CLEAR_HIGHLIGHT_S" then
+            return 0.5
+        end
+        return nil
+    end,
+}
+
+local PLUGIN_DIR = T.plugin .. "/"
+package.loaded["floatingdictionary._require"] = function(name)
+    local key = "floatingdictionary." .. name
+    if package.loaded[key] == nil then
+        package.loaded[key] = assert(dofile(PLUGIN_DIR .. name .. ".lua"))
+    end
+    return package.loaded[key]
+end
+
+local ExternalPlugins = package.loaded["floatingdictionary._require"]("modules/external_plugins")
+local Actions = package.loaded["floatingdictionary._require"]("modules/actions")
+local ButtonWidgets = package.loaded["floatingdictionary._require"]("modules/button_widgets")
+local OverlayWidgets = package.loaded["floatingdictionary._require"]("modules/overlay_widgets")
+local Popup = package.loaded["floatingdictionary._require"]("modules/popup_widget")
+
+-- 1. External plugin / Anki compatibility
+do
+    local captured_popup = nil
+    local events = {}
+    local ui_highlight = { selected_text = { text = "ephemeral" } }
+    local fake_htmlwidget = { id = "live-shw" }
+
+    local Plugin = {}
+    Plugin.__index = Plugin
+    ExternalPlugins.attach(Plugin)
+    function Plugin:isShowExternalButtonsEnabled() return true end
+    function Plugin:isAssistantButtonId() return false end
+
+    local order = {}
+    local plugin = setmetatable({
+        ui = {
+            highlight = ui_highlight,
+            dictionary = {
+                _dict_buttons = {
+                    add_to_anki = {
+                        id = "add_to_anki",
+                        text = "Add to Anki",
+                        callback = function(dp)
+                            captured_popup = dp
+                            table.insert(order, "callback")
+                        end,
+                        hold_callback = function(dp)
+                            captured_popup = dp
+                            table.insert(order, "hold_callback")
+                        end,
+                    },
+                },
+            },
+            handleEvent = function(_, ev)
+                table.insert(events, ev)
+            end,
+        },
+        current_popup = { htmlwidget = fake_htmlwidget },
+        closeAllCards = function()
+            table.insert(order, "closeAllCards")
+        end,
+    }, Plugin)
+
+    local res = {
+        word = "ephemeral",
+        dict = "Oxford",
+        definition = "<p>Lasting for a very short time.</p>",
+        is_html = true,
+        dictionary_resource_directory = "/dicts/oxford/res",
+        images = { "img.png" },
+        ifo_lang = { lang_in = "en", lang_out = "en" },
+    }
+    local discovered = plugin:discoverExternalButtons({}, "ephemeral", res, 1, { res }, {}, nil)
+    T.check(#discovered == 1 and discovered[1].id == "add_to_anki",
+        "Anki button discovered via _dict_buttons")
+
+    plugin:runExternalButtonCallback({}, discovered[1], false)
+    T.check(order[1] == "callback" and order[2] == "closeAllCards",
+        "external callback runs BEFORE closeAllCards(false)")
+    T.check(captured_popup ~= nil, "callback received fake_popup")
+    T.check(captured_popup.definition == res.definition, "fake_popup exposes definition")
+    T.check(captured_popup.is_html == true, "fake_popup exposes is_html")
+    T.check(captured_popup.displayword == "ephemeral", "fake_popup exposes displayword")
+    T.check(captured_popup.highlight == ui_highlight, "fake_popup falls back to ui.highlight")
+    T.check(captured_popup.shw_widget == fake_htmlwidget, "fake_popup lazily exposes live shw_widget")
+    T.check(captured_popup.definition_widget and captured_popup.definition_widget[1] == fake_htmlwidget,
+        "fake_popup lazily exposes live definition_widget")
+    T.check(captured_popup.lang_in == "en" and captured_popup.lang_out == "en",
+        "fake_popup exposes lang_in and lang_out")
+
+    order = {}
+    plugin:runExternalButtonCallback({}, discovered[1], true)
+    T.check(order[1] == "hold_callback", "external hold_callback runs when is_hold is true")
+end
+
+-- 2. Delayed highlight clear on close
+do
+    scheduled = {}
+    local cleared_ids = {}
+    local clear_selection_calls = 0
+    local Plugin = {}
+    Plugin.__index = Plugin
+    Actions.attach(Plugin)
+
+    local plugin = setmetatable({
+        ui = {},
+        clearSelection = function() clear_selection_calls = clear_selection_calls + 1 end,
+    }, Plugin)
+
+    local hl = {
+        getClearId = function() return 42 end,
+        clear = function(_, id) table.insert(cleared_ids, id) end,
+    }
+    local dict_self = { highlight = hl }
+
+    plugin:scheduleClearOriginalHighlight(dict_self)
+    T.check(dict_self.highlight == nil, "dict_self.highlight detached immediately")
+    T.check(#cleared_ids == 0 and clear_selection_calls == 0,
+        "highlight is NOT cleared synchronously when DELAY_CLEAR_HIGHLIGHT_S > 0")
+    T.check(#scheduled == 1 and scheduled[1].delay == 0.5,
+        "highlight clear is scheduled with DELAY_CLEAR_HIGHLIGHT_S")
+
+    scheduled[1].fn()
+    T.check(#cleared_ids == 1 and cleared_ids[1] == 42,
+        "scheduled timer clears highlight with captured clear_id")
+end
+
+-- 3. FloatingActionMenu avoids overlapping BOTH dict card and selected word
+do
+    -- Screen height = 1000, dict card occupies y = 500..1000,
+    -- word sits at y = 435..465, small menu height = 60.
+    -- dict_top - gap - card_h = 500 - 8 - 60 = 432 -> overlaps word (435..465)!
+    -- top_candidate = 435 - 8 - 60 = 367 -> does NOT overlap word OR dict card!
+    local menu = OverlayWidgets.FloatingActionMenu:new({
+        buttons = { { text = "H", callback = function() end } },
+        boxes = { { x = 100, y = 435, w = 80, h = 30 } },
+        anchor_top = false, -- forces Tier 2 since bottom_candidate overlaps dict card
+        border_thickness = 1,
+        border_color = 1,
+        plugin = {
+            current_popup = { card_y = 500, height = 500 },
+            getPopupBorderThickness = function() return 1 end,
+            getPopupBorderColor = function() return 1 end,
+            getPopupFontSize = function() return 20 end,
+        },
+    })
+    local placed_y = menu[1][1].width
+    local menu_h = 60
+    T.check(placed_y + menu_h <= 435 or placed_y >= 465,
+        "small menu does NOT cover the looked-up word (y=" .. tostring(placed_y) .. ")")
+    T.check(placed_y + menu_h <= 500,
+        "small menu does NOT overlap the dictionary card")
+end
+
+-- 4. Edit word conveniences: Find in definition + Search with preset
+do
+    local Plugin = {}
+    Plugin.__index = Plugin
+    Actions.attach(Plugin)
+
+    local find_queries = {}
+    local find_result = true
+    local loaded_presets = {}
+    local lookup_events = {}
+
+    local rd = {
+        preset_obj = {
+            presets = {
+                English = { name = "English" },
+                Japanese = { name = "Japanese" },
+            },
+        },
+        buildPreset = function() return { name = "Original" } end,
+        loadPreset = function(_, p) table.insert(loaded_presets, p.name) end,
+    }
+
+    local plugin = setmetatable({
+        ui = {
+            dictionary = rd,
+            handleEvent = function(_, ev) table.insert(lookup_events, ev) end,
+        },
+        current_popup = {
+            searchInDefinition = function(_, q)
+                table.insert(find_queries, q)
+                return find_result
+            end,
+        },
+    }, Plugin)
+
+    last_input_dialog, last_button_dialog, last_info_message = nil, nil, nil
+    plugin:showEditWordDialog(rd, "apple")
+    T.check(last_input_dialog ~= nil and #last_input_dialog.buttons == 2,
+        "Edit word dialog adds extra row with Find in definition and Search with preset")
+    local find_btn = last_input_dialog.buttons[2][1]
+    local preset_btn = last_input_dialog.buttons[2][2]
+    T.check(find_btn.text == "Find in definition" and preset_btn.text == "Search with preset",
+        "extra row exposes both conveniences")
+
+    -- Find in definition (match)
+    last_input_dialog:setInputText("fruit")
+    find_btn.callback()
+    T.check(#find_queries == 1 and find_queries[1] == "fruit" and last_info_message == nil,
+        "Find in definition searches active popup without error toast on match")
+
+    -- Find in definition (no match)
+    find_result = false
+    last_input_dialog:setInputText("xyzzy")
+    find_btn.callback()
+    T.check(last_info_message ~= nil, "Find in definition shows InfoMessage when not found")
+
+    -- Search with preset
+    last_input_dialog:setInputText("ringo")
+    preset_btn.callback()
+    T.check(last_button_dialog ~= nil and #last_button_dialog.buttons == 2,
+        "Search with preset opens ButtonDialog listing presets")
+    -- Pick Japanese preset (row 2)
+    last_button_dialog.buttons[2][1].callback()
+    T.check(loaded_presets[1] == "Japanese", "selected preset is loaded before lookup")
+    T.check(#lookup_events == 1 and lookup_events[1].name == "LookupWord"
+        and lookup_events[1].args[1] == "ringo",
+        "LookupWord event dispatched with edited text")
+    -- Invoke completion callback (arg 6) to verify original preset restores
+    lookup_events[1].args[6]()
+    T.check(loaded_presets[2] == "Original", "original preset restored after lookup finishes")
+end
+
+-- 5. PreviewButton hold_callback + Popup:searchInDefinition
+do
+    local tapped, held = 0, 0
+    local btn = ButtonWidgets.PreviewButton:new({
+        text = "P",
+        callback = function() tapped = tapped + 1 end,
+        hold_callback = function() held = held + 1 end,
+    })
+    T.check(btn.ges_events.HoldSelectButton ~= nil, "PreviewButton registers HoldSelectButton when hold_callback set")
+    btn:onTapSelectButton()
+    btn:onHoldSelectButton()
+    T.check(tapped == 1 and held == 1, "PreviewButton dispatches tap and hold independently")
+
+    local updated_scroll = 0
+    dirty_calls = 0
+    local fake_popup = setmetatable({
+        htmlwidget = {
+            dimen = { w = 100, h = 100 },
+            htmlbox_widget = {
+                findText = function(_, q) return q == "hit" end,
+            },
+            _updateScrollBar = function() updated_scroll = updated_scroll + 1 end,
+        },
+    }, { __index = Popup })
+    T.check(fake_popup:searchInDefinition("hit") == true and updated_scroll == 1 and dirty_calls == 1,
+        "Popup:searchInDefinition highlights match and refreshes scrollbar")
+    T.check(fake_popup:searchInDefinition("miss") == false,
+        "Popup:searchInDefinition returns false when no match")
+end
+
+T.finish("test_dict_compat_and_nav")

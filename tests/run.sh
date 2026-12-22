@@ -18,7 +18,7 @@ if [ ! -f "$PLUGIN/main.lua" ]; then
     exit 1
 fi
 
-for name in dictzip stardict engine wordreview presets edit_word l10n; do
+for name in dictzip stardict engine wordreview presets edit_word dict_compat_and_nav l10n; do
     echo "=== test_${name}"
     "$LUA" "test_${name}.lua"
 done
