@@ -358,8 +358,12 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 	local function finish()
 		owner.selection_snapshot = nil
 		pcall(function()
-			owner:clearOriginalHighlight(dict_self)
-			owner:clearSelection()
+			if type(owner.scheduleClearOriginalHighlight) == "function" then
+				owner:scheduleClearOriginalHighlight(dict_self)
+			else
+				owner:clearOriginalHighlight(dict_self)
+				owner:clearSelection()
+			end
 		end)
 	end
 
@@ -386,7 +390,24 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 					end
 					pending = pending - 1
 					if pending == 0 then
-						finish()
+						-- Re-check shortly in case a temporary loading popup
+						-- (e.g. WordReference's Trapper message) was just
+						-- replaced by the plugin's actual result window.
+						UIManager:scheduleIn(0.2, function()
+							local replacement_found = false
+							for _, entry in ipairs(UIManager._window_stack or {}) do
+								local next_w = entry.widget
+								if next_w and not before[next_w] and not next_w._floatingdictionary_watch then
+									replacement_found = true
+									break
+								end
+							end
+							if replacement_found then
+								poll()
+							else
+								finish()
+							end
+						end)
 					end
 					return result
 				end

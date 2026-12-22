@@ -305,6 +305,32 @@ do
     order = {}
     plugin:runExternalButtonCallback({}, discovered[1], true)
     T.check(order[1] == "hold_callback", "external hold_callback runs when is_hold is true")
+
+    -- Verify armExternalHighlightCleanup keeps highlight alive when a loading
+    -- popup is replaced by the plugin's actual result dialog (e.g. WordReference).
+    scheduled = {}
+    local cleared_count = 0
+    plugin.scheduleClearOriginalHighlight = function() cleared_count = cleared_count + 1 end
+    local loading_w = { onCloseWidget = function() end }
+    local result_w = { onCloseWidget = function() end }
+    local win_stack = package.loaded["ui/uimanager"]._window_stack
+    win_stack[1] = { widget = loading_w }
+    plugin:armExternalHighlightCleanup({}, {})
+    -- First poll discovers loading_w
+    local first_poll = table.remove(scheduled, 1)
+    first_poll.fn()
+    -- WordReference closes loading_w and shows result_w
+    win_stack[1] = { widget = result_w }
+    loading_w:onCloseWidget()
+    local recheck = table.remove(scheduled, 1)
+    recheck.fn()
+    T.check(cleared_count == 0, "highlight stays active when loading popup is replaced by result window")
+    -- Closing result_w with no replacement triggers delayed cleanup
+    win_stack[1] = nil
+    result_w:onCloseWidget()
+    local final_recheck = table.remove(scheduled, 1)
+    final_recheck.fn()
+    T.check(cleared_count == 1, "highlight clears after the final external plugin window closes")
 end
 
 -- 2. Delayed highlight clear on close
