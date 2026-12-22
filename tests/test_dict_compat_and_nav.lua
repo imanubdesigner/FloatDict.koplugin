@@ -290,6 +290,11 @@ do
         "fake_popup lazily exposes live definition_widget")
     T.check(captured_popup.lang_in == "en" and captured_popup.lang_out == "en",
         "fake_popup exposes lang_in and lang_out")
+    T.check(type(captured_popup.handleEvent) == "function"
+        and captured_popup:handleEvent("CloseWidget") == false,
+        "fake_popup implements handleEvent so UIManager:close(dict_popup) never crashes")
+    T.check(type(captured_popup.onCloseWidget) == "function",
+        "fake_popup implements onCloseWidget")
 
     order = {}
     plugin:runExternalButtonCallback({}, discovered[1], true)

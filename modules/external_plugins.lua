@@ -479,12 +479,15 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 
 		button_table = fake_button_table,
 
-		-- Dummy close/highlight methods, mirroring the no-op button_table
-		-- stand-in above: some plugin callbacks poke at the popup's own
-		-- close/onClose/closeWidget/clearDictionaryHighlight after acting.
+		-- Dummy close/highlight/event methods, mirroring the no-op button_table
+		-- stand-in above: plugins commonly call UIManager:close(dict_popup)
+		-- (which invokes widget:handleEvent("FlushSettings") and "CloseWidget")
+		-- or poke at close/onClose/closeWidget/clearDictionaryHighlight.
+		handleEvent = function() return false end,
 		close = function() end,
 		onClose = function() end,
 		closeWidget = function() end,
+		onCloseWidget = function() end,
 		clearDictionaryHighlight = function() end,
 	}, {
 		-- Resolve live htmlwidget lazily so plugins inspecting shw_widget or
