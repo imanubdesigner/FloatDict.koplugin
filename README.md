@@ -57,7 +57,7 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 
 - **Floating card** instead of the full-screen dictionary window, in four popup styles.
 - **Cascade lookups:** tap any word inside a definition (including Word Review definitions) to open a new card, with a breadcrumb trail back through the chain.
-- **Multiple results and nearby words:** browse every matching dictionary with a `1/3` counter and previous/next arrows, choose which dictionary is searched first, and step to adjacent dictionary headwords (**Previous word** / **Next word**, via FastDict).
+- **Multiple results and nearby words:** browse every matching dictionary with a `1/3` counter and previous/next arrows, follow KOReader's dictionary presets and profiles by default (or set a custom order), and step to adjacent dictionary headwords (**Previous word** / **Next word**, via FastDict).
 - **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with automatic fallback to `sdcv`.
 - **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Edit word, Previous/Next word). Choose icons from a visual SVG picker modal or use letters, in Classic, Kobo and Kobo Compact.
 - **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants) and manage them alongside your own.
@@ -204,7 +204,7 @@ Floating Dictionary
 
 ### Word Review
 
-Use **Save for review** from the card or the small selection menu. Saved words are tied to the book they came from, and a review card can appear when you open a book (mastered words are never picked). The destination is configurable:
+Use **Save for review** from the card or the small selection menu. Saved words are tied to the book they came from, and a review card appears when you open or resume a book (defaults to **Only saved words**, so books with no saved words show no popup, and mastered words are never picked). The destination is configurable:
 
 | Destination          | Behavior                                    |
 | -------------------- | ------------------------------------------- |
@@ -241,7 +241,7 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 
 **Dictionary**
 
-- **Dictionary Order:** select a dictionary, then *Move up* / *Move down*; the top one is searched first.
+- **Dictionary Order:** respects KOReader's dictionary presets, profiles and per-book order by default. Select a dictionary and use *Move up* / *Move down* to override the order, or *Reset to default* to return to KOReader's order.
 - **Fast Lookups (FastDict):** on/off. See [Acknowledgements](#acknowledgements).
 
 **Context menu**
@@ -285,7 +285,7 @@ Word Review keeps a per-book history file named `wordreview_history.lua`.
 **6.3.0**
 
 - *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker modal for button icons; optional **Edit word** action (off by default) to edit the looked-up word and re-run the lookup; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions; Italian translation (`l10n/it.po`) and complete translations across all catalogs.
-- *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges; built-in Vocabulary Builder detection now checks `ui.vocabbuilder` (enabling the **Save destination** menu and word mirroring).
+- *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges; built-in Vocabulary Builder detection now checks `ui.vocabbuilder` (enabling the **Save destination** menu and word mirroring); dictionary lookups now respect KOReader dictionary presets, profiles and per-book order by default (with **Reset to default** in Dictionary Order); Word Review and FastDict nearby-word lookups stay scoped to active dictionaries; Word Review now defaults its word source to **Only saved words** (preventing unwanted popups or startup scans on books without saved words).
 
 **6.2.5: first FloatDict release**
 
