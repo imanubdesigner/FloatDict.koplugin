@@ -59,7 +59,7 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 - **Cascade lookups:** tap any word inside a definition (including Word Review definitions) to open a new card, with a breadcrumb trail back through the chain.
 - **Multiple results and nearby words:** browse every matching dictionary with a `1/3` counter and previous/next arrows, choose which dictionary is searched first, and step to adjacent dictionary headwords (**Previous word** / **Next word**, via FastDict).
 - **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with automatic fallback to `sdcv`.
-- **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Previous/Next word). Choose icons from a visual SVG picker modal or use letters, in Classic, Kobo and Kobo Compact.
+- **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Edit word, Previous/Next word). Choose icons from a visual SVG picker modal or use letters, in Classic, Kobo and Kobo Compact.
 - **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants) and manage them alongside your own.
 - **Small selection menu:** up to five configurable actions when selecting text, placed automatically to avoid overlapping the dictionary card.
 - **Smart Highlight:** turn any 2+ word selection into an instant highlight (off by default).
@@ -183,6 +183,7 @@ The suite covers the FastDict modules (`dictzip`, `stardict`, `engine`), Word Re
 | Tap a word inside a definition | Opens a cascade card (also works inside Word Review definitions); use the breadcrumb to go back.        |
 | Previous / next arrows         | Move between results from different dictionaries (`1/3`).                                               |
 | Previous / next word buttons   | Step to adjacent headwords in the active dictionary (via FastDict; enable in button settings).          |
+| Edit word button               | Edit the looked-up word (e.g. remove accents or diacritics) and re-run the lookup (enable in button settings). |
 | Action button                  | Highlight, Wikipedia, Translate, Fulltext search, Save for review, or third-party plugin actions.       |
 
 ### Menu paths
@@ -245,7 +246,7 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 
 **Context menu**
 
-- **Buttons Shown in Preview:** show/hide, reorder, rename (empty text restores the default label) and re-icon buttons through the visual SVG icon picker modal. Optional **Previous word** and **Next word** buttons (off by default) step through adjacent FastDict entries. Icons are the `.svg` files in `floatingdictionary-images/` (pencil, translate, bookmark, highlighter, Wikipedia, magnifier, arrows and more); drop your own black 40×40 SVG there and it shows up in the picker without a restart.
+- **Buttons Shown in Preview:** show/hide, reorder, rename (empty text restores the default label) and re-icon buttons through the visual SVG icon picker modal. Optional **Edit word** (off by default) opens a pre-filled input dialog to tweak the looked-up word and re-run the lookup without closing the card on cancel. Optional **Previous word** and **Next word** buttons (off by default) step through adjacent FastDict entries. Icons are the `.svg` files in `floatingdictionary-images/` (pencil, translate, bookmark, highlighter, Wikipedia, magnifier, arrows and more); drop your own black 40×40 SVG there and it shows up in the picker without a restart.
 - **Enable Small Menu / Small Menu Buttons:** up to five buttons, including *Add Note* and third-party buttons, each with its own text.
 - **Other Plugins:** master switch plus per-button *Move up/down*, *Hide/Show*, *Button text*, *Button icon*. When activated, the card closes, the other plugin runs, and the original highlight clears when its window closes.
 - **Smart Highlight:** 2+ word selections become instant highlights; single words are unaffected. Off by default.
@@ -283,7 +284,7 @@ Word Review keeps a per-book history file named `wordreview_history.lua`.
 
 **6.3.0**
 
-- *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker modal for button icons; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions; Italian translation (`l10n/it.po`) and complete translations across all catalogs.
+- *Added:* **Kobo Compact** popup style with header buttons beside the headword; visual SVG icon picker modal for button icons; optional **Edit word** action (off by default) to edit the looked-up word and re-run the lookup; nearby dictionary word browsing (**Previous word** / **Next word** buttons via FastDict); cascade lookups from Word Review definitions; Italian translation (`l10n/it.po`) and complete translations across all catalogs.
 - *Fixed:* Highlight styles submenu now reliably captures and opens; small selection menu avoids overlapping the dictionary card near screen edges; built-in Vocabulary Builder detection now checks `ui.vocabbuilder` (enabling the **Save destination** menu and word mirroring).
 
 **6.2.5: first FloatDict release**
