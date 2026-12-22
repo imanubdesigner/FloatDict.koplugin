@@ -1336,7 +1336,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	local current_icon = self:getActionCustomIcon(action_id)
 	local active_dir = self:getCustomIconsDir()
 	if current_icon then
-		local icon_dir = normalizeDirPath(current_icon:match("^(.*)/[^/]+$"))
+		local icon_dir = resolveRealDir(current_icon:match("^(.*)/[^/]+$"))
 		if icon_dir then
 			local attr = lfs.attributes(icon_dir)
 			if attr and attr.mode == "directory" then
