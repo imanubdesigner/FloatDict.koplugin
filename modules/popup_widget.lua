@@ -1205,7 +1205,8 @@ function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body
 		dialog = self.dialog,
 		highlight_text_selection = true,
 		html_link_tapped_callback = open_results and function(link)
-			if link == "floatdict://dicts" then
+			local uri = type(link) == "table" and link.uri or link
+			if uri == "floatdict://dicts" then
 				open_results()
 			end
 		end or nil,
@@ -1228,7 +1229,7 @@ function FloatingDictionaryPopup:searchInDefinition(text)
 	if type(htmlwidget._updateScrollBar) == "function" then
 		pcall(htmlwidget._updateScrollBar, htmlwidget)
 	end
-	UIManager:setDirty(htmlwidget, function()
+	UIManager:setDirty(self, function()
 		return "partial", htmlwidget.dimen
 	end)
 	return true

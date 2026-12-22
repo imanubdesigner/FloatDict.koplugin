@@ -20,6 +20,7 @@ local scheduled = {}
 local shown_widgets = {}
 local closed_widgets = {}
 local dirty_calls = 0
+local last_dirty_widget = nil
 
 package.loaded["ui/uimanager"] = {
     _window_stack = {},
@@ -28,7 +29,10 @@ package.loaded["ui/uimanager"] = {
     scheduleIn = function(_, delay, fn)
         table.insert(scheduled, { delay = delay, fn = fn })
     end,
-    setDirty = function() dirty_calls = dirty_calls + 1 end,
+    setDirty = function(_, w)
+        dirty_calls = dirty_calls + 1
+        last_dirty_widget = w
+    end,
 }
 
 package.loaded["device"] = {
@@ -295,6 +299,8 @@ do
         "fake_popup implements handleEvent so UIManager:close(dict_popup) never crashes")
     T.check(type(captured_popup.onCloseWidget) == "function",
         "fake_popup implements onCloseWidget")
+    T.check(captured_popup.is_wiki_fullpage == false,
+        "fake_popup sets is_wiki_fullpage = false")
 
     order = {}
     plugin:runExternalButtonCallback({}, discovered[1], true)
@@ -447,6 +453,7 @@ do
 
     local updated_scroll = 0
     dirty_calls = 0
+    last_dirty_widget = nil
     local fake_popup = setmetatable({
         htmlwidget = {
             dimen = { w = 100, h = 100 },
@@ -456,10 +463,30 @@ do
             _updateScrollBar = function() updated_scroll = updated_scroll + 1 end,
         },
     }, { __index = Popup })
-    T.check(fake_popup:searchInDefinition("hit") == true and updated_scroll == 1 and dirty_calls == 1,
-        "Popup:searchInDefinition highlights match and refreshes scrollbar")
+    T.check(fake_popup:searchInDefinition("hit") == true and updated_scroll == 1 and dirty_calls == 1
+        and last_dirty_widget == fake_popup,
+        "Popup:searchInDefinition highlights match, refreshes scrollbar, and dirties popup window")
     T.check(fake_popup:searchInDefinition("miss") == false,
         "Popup:searchInDefinition returns false when no match")
+
+    -- Verify makeHtmlWidget handles KOReader's table link format ({ uri = ... })
+    local captured_shw_opts = nil
+    local orig_shw = package.loaded["ui/widget/scrollhtmlwidget"]
+    orig_shw.new = function(_, o)
+        captured_shw_opts = o
+        return o
+    end
+    local menu_opened = 0
+    local link_popup = setmetatable({
+        open_results_menu_callback = function() menu_opened = menu_opened + 1 end,
+    }, { __index = Popup })
+    link_popup:makeHtmlWidget(300, 200, "<p>test</p>")
+    T.check(captured_shw_opts and type(captured_shw_opts.html_link_tapped_callback) == "function",
+        "makeHtmlWidget wires html_link_tapped_callback when open_results_menu_callback set")
+    captured_shw_opts.html_link_tapped_callback({ uri = "floatdict://dicts" })
+    T.check(menu_opened == 1, "html_link_tapped_callback handles { uri = ... } table from HtmlBoxWidget")
+    captured_shw_opts.html_link_tapped_callback({ uri = "http://other" })
+    T.check(menu_opened == 1, "unrelated link URIs do not open dictionary menu")
 end
 
 T.finish("test_dict_compat_and_nav")

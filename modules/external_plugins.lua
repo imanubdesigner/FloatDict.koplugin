@@ -470,6 +470,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		word_boxes = boxes,
 		selected_link = link,
 		is_wiki = false,
+		is_wiki_fullpage = false,
 
 		dict_index = result_index or 1,
 		dictionary = result.dict,
