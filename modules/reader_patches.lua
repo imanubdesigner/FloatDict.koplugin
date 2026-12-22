@@ -127,6 +127,7 @@ function FloatingDictionary:patchDictionary()
 		end
 
 		if not plugin.enabled or plugin.opening_original_popup then
+			plugin.pending_cascade_step = false
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
 
@@ -135,6 +136,7 @@ function FloatingDictionary:patchDictionary()
 		-- fall back to KOReader's normal handling (which will show its own
 		-- "not found" message or a suggestion list, as appropriate).
 		if not results or not results[1] then
+			plugin.pending_cascade_step = false
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
 
@@ -144,6 +146,7 @@ function FloatingDictionary:patchDictionary()
 		-- below), never automatically here on every real lookup.
 
 		if plugin.native_dict_popup_active then
+			plugin.pending_cascade_step = false
 			local wrapped_close_callback = plugin:beginNativeDictionaryPopup(dict_close_callback)
 			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
 		end

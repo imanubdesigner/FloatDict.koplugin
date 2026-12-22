@@ -1233,6 +1233,13 @@ function FloatingDictionaryPopup:onActionButton(action_index)
 		return true
 	end
 
+	if entry.keep_open then
+		if entry.callback then
+			return entry.callback()
+		end
+		return true
+	end
+
 	UIManager:close(self)
 	if entry.callback then
 		return entry.callback()
