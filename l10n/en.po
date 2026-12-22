@@ -744,3 +744,33 @@ msgstr "Edit word"
 
 msgid "Enter word to look up"
 msgstr "Enter word to look up"
+
+msgid "Folder: %1"
+msgstr "Folder: %1"
+
+msgid "Default"
+msgstr "Default"
+
+msgid "Browse"
+msgstr "Browse"
+
+msgid "No icon files found in %1"
+msgstr "No icon files found in %1"
+
+msgid "Search icons"
+msgstr "Search icons"
+
+msgid "Filter by filename"
+msgstr "Filter by filename"
+
+msgid "Clear"
+msgstr "Clear"
+
+msgid "Filter: %1 (%2)"
+msgstr "Filter: %1 (%2)"
+
+msgid "No matching icons for \"%1\""
+msgstr "No matching icons for \"%1\""
+
+msgid "Go to page"
+msgstr "Go to page"

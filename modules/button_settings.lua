@@ -583,53 +583,170 @@ function FloatingDictionary:getActionButtonLabel(action)
 	return U.getButtonInitial(action.short_label or action.label)
 end
 
--- Custom footer button SVG icons ---------------------------------------------
--- Lets the user pick a .svg file from floatingdictionary-images/ (a folder
--- living directly inside the plugin's own install directory, alongside
--- main.lua) to use as a button's icon instead of a text label. Selecting an
--- icon does not erase any custom text the user previously typed for that
--- button (see showActionCustomLabelDialog) -- it simply takes priority over
--- it while set (getActionIconSpec below), exactly the same relationship the
--- plugin's own bundled icons/ already had with text labels. Clearing the
--- icon (via "None (use text)") reveals that text label again unchanged.
-function FloatingDictionary:getCustomIconsDir()
+-- Custom footer button SVG/PNG icons -----------------------------------------
+-- Lets the user pick an .svg or .png file from floatingdictionary-images/ (the
+-- plugin's bundled folder) or any custom directory on disk (including hidden
+-- /.*** folders via PathChooser) to use as a button's icon instead of a text
+-- label. Selecting an icon does not erase any custom text the user previously
+-- typed for that button (see showActionCustomLabelDialog): it simply takes
+-- priority over it while set (getActionIconSpec below). Clearing the icon (via
+-- "None (use text)") reveals that text label again unchanged.
+local function normalizeDirPath(path)
+	if type(path) ~= "string" then
+		return nil
+	end
+	path = U.trim(path)
+	if path == "" then
+		return nil
+	end
+	while #path > 1 and path:sub(-1) == "/" do
+		path = path:sub(1, -2)
+	end
+	return path
+end
+
+local function isAbsolutePath(path)
+	return type(path) == "string"
+		and (path:sub(1, 1) == "/" or path:match("^%a:[/\\]") ~= nil)
+end
+
+local function isSupportedIconFilename(filename)
+	if type(filename) ~= "string" then
+		return false
+	end
+	local lower = filename:lower()
+	return lower:match("%.svg$") ~= nil or lower:match("%.png$") ~= nil
+end
+
+local function formatFolderLabel(dir, default_dir)
+	if not dir or dir == "" then
+		return _("Default")
+	end
+	if default_dir and dir == default_dir then
+		return _("Default")
+	end
+	local parent, leaf = dir:match("([^/]+)/([^/]+)$")
+	if parent and leaf then
+		if dir == "/" .. parent .. "/" .. leaf then
+			return dir
+		end
+		return ".../" .. parent .. "/" .. leaf
+	end
+	return dir
+end
+
+function FloatingDictionary:getDefaultCustomIconsDir()
 	if not self.path or self.path == "" then
 		return nil
 	end
-	return self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME
+	return normalizeDirPath(self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
 end
 
--- Scans floatingdictionary-images/ for .svg files and returns their plain
--- filenames (no path, no extension needed by the user), sorted
--- alphabetically, so the picker menu below never requires typing a
--- filename or path by hand. Missing/unreadable directory simply yields an
--- empty list rather than erroring.
-function FloatingDictionary:getAvailableCustomIcons()
-	local dir = self:getCustomIconsDir()
-	local names = {}
+function FloatingDictionary:getCustomIconsDirOverride()
+	local saved = normalizeDirPath(G_reader_settings:readSetting(C.SETTING_CUSTOM_ICONS_DIR))
+	if not saved then
+		return nil
+	end
+	local attr = lfs.attributes(saved)
+	if not attr or attr.mode ~= "directory" then
+		return nil
+	end
+	return saved
+end
+
+function FloatingDictionary:setCustomIconsDirOverride(dir)
+	local normalized = normalizeDirPath(dir)
+	local default_dir = self:getDefaultCustomIconsDir()
+	if not normalized or (default_dir and normalized == default_dir) then
+		G_reader_settings:saveSetting(C.SETTING_CUSTOM_ICONS_DIR, nil)
+	else
+		G_reader_settings:saveSetting(C.SETTING_CUSTOM_ICONS_DIR, normalized)
+	end
+end
+
+function FloatingDictionary:getCustomIconsDir()
+	return self:getCustomIconsDirOverride() or self:getDefaultCustomIconsDir()
+end
+
+-- Scans `dir` (defaulting to the currently selected custom icons folder) for
+-- .svg/.png files and returns their plain filenames sorted alphabetically.
+-- Uses single-field lfs.attributes(..., "mode") and pre-lowercased sort keys
+-- so large icon packs (thousands of files on e-reader flash) stay fast.
+-- Missing/unreadable directory yields an empty list rather than erroring.
+function FloatingDictionary:getAvailableCustomIcons(dir)
+	dir = normalizeDirPath(dir) or self:getCustomIconsDir()
+	local entries = {}
 	if not dir then
-		return names
+		return entries
 	end
 
 	local ok, iter, dir_obj = pcall(lfs.dir, dir)
 	if not ok then
-		return names
+		return entries
 	end
 
+	local default_dir = self:getDefaultCustomIconsDir()
+	local is_default_dir = default_dir ~= nil and dir == default_dir
+
 	for entry in iter, dir_obj do
-		if entry ~= "." and entry ~= ".." and entry:lower() ~= "logo.svg" and entry:lower() ~= "logo.png" then
-			local fullpath = dir .. "/" .. entry
-			local attr = lfs.attributes(fullpath)
-			if attr and attr.mode == "file" and entry:lower():match("%.svg$") then
-				table.insert(names, entry)
+		if entry ~= "." and entry ~= ".." then
+			local lower = entry:lower()
+			local skip_about_logo = is_default_dir and (lower == "logo.svg" or lower == "logo.png")
+			if not skip_about_logo and isSupportedIconFilename(entry) then
+				if lfs.attributes(dir .. "/" .. entry, "mode") == "file" then
+					table.insert(entries, { name = entry, key = lower })
+				end
 			end
 		end
 	end
 
-	table.sort(names, function(a, b)
-		return a:lower() < b:lower()
+	table.sort(entries, function(a, b)
+		return a.key < b.key
 	end)
+
+	local names = {}
+	for i = 1, #entries do
+		names[i] = entries[i].name
+	end
 	return names
+end
+
+-- Case-insensitive multi-token plain substring filter for icon filenames.
+-- Splitting on whitespace lets queries like "arrow left" match "arrow-left.svg"
+-- or "left_arrow_2.svg" cleanly across large icon packs.
+function FloatingDictionary:filterCustomIconNames(icons, query)
+	if type(icons) ~= "table" then
+		return {}
+	end
+	local trimmed = U.trim(query)
+	if trimmed == "" then
+		return icons
+	end
+
+	local tokens = {}
+	for token in trimmed:lower():gmatch("%S+") do
+		table.insert(tokens, token)
+	end
+	if #tokens == 0 then
+		return icons
+	end
+
+	local matched = {}
+	for i = 1, #icons do
+		local name = icons[i]
+		local lower = name:lower()
+		local all_match = true
+		for t = 1, #tokens do
+			if not lower:find(tokens[t], 1, true) then
+				all_match = false
+				break
+			end
+		end
+		if all_match then
+			table.insert(matched, name)
+		end
+	end
+	return matched
 end
 
 function FloatingDictionary:getActionCustomIconsSetting()
@@ -641,43 +758,147 @@ function FloatingDictionary:getActionCustomIconsSetting()
 end
 
 -- Returns the full path to action_id's chosen icon file, or nil if none is
--- set *or* the previously chosen file no longer exists on disk -- the
--- caller (getActionIconSpec) treats both cases identically, which is what
--- gives the "deleted file -> automatically falls back" behavior asked for.
--- Deliberately does not delete the now-dangling setting entry here: if the
--- file reappears later (e.g. restored from a backup), the plugin picks it
--- back up automatically with no extra step from the user.
+-- set *or* the previously chosen file no longer exists on disk. Supports both
+-- bare filenames (resolved inside the plugin's default floatingdictionary-images/
+-- folder, backwards-compatible with existing configs) and absolute paths from
+-- user-chosen folders (including hidden /.*** directories). Deliberately does
+-- not delete dangling entries so restored files start working again.
 function FloatingDictionary:getActionCustomIcon(action_id)
 	local saved = self:getActionCustomIconsSetting()
-	local filename = saved[action_id]
-	if type(filename) ~= "string" or filename == "" then
+	local entry = saved[action_id]
+	if type(entry) ~= "string" or entry == "" then
 		return nil
 	end
 
-	local dir = self:getCustomIconsDir()
-	if not dir then
-		return nil
+	local fullpath
+	if isAbsolutePath(entry) then
+		fullpath = entry
+	else
+		local default_dir = self:getDefaultCustomIconsDir()
+		if not default_dir then
+			return nil
+		end
+		fullpath = default_dir .. "/" .. entry
 	end
 
-	local fullpath = dir .. "/" .. filename
 	if not U.fileExists(fullpath) then
 		return nil
 	end
 	return fullpath
 end
 
--- Saves (or clears, when filename is empty/nil) the chosen icon filename
--- for action_id. Only the bare filename is stored (never a full path), so
--- the plugin can be moved/reinstalled to a different directory without
--- breaking the setting.
-function FloatingDictionary:setActionCustomIcon(action_id, filename)
+-- Saves (or clears, when value is empty/nil) the chosen icon for action_id.
+-- Files inside the plugin's own floatingdictionary-images/ folder are stored
+-- as bare filenames so moving/reinstalling the plugin never breaks them; files
+-- from external folders are stored as their full path so each button can point
+-- to any directory independently.
+function FloatingDictionary:setActionCustomIcon(action_id, value)
 	local saved = self:getActionCustomIconsSetting()
-	if type(filename) == "string" and filename ~= "" then
-		saved[action_id] = filename
+	if type(value) == "string" and value ~= "" then
+		local default_dir = self:getDefaultCustomIconsDir()
+		if default_dir and isAbsolutePath(value) then
+			local prefix = default_dir .. "/"
+			if value:sub(1, #prefix) == prefix then
+				value = value:sub(#prefix + 1)
+			end
+		end
+		saved[action_id] = value
 	else
 		saved[action_id] = nil
 	end
 	G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+end
+
+-- Opens KOReader's native PathChooser to pick an icons directory. Temporarily
+-- enables FileChooser.show_hidden so hidden (/.***) folders are browsable even
+-- when hidden files are disabled in File Manager, and restores it on close.
+function FloatingDictionary:showCustomIconsFolderChooser(start_dir, on_confirm, on_cancel)
+	local ok_pc, PathChooser = pcall(require, "ui/widget/pathchooser")
+	if not ok_pc or not PathChooser then
+		logger.warn("FloatingDictionary: PathChooser not available:", PathChooser)
+		if on_cancel then
+			on_cancel()
+		end
+		return
+	end
+
+	local ok_fc, FileChooser = pcall(require, "ui/widget/filechooser")
+	local prev_show_hidden
+	local restored = false
+	local function restoreHidden()
+		if not restored and ok_fc and FileChooser then
+			FileChooser.show_hidden = prev_show_hidden
+			restored = true
+		end
+	end
+
+	if ok_fc and FileChooser then
+		prev_show_hidden = FileChooser.show_hidden
+		FileChooser.show_hidden = true
+	end
+
+	local chooser_path
+	local normalized_start = normalizeDirPath(start_dir)
+	if normalized_start then
+		local attr = lfs.attributes(normalized_start)
+		if attr and attr.mode == "directory" then
+			chooser_path = normalized_start
+		end
+	end
+
+	local confirmed_path = nil
+	local going_home = false
+	local ok_new, chooser = pcall(function()
+		return PathChooser:new({
+			path = chooser_path,
+			select_directory = true,
+			select_file = true,
+			show_files = true,
+			file_filter = function(filename)
+				return isSupportedIconFilename(filename)
+			end,
+			onConfirm = function(chosen_path)
+				confirmed_path = chosen_path
+			end,
+		})
+	end)
+	if not ok_new or not chooser then
+		restoreHidden()
+		logger.warn("FloatingDictionary: failed to create PathChooser:", chooser)
+		if on_cancel then
+			on_cancel()
+		end
+		return
+	end
+
+	local orig_onHome = chooser.onHome
+	if orig_onHome then
+		chooser.onHome = function(c, ...)
+			going_home = true
+			return orig_onHome(c, ...)
+		end
+	end
+
+	local orig_onCloseWidget = chooser.onCloseWidget
+	chooser.onCloseWidget = function(c, ...)
+		local res
+		if orig_onCloseWidget then
+			res = orig_onCloseWidget(c, ...)
+		end
+		restoreHidden()
+		if confirmed_path then
+			local target = confirmed_path
+			confirmed_path = nil
+			if on_confirm then
+				on_confirm(target)
+			end
+		elseif not going_home and on_cancel then
+			on_cancel()
+		end
+		return res
+	end
+
+	UIManager:show(chooser)
 end
 
 -- Ordered list of actions that should currently render as footer buttons.
@@ -1010,12 +1231,13 @@ function FloatingDictionary:genActionCustomIconMenu(action_id)
 	})
 
 	local dir = self:getCustomIconsDir()
-	local icons = self:getAvailableCustomIcons()
+	local default_dir = self:getDefaultCustomIconsDir()
+	local icons = self:getAvailableCustomIcons(dir)
 
 	if #icons == 0 then
 		table.insert(items, {
 			text = dir
-				and T(_("No .svg files found in %1"), C.CUSTOM_ICONS_DIR_NAME)
+				and T(_("No icon files found in %1"), formatFolderLabel(dir, default_dir))
 				or _("Plugin folder not found."),
 			enabled = false,
 		})
@@ -1031,7 +1253,7 @@ function FloatingDictionary:genActionCustomIconMenu(action_id)
 				return self:getActionCustomIcon(action_id) == fullpath
 			end,
 			callback = function()
-				self:setActionCustomIcon(action_id, filename)
+				self:setActionCustomIcon(action_id, fullpath)
 			end,
 		})
 	end
@@ -1040,11 +1262,12 @@ function FloatingDictionary:genActionCustomIconMenu(action_id)
 	return items
 end
 
--- Visual SVG icon picker modal styled like showButtonSettingsMenu: shows a
--- pinned "None (use text)" row with the button's current text fallback, then
--- paginated rows with rendered SVG previews (via PreviewButton/IconWidget)
--- alongside each icon's name. Selecting any row saves the icon, closes the
--- modal, and refreshes the parent TouchMenu.
+-- Visual icon picker modal styled like showButtonSettingsMenu: shows a folder
+-- switcher row (using KOReader's PathChooser so users can browse any folder,
+-- including hidden /.*** folders), a pinned "None (use text)" row with the
+-- button's current text fallback, and paginated rows with rendered SVG/PNG
+-- previews alongside each icon's name. Selecting any row saves the icon,
+-- closes the modal, and refreshes the parent TouchMenu.
 function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_instance, refresh_menu_func)
 	local action = self:getActionById(action_id)
 	if not action then
@@ -1060,30 +1283,63 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	local ICON_COL_WIDTH = Screen:scaleBySize(52)
 	local ARROW_WIDTH = Screen:scaleBySize(50)
 	local JUMP_WIDTH = Screen:scaleBySize(38)
+	local FOLDER_ACTION_WIDTH = Screen:scaleBySize(108)
 	local POPUP_WIDTH = math.floor(Screen:getWidth() * 0.82)
 	local NAME_WIDTH = math.max(1, POPUP_WIDTH - RADIO_WIDTH - ICON_COL_WIDTH)
 	local row_face = Font:getFace("cfont", C.UI_FONT_SIZE)
 
-	local dir = self:getCustomIconsDir()
-	local icons = self:getAvailableCustomIcons()
+	local default_dir = self:getDefaultCustomIconsDir()
 	local current_icon = self:getActionCustomIcon(action_id)
-
-	local row_step = ROW_HEIGHT + C.BUTTON_SEPARATOR_WIDTH
-	local max_body_height = math.floor(Screen:getHeight() * 0.78)
-	local chrome_height = 3 * row_step + Screen:scaleBySize(30)
-	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
-	local total_pages = math.max(1, math.ceil(#icons / per_page))
-
-	-- Start on the page containing the currently selected icon, if any.
-	local current_page = 1
-	if current_icon and dir then
-		for idx, filename in ipairs(icons) do
-			if dir .. "/" .. filename == current_icon then
-				current_page = math.floor((idx - 1) / per_page) + 1
-				break
+	local active_dir = self:getCustomIconsDir()
+	if current_icon then
+		local icon_dir = normalizeDirPath(current_icon:match("^(.*)/[^/]+$"))
+		if icon_dir then
+			local attr = lfs.attributes(icon_dir)
+			if attr and attr.mode == "directory" then
+				active_dir = icon_dir
 			end
 		end
 	end
+
+	local row_step = ROW_HEIGHT + C.BUTTON_SEPARATOR_WIDTH
+	local max_body_height = math.floor(Screen:getHeight() * 0.78)
+	local chrome_height = 4 * row_step + Screen:scaleBySize(30)
+	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
+
+	local all_icons = {}
+	local icons = {}
+	local search_query = ""
+	local total_pages = 1
+	local current_page = 1
+
+	local function getEffectivePerPage()
+		if search_query ~= "" then
+			return math.max(3, per_page - 1)
+		end
+		return per_page
+	end
+
+	local function applyFilter(seek_selected)
+		icons = self:filterCustomIconNames(all_icons, search_query)
+		local page_size = getEffectivePerPage()
+		total_pages = math.max(1, math.ceil(#icons / page_size))
+		current_page = 1
+		local selected = seek_selected and self:getActionCustomIcon(action_id) or nil
+		if selected and active_dir then
+			for idx, filename in ipairs(icons) do
+				if active_dir .. "/" .. filename == selected then
+					current_page = math.floor((idx - 1) / page_size) + 1
+					break
+				end
+			end
+		end
+	end
+
+	local function reloadIcons(seek_selected)
+		all_icons = self:getAvailableCustomIcons(active_dir)
+		applyFilter(seek_selected)
+	end
+	reloadIcons(true)
 
 	local popup
 
@@ -1097,8 +1353,8 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		end
 	end
 
-	local function selectAndClose(filename)
-		self:setActionCustomIcon(action_id, filename)
+	local function selectAndClose(value)
+		self:setActionCustomIcon(action_id, value)
 		closePopup()
 		if touchmenu_instance then
 			touchmenu_instance.item_table = refresh_menu_func(self)
@@ -1131,7 +1387,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		})
 	end
 
-	local function makeSvgPreviewChip(fullpath, callback)
+	local function makeIconPreviewChip(fullpath, callback)
 		local ok, widget = pcall(PreviewButton.new, PreviewButton, {
 			icon_file = fullpath,
 			width = ICON_COL_WIDTH,
@@ -1143,7 +1399,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		if ok and widget then
 			return widget
 		end
-		logger.warn("FloatingDictionary: failed to render SVG preview:", fullpath, widget)
+		logger.warn("FloatingDictionary: failed to render icon preview:", fullpath, widget)
 		return makeChip("?", ICON_COL_WIDTH, callback, "center", false, true)
 	end
 
@@ -1160,12 +1416,117 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 
 	local rebuild
 
+	local function openSearchDialog()
+		local dialog
+		dialog = InputDialog:new({
+			title = _("Search icons"),
+			input = search_query,
+			input_hint = _("Filter by filename"),
+			buttons = {
+				{
+					{
+						text = _("Cancel"),
+						id = "close",
+						callback = function()
+							UIManager:close(dialog)
+						end,
+					},
+					{
+						text = _("Clear"),
+						callback = function()
+							search_query = ""
+							UIManager:close(dialog)
+							applyFilter(true)
+							rebuild()
+						end,
+					},
+					{
+						text = _("Search"),
+						is_enter_default = true,
+						callback = function()
+							search_query = U.trim(dialog:getInputText())
+							UIManager:close(dialog)
+							applyFilter(false)
+							rebuild()
+						end,
+					},
+				},
+			},
+		})
+		UIManager:show(dialog)
+		if dialog.onShowKeyboard then
+			dialog:onShowKeyboard()
+		end
+	end
+
+	local function openPageJumpDialog()
+		if total_pages <= 1 then
+			return
+		end
+		local ok_sw, SpinWidget = pcall(require, "ui/widget/spinwidget")
+		if not ok_sw or not SpinWidget then
+			return
+		end
+		local hold_step = math.max(10, math.floor(total_pages / 20))
+		local spin = SpinWidget:new({
+			title_text = _("Go to page"),
+			value = current_page,
+			value_min = 1,
+			value_max = total_pages,
+			value_step = 1,
+			value_hold_step = hold_step,
+			ok_always_enabled = true,
+			callback = function(s)
+				local target = tonumber(s and s.value) or current_page
+				target = math.max(1, math.min(total_pages, math.floor(target)))
+				if target ~= current_page then
+					current_page = target
+					rebuild()
+				end
+			end,
+		})
+		UIManager:show(spin)
+	end
+
+	local function openFolderChooser()
+		closePopup()
+		self:showCustomIconsFolderChooser(
+			active_dir,
+			function(chosen_path)
+				local mode = chosen_path and lfs.attributes(chosen_path, "mode") or nil
+				if mode == "file" and isSupportedIconFilename(chosen_path) then
+					local parent_dir = normalizeDirPath(chosen_path:match("^(.*)/[^/]+$"))
+					if parent_dir then
+						self:setCustomIconsDirOverride(parent_dir)
+					end
+					selectAndClose(chosen_path)
+					return
+				end
+				local normalized = normalizeDirPath(chosen_path)
+				if normalized then
+					self:setCustomIconsDirOverride(normalized)
+					active_dir = normalized
+					search_query = ""
+					reloadIcons(true)
+				end
+				rebuild()
+			end,
+			function()
+				rebuild()
+			end
+		)
+	end
+
 	local function buildRows()
 		local rows = {}
 		local selected_path = self:getActionCustomIcon(action_id)
+		local is_custom_dir = active_dir ~= nil and default_dir ~= nil and active_dir ~= default_dir
+		local folder_display = formatFolderLabel(active_dir, default_dir)
+		local page_size = getEffectivePerPage()
 
 		table.insert(rows, HorizontalGroup:new({
-			makeChip(T(_("Button icon: %1"), action.label), POPUP_WIDTH - ARROW_WIDTH, nil, "left", true),
+			makeChip(T(_("Button icon: %1"), action.label), POPUP_WIDTH - 2 * ARROW_WIDTH, nil, "left", true),
+			makeIconChip(C.ICON_SEARCH, ARROW_WIDTH, openSearchDialog, #all_icons == 0),
 			makeChip("✕", ARROW_WIDTH, function()
 				if popup then
 					popup:onClose()
@@ -1173,6 +1534,40 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 			end),
 		}))
 		table.insert(rows, makeSeparatorLine())
+
+		local folder_btn_width = math.min(FOLDER_ACTION_WIDTH, math.floor(POPUP_WIDTH / 3))
+		local folder_label_width = math.max(1, POPUP_WIDTH - folder_btn_width)
+		table.insert(rows, HorizontalGroup:new({
+			makeChip(T(_("Folder: %1"), folder_display), folder_label_width, openFolderChooser, "left", false),
+			is_custom_dir
+				and makeChip(_("Default"), folder_btn_width, function()
+					self:setCustomIconsDirOverride(nil)
+					active_dir = default_dir
+					search_query = ""
+					reloadIcons(true)
+					rebuild()
+				end, "center", true)
+				or makeChip(_("Browse"), folder_btn_width, openFolderChooser, "center", true),
+		}))
+		table.insert(rows, makeSeparatorLine())
+
+		if search_query ~= "" then
+			table.insert(rows, HorizontalGroup:new({
+				makeChip(
+					T(_("Filter: %1 (%2)"), search_query, #icons),
+					folder_label_width,
+					openSearchDialog,
+					"left",
+					false
+				),
+				makeChip(_("Clear"), folder_btn_width, function()
+					search_query = ""
+					applyFilter(true)
+					rebuild()
+				end, "center", true),
+			}))
+			table.insert(rows, makeSeparatorLine())
+		end
 
 		local none_selected = selected_path == nil
 		local on_select_none = function()
@@ -1186,16 +1581,16 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		table.insert(rows, makeSeparatorLine())
 
 		if #icons == 0 then
+			local empty_text
+			if search_query ~= "" then
+				empty_text = T(_("No matching icons for \"%1\""), search_query)
+			elseif active_dir then
+				empty_text = T(_("No icon files found in %1"), folder_display)
+			else
+				empty_text = _("Plugin folder not found.")
+			end
 			table.insert(rows, HorizontalGroup:new({
-				makeChip(
-					dir and T(_("No .svg files found in %1"), C.CUSTOM_ICONS_DIR_NAME)
-						or _("Plugin folder not found."),
-					POPUP_WIDTH,
-					nil,
-					"left",
-					false,
-					true
-				),
+				makeChip(empty_text, POPUP_WIDTH, nil, "left", false, true),
 			}))
 			return rows
 		end
@@ -1203,20 +1598,20 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		if current_page > total_pages then
 			current_page = total_pages
 		end
-		local start_idx = (current_page - 1) * per_page + 1
-		local end_idx = math.min(#icons, start_idx + per_page - 1)
+		local start_idx = (current_page - 1) * page_size + 1
+		local end_idx = math.min(#icons, start_idx + page_size - 1)
 
 		for idx = start_idx, end_idx do
 			local filename = icons[idx]
-			local fullpath = dir .. "/" .. filename
+			local fullpath = active_dir .. "/" .. filename
 			local is_selected = selected_path == fullpath
-			local display_name = filename:gsub("%.[sS][vV][gG]$", "")
+			local display_name = filename:gsub("%.[sS][vV][gG]$", ""):gsub("%.[pP][nN][gG]$", "")
 			local on_select = function()
-				selectAndClose(filename)
+				selectAndClose(fullpath)
 			end
 			table.insert(rows, HorizontalGroup:new({
 				makeChip(is_selected and RADIO_ON or RADIO_OFF, RADIO_WIDTH, on_select, "center", false),
-				makeSvgPreviewChip(fullpath, on_select),
+				makeIconPreviewChip(fullpath, on_select),
 				makeChip(display_name, NAME_WIDTH, on_select, "left", is_selected),
 			}))
 			table.insert(rows, makeSeparatorLine())
@@ -1224,7 +1619,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 
 		if total_pages > 1 then
 			local shown = math.max(0, end_idx - start_idx + 1)
-			for _i = shown + 1, per_page do
+			for _i = shown + 1, page_size do
 				table.insert(rows, makeBlankRow())
 				table.insert(rows, makeSeparatorLine())
 			end
@@ -1245,7 +1640,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 				makeChip(
 					string.format("%d / %d", current_page, total_pages),
 					POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
-					nil
+					openPageJumpDialog
 				),
 				makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
 					if current_page < total_pages then

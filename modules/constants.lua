@@ -89,15 +89,18 @@ Constants.SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
 -- text-fallback button (see getActionIconSpec/getButtonInitial) are
 -- affected; an empty/unset entry means "use the default initial letter".
 Constants.SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
--- Per-action custom SVG icon, chosen from floatingdictionary-images/. When
--- set for an action, it takes priority over that action's custom text label
--- (see getActionIconSpec/getActionCustomIcon below); when the referenced
--- file is missing (e.g. deleted after being selected), the button falls
--- back to the text label, then to the default initial letter, exactly as
--- if no icon had ever been chosen.
+-- Per-action custom SVG/PNG icon, chosen from floatingdictionary-images/ or
+-- any user-selected folder. When set for an action, it takes priority over
+-- that action's custom text label (see getActionIconSpec/getActionCustomIcon);
+-- when the referenced file is missing (e.g. deleted after being selected),
+-- the button falls back to the text label, then to the default initial letter,
+-- exactly as if no icon had ever been chosen.
 Constants.SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
--- Name of the folder (inside the plugin's own directory) the user drops
--- their own .svg files into for use as button icons.
+-- Optional user-chosen directory for browsing/previewing custom button icons
+-- (persisted so picking icons across multiple buttons stays in that folder).
+Constants.SETTING_CUSTOM_ICONS_DIR = "floatingdictionary_custom_icons_dir"
+-- Name of the default folder (inside the plugin's own directory) shipped with
+-- bundled .svg files for use as button icons.
 Constants.CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 
 -- Persisted, user-defined display order for *installed dictionaries*
