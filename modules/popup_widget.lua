@@ -340,13 +340,20 @@ function FloatingDictionaryPopup:init()
 	local natural_height = self:getHtmlContentHeight(self.htmlwidget)
 		or self:estimateHtmlContentHeight(content_width, self.html_body)
 	if natural_height and natural_height < max_html_height then
-		html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(4))
+		html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(12))
 		html_height = math.min(html_height, max_html_height)
 		if html_height < max_html_height then
 			-- Rebuild at the tighter height so the frame and the
 			-- scrollable viewport actually match the shorter content,
 			-- instead of just visually cropping a taller widget.
-			self.htmlwidget = self:makeHtmlWidget(content_width, html_height, self.html_body)
+			local shrunk_widget = self:makeHtmlWidget(content_width, html_height, self.html_body)
+			if self:isHtmlWidgetOverflowing(shrunk_widget) then
+				-- Shrinking triggered unnecessary scrolling; keep the full
+				-- ceiling height so short entries stay visible without swiping.
+				html_height = max_html_height
+			else
+				self.htmlwidget = shrunk_widget
+			end
 		end
 	end
 
@@ -1088,6 +1095,23 @@ function FloatingDictionaryPopup:getHtmlContentHeight(widget)
 	return nil
 end
 
+function FloatingDictionaryPopup:isHtmlWidgetOverflowing(widget)
+	if not widget then
+		return false
+	end
+	local htmlbox = widget.htmlbox_widget
+	if htmlbox and type(htmlbox.getPageCount) == "function" then
+		local ok, count = pcall(htmlbox.getPageCount, htmlbox)
+		if ok and type(count) == "number" and count > 1 then
+			return true
+		end
+	end
+	if htmlbox and type(htmlbox.page_count) == "number" and htmlbox.page_count > 1 then
+		return true
+	end
+	return false
+end
+
 -- Rough but entirely self-contained estimate of how tall `html_body` will
 -- render at `content_width` with this plugin's own font size, expressed in
 -- the same scaled-pixel units as `self.height`.
@@ -1115,6 +1139,10 @@ function FloatingDictionaryPopup:estimateHtmlContentHeight(content_width, html_b
 	text = text:gsub("<%s*/?%s*p[^>]*>", "\n")
 	text = text:gsub("<%s*/?%s*div[^>]*>", "\n")
 	text = text:gsub("<%s*/?%s*li[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*dd[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*dt[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*tr[^>]*>", "\n")
+	text = text:gsub("<%s*/?%s*blockquote[^>]*>", "\n")
 	text = text:gsub("<%s*/?%s*h[1-6][^>]*>", "\n")
 	-- Strip every remaining tag (inline formatting, spans, links, etc.).
 	text = text:gsub("<[^>]+>", "")

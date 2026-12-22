@@ -692,10 +692,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		if not new_results or #new_results == 0 then
 			return showResult(current_index)
 		end
+		local merged_results = U.mergeNearbyResults(results, target_dict, new_results)
 		word = target_word
-		results = new_results
+		results = merged_results
 		top.word = target_word
-		top.results = new_results
+		top.results = merged_results
 		preview_results = buildPreviewResults(
 			results,
 			false,
@@ -705,7 +706,14 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		if breadcrumb_labels then
 			breadcrumb_labels[depth] = target_word
 		end
-		return showResult(1)
+		local target_index = 1
+		for idx, entry in ipairs(preview_results) do
+			if entry.result and entry.result.dict == target_dict then
+				target_index = idx
+				break
+			end
+		end
+		return showResult(target_index)
 	end
 
 	showResult = function(index)
