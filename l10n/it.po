@@ -735,3 +735,12 @@ msgstr "Solo Raccolta vocaboli"
 
 msgid "Word Review only"
 msgstr "Solo Ripasso parole"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Edit word"
+msgstr "Modifica parola"
+
+msgid "Enter word to look up"
+msgstr "Inserisci la parola da cercare"

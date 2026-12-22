@@ -735,3 +735,12 @@ msgstr "Vocabulary Builder only"
 
 msgid "Word Review only"
 msgstr "Word Review only"
+
+msgid "Edit"
+msgstr "Edit"
+
+msgid "Edit word"
+msgstr "Edit word"
+
+msgid "Enter word to look up"
+msgstr "Enter word to look up"

@@ -872,6 +872,9 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					-- this card until NetworkMgr:runWhenOnline confirms the
 					-- lookup can actually happen (see runAction).
 					needs_network = (action.id == C.ACTION_WIKIPEDIA or action.id == C.ACTION_TRANSLATE) or nil,
+					-- Edit word opens an InputDialog on top of the card; keep
+					-- the card open so cancelling leaves the session intact.
+					keep_open = (action.id == C.ACTION_EDIT_WORD) or nil,
 					callback = function()
 						-- Only "Save for review" actually uses this; computed
 						-- lazily here (not for every action) since it's the

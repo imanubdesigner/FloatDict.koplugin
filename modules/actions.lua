@@ -1,4 +1,5 @@
 local Event = require("ui/event")
+local InputDialog = require("ui/widget/inputdialog")
 local Notification = require("ui/widget/notification")
 local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
@@ -358,6 +359,8 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		return self:addNoteForSelection(dict_self, dict_close_callback)
 	elseif action_id == C.ACTION_VOCABULARY then
 		return self:addSelectionToWordReview(review_word or word, review_definition)
+	elseif action_id == C.ACTION_EDIT_WORD then
+		return self:showEditWordDialog(dict_self, word)
 	elseif action_id == C.ACTION_SEARCH_BOOK then
 		self.selection_snapshot = nil
 		self:clearOriginalHighlight(dict_self)
@@ -941,7 +944,55 @@ function FloatingDictionary:translateText(search_text)
 	return true
 end
 
+-- Opens an InputDialog pre-filled with the looked-up word so the user can
+-- remove diacritics or adjust letters and re-run the dictionary lookup.
+-- Leaving the dialog via Cancel keeps the current floating card open.
+function FloatingDictionary:showEditWordDialog(dict_self, word)
+	local initial_word = type(word) == "string" and U.trim(word) or ""
+	local dialog
+	dialog = InputDialog:new({
+		title = _("Edit word"),
+		input = initial_word,
+		input_hint = _("Enter word to look up"),
+		buttons = {
+			{
+				{
+					text = _("Cancel"),
+					id = "close",
+					callback = function()
+						UIManager:close(dialog)
+					end,
+				},
+				{
+					text = _("Search"),
+					is_enter_default = true,
+					callback = function()
+						local edited = U.trim(dialog:getInputText())
+						if edited == "" then
+							return
+						end
+						UIManager:close(dialog)
+						self:lookupSelectedWord(dict_self, edited)
+					end,
+				},
+			},
+		},
+	})
+	UIManager:show(dialog)
+	if dialog.onShowKeyboard then
+		dialog:onShowKeyboard()
+	end
+	return true
+end
+
 function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_close_callback, definition_text)
+	-- Edit word opens an InputDialog on top of the current card without
+	-- ending the lookup session; cancelling leaves the card intact, and
+	-- confirming runs a new lookup through lookupSelectedWord.
+	if action_id == C.ACTION_EDIT_WORD then
+		return self:showEditWordDialog(dict_self, search_text)
+	end
+
 	-- The card that triggered this was already closed by onActionButton;
 	-- any cards still stacked underneath it are no longer needed either,
 	-- since choosing an action (Highlight, Wikipedia, Search, ...) ends the
