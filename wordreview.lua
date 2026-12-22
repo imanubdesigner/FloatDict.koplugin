@@ -487,6 +487,9 @@ WordReview.HISTORY_FILENAME = "wordreview_history.lua"
 -- lookup work on books where the user has not saved any words.
 WordReview.SETTING_ENABLED_ON_OPEN = "floatingdictionary_wordreview_on_open"
 WordReview.SETTING_ENABLED_ON_RESUME = "floatingdictionary_wordreview_on_resume"
+-- Opt-in toggle (off by default): automatically record words looked up in the
+-- dictionary into this book's Word Review history without needing to tap Save.
+WordReview.SETTING_AUTO_SAVE_LOOKUPS = "floatingdictionary_wordreview_auto_save"
 
 -- Where review words are allowed to come from. Three independent modes:
 --   "saved"  -- only words the user explicitly added via the small
@@ -549,6 +552,14 @@ end
 
 function WordReview:setEnabledOnResume(enabled)
 	G_reader_settings:saveSetting(self.SETTING_ENABLED_ON_RESUME, enabled and true or false)
+end
+
+function WordReview:isAutoSaveEnabled()
+	return G_reader_settings:isTrue(self.SETTING_AUTO_SAVE_LOOKUPS)
+end
+
+function WordReview:setAutoSaveEnabled(enabled)
+	G_reader_settings:saveSetting(self.SETTING_AUTO_SAVE_LOOKUPS, enabled and true or false)
 end
 
 -- Menu items for the "Word review" submenu, to be nested under the plugin's
@@ -628,6 +639,18 @@ function WordReview:genMenu(plugin)
 				end,
 			},
 		},
+		separator = true,
+	})
+
+	table.insert(items, {
+		text = _("Auto-save looked-up words"),
+		help_text = _("Automatically add words you look up in the dictionary to Word Review (does not duplicate entries in KOReader's Vocabulary Builder, which has its own auto-add setting)."),
+		checked_func = function()
+			return self:isAutoSaveEnabled()
+		end,
+		callback = function()
+			self:setAutoSaveEnabled(not self:isAutoSaveEnabled())
+		end,
 		separator = true,
 	})
 

@@ -744,3 +744,9 @@ msgstr "Modifica parola"
 
 msgid "Enter word to look up"
 msgstr "Inserisci la parola da cercare"
+
+msgid "Auto-save looked-up words"
+msgstr "Salva automaticamente parole cercate"
+
+msgid "Automatically add words you look up in the dictionary to Word Review (does not duplicate entries in KOReader's Vocabulary Builder, which has its own auto-add setting)."
+msgstr "Aggiunge automaticamente a Ripasso parole ogni parola cercata nel dizionario (non duplica voci nella Raccolta vocaboli di KOReader, che ha la propria opzione automatica)."

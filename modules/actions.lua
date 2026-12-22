@@ -511,6 +511,75 @@ function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
 	return self:notify(T(_("Added \"%1\" to Word Review."), word))
 end
 
+-- Silently records a real dictionary lookup into Word Review when the user has
+-- enabled WordReview's opt-in "Auto-save looked-up words" setting. Deliberately
+-- does NOT mirror to KOReader's Vocabulary Builder (which already has its own
+-- independent "Auto add new words" toggle on ReaderDictionary's WordLookedUp
+-- event) and never surfaces errors or toasts during normal reading.
+function FloatingDictionary:maybeAutoSaveLookup(word, results, is_root_selection)
+	if not WordReview:isAutoSaveEnabled() then
+		return false
+	end
+
+	-- Skip lookups triggered from inside KOReader's Vocabulary Builder review
+	-- list so reviewing existing vocabulary never pollutes the current book's
+	-- Word Review history.
+	if self.ui and self.ui.vocabbuilder and self.ui.vocabbuilder.widget then
+		return false
+	end
+
+	-- Ignore no-result placeholder entries so failed/mis-selected lookups are
+	-- never auto-saved.
+	local has_real_result = false
+	if type(results) == "table" then
+		for _, entry in ipairs(results) do
+			if entry and not entry.no_result then
+				has_real_result = true
+				break
+			end
+		end
+	end
+	if not has_real_result then
+		return false
+	end
+
+	local review_word = word
+	if type(self.getResolvedLookupWord) == "function" then
+		local ok_resolve, resolved = pcall(function()
+			return self:getResolvedLookupWord(word, results)
+		end)
+		if ok_resolve and type(resolved) == "string" and resolved ~= "" then
+			review_word = resolved
+		end
+	end
+	review_word = U.trim(review_word or "")
+	if review_word == "" then
+		return false
+	end
+
+	-- Only capture surrounding book context for root selections (a cascaded
+	-- lookup inside a definition card would otherwise inherit the root word's
+	-- book sentence).
+	local context = nil
+	if is_root_selection then
+		local ok_ctx, captured = pcall(function()
+			return self:getSelectionContext(review_word)
+		end)
+		if ok_ctx then
+			context = captured
+		end
+	end
+
+	local ok, err = pcall(function()
+		WordReview:recordLookup(self, review_word, context)
+	end)
+	if not ok then
+		logger.warn("FloatingDictionary: auto-save to Word Review failed:", err)
+		return false
+	end
+	return true
+end
+
 -- "Add Note" counterpart to the existing highlightSelection above: restores
 -- the snapshotted selection and calls straight into KOReader's own
 -- ReaderHighlight:addNote, exactly the same native entry point the stock
