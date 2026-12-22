@@ -6,6 +6,7 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local InputDialog = require("ui/widget/inputdialog")
 local LineWidget = require("ui/widget/linewidget")
 local T = require("ffi/util").template
+local ffiUtil = require("ffi/util")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local lfs = require("libs/libkoreader-lfs")
@@ -612,6 +613,20 @@ local function normalizeDirPath(path)
 	return path
 end
 
+local function resolveRealDir(path)
+	local normalized = normalizeDirPath(path)
+	if not normalized then
+		return nil
+	end
+	if ffiUtil and type(ffiUtil.realpath) == "function" then
+		local ok, resolved = pcall(ffiUtil.realpath, normalized)
+		if ok and type(resolved) == "string" and resolved ~= "" then
+			return normalizeDirPath(resolved)
+		end
+	end
+	return normalized
+end
+
 local function isAbsolutePath(path)
 	return type(path) == "string"
 		and (path:sub(1, 1) == "/" or path:match("^%a:[/\\]") ~= nil)
@@ -646,7 +661,7 @@ function FloatingDictionary:getDefaultCustomIconsDir()
 	if not self.path or self.path == "" then
 		return nil
 	end
-	return normalizeDirPath(self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
+	return resolveRealDir(self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
 end
 
 function FloatingDictionary:getCustomIconsDirOverride()
@@ -782,10 +797,18 @@ function FloatingDictionary:getActionCustomIcon(action_id)
 		fullpath = entry
 	else
 		local default_dir = self:getDefaultCustomIconsDir()
-		if not default_dir then
-			return nil
+		if default_dir then
+			local candidate = default_dir .. "/" .. entry
+			if U.fileExists(candidate) then
+				return candidate
+			end
 		end
-		fullpath = default_dir .. "/" .. entry
+		-- Recover gracefully if a relative path (e.g. "plugins/FloatDict.koplugin/...")
+		-- was previously saved on a device where self.path is relative.
+		if U.fileExists(entry) then
+			return entry
+		end
+		return nil
 	end
 
 	if not U.fileExists(fullpath) then
@@ -803,10 +826,20 @@ function FloatingDictionary:setActionCustomIcon(action_id, value)
 	local saved = self:getActionCustomIconsSetting()
 	if type(value) == "string" and value ~= "" then
 		local default_dir = self:getDefaultCustomIconsDir()
-		if default_dir and isAbsolutePath(value) then
-			local prefix = default_dir .. "/"
+		local raw_default_dir = (self.path and self.path ~= "")
+			and normalizeDirPath(self.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
+			or nil
+		local prefixes = {}
+		if default_dir then
+			table.insert(prefixes, default_dir .. "/")
+		end
+		if raw_default_dir and raw_default_dir ~= default_dir then
+			table.insert(prefixes, raw_default_dir .. "/")
+		end
+		for _, prefix in ipairs(prefixes) do
 			if value:sub(1, #prefix) == prefix then
 				value = value:sub(#prefix + 1)
+				break
 			end
 		end
 		saved[action_id] = value
@@ -845,7 +878,7 @@ function FloatingDictionary:showCustomIconsFolderChooser(start_dir, on_confirm, 
 	end
 
 	local chooser_path
-	local normalized_start = normalizeDirPath(start_dir)
+	local normalized_start = resolveRealDir(start_dir)
 	if normalized_start then
 		local attr = lfs.attributes(normalized_start)
 		if attr and attr.mode == "directory" then

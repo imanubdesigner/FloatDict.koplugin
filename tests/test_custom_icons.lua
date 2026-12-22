@@ -511,6 +511,51 @@ local ok_all, run_err = pcall(function()
         "cached SVG replaces currentColor with #000000")
     T.check(T.readFile(tabler_svg) == tabler_content,
         "original user SVG file is never modified")
+
+    -- 9. Relative self.path (Kindle / Kobo / Android: "plugins/FloatDict.koplugin")
+    --    must strip the relative default_dir prefix on save and resolve cleanly
+    --    without doubling the path.
+    local rel_plugin_dir = "plugins/FloatDict.koplugin"
+    local rel_icons_dir = rel_plugin_dir .. "/floatingdictionary-images"
+    local orig_file_exists_check = package.loaded["libs/libkoreader-lfs"].attributes
+    -- Temporarily simulate a relative plugin install path without realpath
+    local fake_rel_files = {
+        [rel_icons_dir] = "directory",
+        [rel_icons_dir .. "/FLECHA IZQUIERDA.svg"] = "file",
+    }
+    local orig_io_open = io.open
+    io.open = function(p, mode)
+        if fake_rel_files[p] == "file" then
+            return {
+                read = function() return "<svg/>" end,
+                close = function() end,
+            }
+        end
+        return orig_io_open(p, mode)
+    end
+    package.loaded["libs/libkoreader-lfs"].attributes = function(p, field)
+        local m = fake_rel_files[p]
+        if m then
+            if field == "mode" then return m end
+            return { mode = m }
+        end
+        return orig_file_exists_check(p, field)
+    end
+
+    local rel_plugin = setmetatable({ path = rel_plugin_dir }, Plugin)
+    rel_plugin:setActionCustomIcon(C.ACTION_NAV_PREV, rel_icons_dir .. "/FLECHA IZQUIERDA.svg")
+    T.check(settings[C.SETTING_ACTION_CUSTOM_ICONS][C.ACTION_NAV_PREV] == "FLECHA IZQUIERDA.svg",
+        "relative self.path (Kindle/Kobo) normalizes bundled icon to bare filename")
+    T.check(rel_plugin:getActionCustomIcon(C.ACTION_NAV_PREV) == rel_icons_dir .. "/FLECHA IZQUIERDA.svg",
+        "relative self.path resolves bundled icon cleanly without doubling the path")
+
+    -- Recovery: if a broken relative path was already persisted earlier, still resolve it
+    settings[C.SETTING_ACTION_CUSTOM_ICONS][C.ACTION_NAV_PREV] = rel_icons_dir .. "/FLECHA IZQUIERDA.svg"
+    T.check(rel_plugin:getActionCustomIcon(C.ACTION_NAV_PREV) == rel_icons_dir .. "/FLECHA IZQUIERDA.svg",
+        "previously saved relative icon path still resolves gracefully")
+
+    io.open = orig_io_open
+    package.loaded["libs/libkoreader-lfs"].attributes = orig_file_exists_check
 end)
 
 cleanup()
