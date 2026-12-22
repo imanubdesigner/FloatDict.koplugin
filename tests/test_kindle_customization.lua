@@ -1,0 +1,293 @@
+--[[--
+Regression tests for u/de4dgrl Kindle customization & P/N icons:
+  1. ACTION_NAV_PREV ("P") and ACTION_NAV_NEXT ("N") appear in
+     genVisibleActionsMenu and resolve custom SVG icons via getActionIconSpec.
+  2. Kindle options getters/setters clamp ranges cleanly and expose
+     genKindleOptionsMenu (tab icons toggle, Dictionary tab icon, top/bottom
+     bar heights).
+  3. ACTION_KINDLE_DICTIONARY resolves via getActionById for the icon picker
+     without leaking into C.ACTIONS or getVisibleActions.
+  4. BreadcrumbIcon renders icons, preserves tap callbacks even when dimmed
+     (inactive tab), and makeKindleTabsRow mixes icon and text tabs cleanly
+     while honoring kindle_top_bar_height.
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+local shown_widgets = {}
+package.loaded["ui/uimanager"] = {
+    show = function(_, w) table.insert(shown_widgets, w) end,
+    close = function() end,
+    scheduleIn = function() end,
+    setDirty = function() end,
+}
+
+package.loaded["device"] = {
+    screen = {
+        scaleBySize = function(_, n) return n end,
+        getWidth = function() return 800 end,
+        getHeight = function() return 1000 end,
+    },
+    isTouchDevice = function() return true end,
+    hasKeys = function() return false end,
+}
+
+local InputContainer = {}
+function InputContainer:extend(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+function InputContainer:new(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    if o.init then
+        o:init()
+    end
+    return o
+end
+function InputContainer:getSize()
+    return self.dimen or { w = 0, h = 0 }
+end
+package.loaded["ui/widget/container/inputcontainer"] = InputContainer
+package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/size"] = {
+    padding = { button = 4, default = 6, small = 4, large = 10 },
+    border = { window = 2, default = 1 },
+    line = { thin = 1 },
+    margin = { default = 10 },
+}
+package.loaded["ffi/blitbuffer"] = {
+    COLOR_WHITE = 0,
+    COLOR_BLACK = 1,
+    COLOR_GRAY = 2,
+    COLOR_LIGHT_GRAY = 3,
+    Color8 = function(v) return v end,
+}
+package.loaded["ui/font"] = { getFace = function(_, _, sz) return { size = sz } end }
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        local w = #(o.text or "") * 8
+        local h = (o.face and o.face.size) or 16
+        o.getSize = function() return { w = w, h = h } end
+        o.free = function() end
+        return o
+    end,
+}
+
+local created_icon_widgets = {}
+package.loaded["ui/widget/iconwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = o.width or 24, h = o.height or 24 } end
+        table.insert(created_icon_widgets, o)
+        return o
+    end,
+}
+package.loaded["ui/widget/container/centercontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return o.dimen or { w = 32, h = 32 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/container/framecontainer"] = {
+    new = function(_, o)
+        o = o or {}
+        o.dimen = { x = 0, y = 0, w = 200, h = 60 }
+        o.getSize = function() return { w = 200, h = 60 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/horizontalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 200, h = 40 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/verticalgroup"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = 40, h = 40 } end
+        return o
+    end,
+}
+package.loaded["ui/widget/horizontalspan"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/verticalspan"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/linewidget"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/spinwidget"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/inputdialog"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/notification"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/widget/scrollhtmlwidget"] = { new = function(_, o) return o or {} end }
+package.loaded["fontlist"] = {}
+package.loaded["ffi/util"] = {
+    template = function(fmt, ...)
+        local args = { ... }
+        return (fmt:gsub("%%(%d)", function(i) return tostring(args[tonumber(i)] or "") end))
+    end,
+}
+package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+
+local noop = function() end
+local proxy_mt = { __index = function() return noop end }
+table.insert(package.loaders, function()
+    return function() return setmetatable({}, proxy_mt) end
+end)
+
+local settings = {}
+G_reader_settings = {
+    readSetting = function(_, k) return settings[k] end,
+    saveSetting = function(_, k, v) settings[k] = v end,
+    isTrue = function(_, k) return settings[k] == true end,
+    nilOrTrue = function(_, k) return settings[k] ~= false end,
+}
+
+local PLUGIN_DIR = T.plugin .. "/"
+package.loaded["floatingdictionary._require"] = function(name)
+    local key = "floatingdictionary." .. name
+    if package.loaded[key] == nil then
+        package.loaded[key] = assert(dofile(PLUGIN_DIR .. name .. ".lua"))
+    end
+    return package.loaded[key]
+end
+
+local C = package.loaded["floatingdictionary._require"]("modules/constants")
+local ButtonSettings = package.loaded["floatingdictionary._require"]("modules/button_settings")
+local AppearanceSettings = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
+local ButtonWidgets = package.loaded["floatingdictionary._require"]("modules/button_widgets")
+local Popup = package.loaded["floatingdictionary._require"]("modules/popup_widget")
+
+local Plugin = {}
+Plugin.__index = Plugin
+ButtonSettings.attach(Plugin)
+AppearanceSettings.attach(Plugin)
+function Plugin:getExternalActions() return {} end
+
+local plugin = setmetatable({ path = T.plugin }, Plugin)
+
+-- 1. P and N appear in genVisibleActionsMenu and accept bundled SVG icons
+do
+    local menu = plugin:genVisibleActionsMenu()
+    local saw_prev, saw_next = false, false
+    for _, item in ipairs(menu) do
+        if type(item.text_func) == "function" then
+            local label = item.text_func()
+            if label:find("Previous result", 1, true) then saw_prev = true end
+            if label:find("Next result", 1, true) then saw_next = true end
+        end
+    end
+    T.check(saw_prev and saw_next, "genVisibleActionsMenu exposes Previous result (P) and Next result (N)")
+
+    local default_prev = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
+    local default_next = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
+    T.check(default_prev.text == "P" and default_next.text == "N",
+        "P and N default to single-letter initials before custom icon is set")
+
+    plugin:setActionCustomIcon(C.ACTION_NAV_PREV, "FLECHA IZQUIERDA.svg")
+    plugin:setActionCustomIcon(C.ACTION_NAV_NEXT, "FLECHA DERECHA.svg")
+    local custom_prev = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
+    local custom_next = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
+    T.check(custom_prev.icon_file ~= nil and custom_prev.icon_file:find("FLECHA IZQUIERDA.svg", 1, true) ~= nil,
+        "Previous result resolves assigned custom SVG icon")
+    T.check(custom_next.icon_file ~= nil and custom_next.icon_file:find("FLECHA DERECHA.svg", 1, true) ~= nil,
+        "Next result resolves assigned custom SVG icon")
+end
+
+-- 2. Kindle options getters/setters + ACTION_KINDLE_DICTIONARY isolation
+do
+    T.check(plugin:isKindleTabIconsEnabled() == false, "Kindle tab icons default to OFF")
+    plugin:setKindleTabIconsEnabled(true)
+    T.check(plugin:isKindleTabIconsEnabled() == true, "Kindle tab icons toggle persists")
+
+    T.check(plugin:getKindleTopBarHeight() == C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+        "Kindle top bar height returns default when unset")
+    T.check(plugin:setKindleTopBarHeight(10) == C.KINDLE_TOP_BAR_HEIGHT_MIN,
+        "Kindle top bar height clamps to min")
+    T.check(plugin:setKindleTopBarHeight(200) == C.KINDLE_TOP_BAR_HEIGHT_MAX,
+        "Kindle top bar height clamps to max")
+    T.check(plugin:setKindleTopBarHeight(54) == 54 and plugin:getKindleTopBarHeight() == 54,
+        "Kindle top bar height persists valid values")
+
+    T.check(plugin:getKindleBottomBarHeight() == C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT,
+        "Kindle bottom bar height returns default when unset")
+    T.check(plugin:setKindleBottomBarHeight(5) == C.KINDLE_BOTTOM_BAR_HEIGHT_MIN,
+        "Kindle bottom bar height clamps to min")
+    T.check(plugin:setKindleBottomBarHeight(300) == C.KINDLE_BOTTOM_BAR_HEIGHT_MAX,
+        "Kindle bottom bar height clamps to max")
+    T.check(plugin:setKindleBottomBarHeight(34) == 34 and plugin:getKindleBottomBarHeight() == 34,
+        "Kindle bottom bar height persists valid values")
+
+    local dict_action = plugin:getActionById(C.ACTION_KINDLE_DICTIONARY)
+    T.check(dict_action ~= nil and dict_action.id == C.ACTION_KINDLE_DICTIONARY,
+        "ACTION_KINDLE_DICTIONARY resolves via getActionById")
+    local leaked = false
+    for _, a in ipairs(plugin:getVisibleActions()) do
+        if a.id == C.ACTION_KINDLE_DICTIONARY then
+            leaked = true
+        end
+    end
+    T.check(not leaked, "ACTION_KINDLE_DICTIONARY never leaks into footer visible actions")
+
+    local kindle_menu = plugin:genKindleOptionsMenu()
+    T.check(#kindle_menu == 4, "genKindleOptionsMenu exposes all 4 Kindle customization rows")
+
+    shown_widgets = {}
+    plugin:showKindleTopBarHeightDialog(nil)
+    plugin:showKindleBottomBarHeightDialog(nil)
+    T.check(#shown_widgets == 2 and shown_widgets[1].value == 54 and shown_widgets[2].value == 34,
+        "Kindle bar height dialogs open SpinWidgets seeded with saved values")
+end
+
+-- 3. BreadcrumbIcon tap works even when dimmed (inactive tab)
+do
+    local tapped = 0
+    local icon_btn = ButtonWidgets.BreadcrumbIcon:new({
+        icon_file = "/tmp/test.svg",
+        icon_width = 24,
+        icon_height = 24,
+        width = 36,
+        height = 40,
+        dim = true,
+        callback = function() tapped = tapped + 1 end,
+    })
+    T.check(icon_btn.ges_events and icon_btn.ges_events.TapBreadcrumbIcon ~= nil,
+        "BreadcrumbIcon registers tap gesture when callback provided")
+    icon_btn:onTapBreadcrumbIcon()
+    T.check(tapped == 1, "dimmed inactive BreadcrumbIcon still fires tap callback")
+end
+
+-- 4. makeKindleTabsRow renders icons for icon tabs and falls back to text
+do
+    created_icon_widgets = {}
+    local clicked = nil
+    local fake_popup = setmetatable({
+        style_id = C.POPUP_STYLE_KINDLE,
+        kindle_top_bar_height = 52,
+        _kindle_tab_icon_size = 24,
+        kindle_tabs = {
+            { label = "Dictionary", icon_file = "/icons/LUPA.svg", active = true },
+            { label = "Highlight", icon_file = "/icons/RESALTADOR.svg", active = false, callback = function() clicked = "h" end },
+            { label = "Translate", active = false, callback = function() clicked = "t" end },
+        },
+    }, { __index = Popup })
+
+    local row = fake_popup:makeKindleTabsRow(600)
+    T.check(row ~= nil and #created_icon_widgets == 2,
+        "makeKindleTabsRow builds 2 IconWidgets and keeps text fallback for tab without icon")
+    T.check(created_icon_widgets[1].dim == false and created_icon_widgets[2].dim == true,
+        "active icon tab is full black (dim=false) and inactive icon tab is dimmed (dim=true)")
+    T.check(created_icon_widgets[1].file == "/icons/LUPA.svg"
+        and created_icon_widgets[2].file == "/icons/RESALTADOR.svg",
+        "makeKindleTabsRow passes exact icon_file paths to IconWidget")
+    -- Trigger inactive icon tab callback through row structure
+    row[3][1]:onTapBreadcrumbIcon()
+    T.check(clicked == "h", "tapping inactive Kindle icon tab fires its action callback")
+end
+
+T.finish("test_kindle_customization")

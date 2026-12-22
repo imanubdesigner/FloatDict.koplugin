@@ -112,6 +112,13 @@ function FloatingDictionary:getActionById(action_id)
 	if action then
 		return action
 	end
+	if action_id == C.ACTION_KINDLE_DICTIONARY then
+		return {
+			id = C.ACTION_KINDLE_DICTIONARY,
+			label = _("Dictionary"),
+			short_label = _("Dictionary"),
+		}
+	end
 	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
 		self:getExternalActions()
 		return self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil
@@ -794,7 +801,11 @@ function FloatingDictionary:genVisibleActionsMenu()
 		--
 		-- This is a deliberate guarantee of issue #3: the "Buttons shown in
 		-- preview" list must never include button icons.
-		if not action.kind or action.kind == "word_prev" or action.kind == "word_next" then
+		if not action.kind
+			or action.kind == "word_prev"
+			or action.kind == "word_next"
+			or action.kind == "nav_prev"
+			or action.kind == "nav_next" then
 			table.insert(orderable, action)
 		end
 	end

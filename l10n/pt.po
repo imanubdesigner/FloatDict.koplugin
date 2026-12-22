@@ -744,3 +744,33 @@ msgstr "Editar palavra"
 
 msgid "Enter word to look up"
 msgstr "Introduza a palavra a pesquisar"
+
+msgid "Kindle options"
+msgstr "Opções Kindle"
+
+msgid "Use icons for Kindle tabs"
+msgstr "Usar ícones nos separadores Kindle"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."
+msgstr "Mostra o ícone de cada ação em vez de palavras completas na barra superior Kindle (usa texto se nenhum ícone estiver definido)."
+
+msgid "Dictionary tab icon: %1"
+msgstr "Ícone do separador Dicionário: %1"
+
+msgid "Top bar height: %1"
+msgstr "Altura da barra superior: %1"
+
+msgid "Top bar height"
+msgstr "Altura da barra superior"
+
+msgid "Height of the top tab bar in Kindle style."
+msgstr "Altura da barra superior de separadores no estilo Kindle."
+
+msgid "Bottom bar height: %1"
+msgstr "Altura da barra inferior: %1"
+
+msgid "Bottom bar height"
+msgstr "Altura da barra inferior"
+
+msgid "Height of the bottom navigation bar in Kindle style."
+msgstr "Altura da barra inferior de navegação no estilo Kindle."

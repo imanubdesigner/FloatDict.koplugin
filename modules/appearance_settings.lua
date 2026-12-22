@@ -93,6 +93,12 @@ function FloatingDictionary:genAppearanceMenu()
 			end,
 		},
 		{
+			text = _("Kindle options"),
+			sub_item_table_func = function()
+				return self:genKindleOptionsMenu()
+			end,
+		},
+		{
 			text_func = function()
 				local label = self:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
 					and _("Screen edge") or _("Near word")
@@ -308,6 +314,134 @@ function FloatingDictionary:setPopupFontSize(size)
 	end
 	G_reader_settings:saveSetting(C.SETTING_POPUP_FONT_SIZE, valid)
 	return valid
+end
+
+-- Kindle style options -------------------------------------------------------
+function FloatingDictionary:isKindleTabIconsEnabled()
+	return G_reader_settings:isTrue(C.SETTING_KINDLE_TAB_ICONS)
+end
+
+function FloatingDictionary:setKindleTabIconsEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_KINDLE_TAB_ICONS, enabled and true or false)
+end
+
+function FloatingDictionary:getKindleTopBarHeight()
+	local saved = G_reader_settings:readSetting(C.SETTING_KINDLE_TOP_BAR_HEIGHT)
+	if type(saved) ~= "number" then
+		return C.KINDLE_TOP_BAR_HEIGHT_DEFAULT
+	end
+	return math.floor(math.max(C.KINDLE_TOP_BAR_HEIGHT_MIN, math.min(C.KINDLE_TOP_BAR_HEIGHT_MAX, saved)) + 0.5)
+end
+
+function FloatingDictionary:setKindleTopBarHeight(height)
+	height = math.floor(math.max(
+		C.KINDLE_TOP_BAR_HEIGHT_MIN,
+		math.min(C.KINDLE_TOP_BAR_HEIGHT_MAX, tonumber(height) or C.KINDLE_TOP_BAR_HEIGHT_DEFAULT)
+	) + 0.5)
+	G_reader_settings:saveSetting(C.SETTING_KINDLE_TOP_BAR_HEIGHT, height)
+	return height
+end
+
+function FloatingDictionary:getKindleBottomBarHeight()
+	local saved = G_reader_settings:readSetting(C.SETTING_KINDLE_BOTTOM_BAR_HEIGHT)
+	if type(saved) ~= "number" then
+		return C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT
+	end
+	return math.floor(math.max(C.KINDLE_BOTTOM_BAR_HEIGHT_MIN, math.min(C.KINDLE_BOTTOM_BAR_HEIGHT_MAX, saved)) + 0.5)
+end
+
+function FloatingDictionary:setKindleBottomBarHeight(height)
+	height = math.floor(math.max(
+		C.KINDLE_BOTTOM_BAR_HEIGHT_MIN,
+		math.min(C.KINDLE_BOTTOM_BAR_HEIGHT_MAX, tonumber(height) or C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT)
+	) + 0.5)
+	G_reader_settings:saveSetting(C.SETTING_KINDLE_BOTTOM_BAR_HEIGHT, height)
+	return height
+end
+
+function FloatingDictionary:genKindleOptionsMenu()
+	return {
+		{
+			text = _("Use icons for Kindle tabs"),
+			help_text = _("Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."),
+			checked_func = function()
+				return self:isKindleTabIconsEnabled()
+			end,
+			callback = function()
+				self:setKindleTabIconsEnabled(not self:isKindleTabIconsEnabled())
+			end,
+		},
+		{
+			text_func = function()
+				local icon_path = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
+				local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
+				return T(_("Dictionary tab icon: %1"), current)
+			end,
+			keep_menu_open = true,
+			separator = true,
+			callback = function(touchmenu_instance)
+				self:showActionCustomIconPicker(C.ACTION_KINDLE_DICTIONARY, touchmenu_instance, self.genKindleOptionsMenu)
+			end,
+		},
+		{
+			text_func = function()
+				return T(_("Top bar height: %1"), self:getKindleTopBarHeight())
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:showKindleTopBarHeightDialog(touchmenu_instance)
+			end,
+		},
+		{
+			text_func = function()
+				return T(_("Bottom bar height: %1"), self:getKindleBottomBarHeight())
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:showKindleBottomBarHeightDialog(touchmenu_instance)
+			end,
+		},
+	}
+end
+
+function FloatingDictionary:showKindleTopBarHeightDialog(touchmenu_instance)
+	UIManager:show(SpinWidget:new({
+		title_text = _("Top bar height"),
+		info_text = _("Height of the top tab bar in Kindle style."),
+		value = self:getKindleTopBarHeight(),
+		value_min = C.KINDLE_TOP_BAR_HEIGHT_MIN,
+		value_max = C.KINDLE_TOP_BAR_HEIGHT_MAX,
+		value_step = 2,
+		value_hold_step = 6,
+		default_value = C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+		ok_text = _("Set"),
+		callback = function(spin)
+			self:setKindleTopBarHeight(spin.value)
+			if touchmenu_instance then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	}))
+end
+
+function FloatingDictionary:showKindleBottomBarHeightDialog(touchmenu_instance)
+	UIManager:show(SpinWidget:new({
+		title_text = _("Bottom bar height"),
+		info_text = _("Height of the bottom navigation bar in Kindle style."),
+		value = self:getKindleBottomBarHeight(),
+		value_min = C.KINDLE_BOTTOM_BAR_HEIGHT_MIN,
+		value_max = C.KINDLE_BOTTOM_BAR_HEIGHT_MAX,
+		value_step = 2,
+		value_hold_step = 6,
+		default_value = C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT,
+		ok_text = _("Set"),
+		callback = function(spin)
+			self:setKindleBottomBarHeight(spin.value)
+			if touchmenu_instance then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	}))
 end
 
 -- Card height, as a fraction of the screen height. Persisted so it's
