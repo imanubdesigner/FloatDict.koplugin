@@ -821,30 +821,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 
 	local button_count = #button_widgets
 	local gap_count = math.max(0, button_count - 1)
-	local min_word_area = math.min(math.floor(content_width * 0.30), Screen:scaleBySize(120))
 	local needs_gap = button_count > 0 and header_gap or 0
-
-	-- Shrink inter-button gap to 0 if needed before wrapping onto a second row.
-	local used_gap = button_gap
-	if button_count > 0 and used_gap > 0
-		and (sum_buttons_w + used_gap * gap_count + needs_gap + min_word_area > content_width) then
-		used_gap = 0
-	end
-
-	local buttons_group = nil
-	local buttons_w = 0
-	if button_count > 0 then
-		local packed = {}
-		for index, btn in ipairs(button_widgets) do
-			if index > 1 and used_gap > 0 then
-				table.insert(packed, HorizontalSpan:new({ width = used_gap }))
-			end
-			table.insert(packed, btn)
-		end
-		buttons_group = HorizontalGroup:new(packed)
-		local sz = buttons_group:getSize()
-		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
-	end
 
 	local word_face = self.header_font_face or self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
 	local word_bold = not self.header_font_is_bold
@@ -888,11 +865,56 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		suffix_w = suffix_w + (sz and sz.w or 0)
 	end
 
-	local fits_single_row = (not buttons_group) or (buttons_w + needs_gap + min_word_area <= content_width)
+	-- Measure the headword's natural width so we wrap buttons cleanly onto a
+	-- second row rather than crushing normal words like "semplicemente" down
+	-- to "sempli..." when many action buttons are enabled.
+	local word_probe = TextWidget:new({
+		text = self.header_word or "",
+		face = word_face,
+		bold = word_bold,
+	})
+	local word_probe_sz = word_probe:getSize()
+	local word_natural_w = (word_probe_sz and word_probe_sz.w) or 0
+	word_probe:free()
+
+	local desired_word_area = math.min(word_natural_w + suffix_w, math.floor(content_width * 0.60))
+	local min_single_row_gap = button_gap > 0 and math.max(Screen:scaleBySize(2), math.floor(button_gap / 2)) or 0
+
+	local single_row_gap = button_gap
+	if button_count > 0 and gap_count > 0
+		and (sum_buttons_w + single_row_gap * gap_count + needs_gap + desired_word_area > content_width) then
+		local avail_gap = math.floor((content_width - sum_buttons_w - needs_gap - desired_word_area) / gap_count)
+		single_row_gap = math.max(min_single_row_gap, math.min(button_gap, avail_gap))
+	end
+
+	local single_row_buttons_w = sum_buttons_w + single_row_gap * gap_count
+	local fits_single_row = (button_count == 0)
+		or (single_row_buttons_w + needs_gap + desired_word_area <= content_width)
+
+	local used_gap = single_row_gap
+	if not fits_single_row and button_count > 0 then
+		used_gap = button_gap
+		if gap_count > 0 and (sum_buttons_w + used_gap * gap_count > content_width) then
+			used_gap = math.max(0, math.floor((content_width - sum_buttons_w) / gap_count))
+		end
+	end
+
+	local buttons_group = nil
+	local buttons_w = 0
+	if button_count > 0 then
+		local packed = {}
+		for index, btn in ipairs(button_widgets) do
+			if index > 1 and used_gap > 0 then
+				table.insert(packed, HorizontalSpan:new({ width = used_gap }))
+			end
+			table.insert(packed, btn)
+		end
+		buttons_group = HorizontalGroup:new(packed)
+		local sz = buttons_group:getSize()
+		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
+	end
 
 	if fits_single_row then
-		-- Drop pronunciation from the single row only if suffix alone would
-		-- squeeze the headword below a readable floor.
 		local available_left = math.max(1, content_width - buttons_w - needs_gap)
 		local word_max_w = math.max(Screen:scaleBySize(40), available_left - suffix_w)
 		if word_max_w + suffix_w > available_left then
@@ -944,7 +966,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 			left_group,
 			HorizontalSpan:new({ width = left_filler }),
 		}),
-		VerticalSpan:new({ width = Screen:scaleBySize(4) }),
+		VerticalSpan:new({ width = Screen:scaleBySize(6) }),
 		HorizontalGroup:new({
 			buttons_group,
 			HorizontalSpan:new({ width = buttons_filler }),

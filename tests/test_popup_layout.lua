@@ -343,4 +343,31 @@ do
     end
 end
 
+-- 4. Kobo Compact wraps buttons to row 2 instead of truncating headword when crowded
+do
+    local crowded_actions = {}
+    for _ = 1, 12 do
+        table.insert(crowded_actions, { spec = { icon = "appbar.search" }, callback = noop })
+    end
+    local p_crowded = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        header_word = "semplicemente",
+        header_counter = " · 1/3",
+        header_font_face = { size = 38 },
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = crowded_actions,
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    -- Under overflow, makeHeaderWithButtons returns a VerticalGroup with 3 children
+    -- (headword row, VerticalSpan, buttons row), keeping the card width intact.
+    T.check(
+        p_crowded.container:getSize().w == SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_side_margin,
+        "Kobo Compact crowded header stays within card width when wrapping to 2 rows"
+    )
+end
+
 T.finish("test_popup_layout")

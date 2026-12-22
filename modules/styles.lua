@@ -121,8 +121,8 @@ local POPUP_STYLE_LAYOUT = {
 		-- Kobo Compact: reuses Kobo's rectangular card and margins, moves the
 		-- action buttons into a single native header row beside the headword
 		-- (keeping the same homogeneous 1.0x icon size as every other style
-		-- with tight top/bottom padding), and omits the bottom footer bar.
-		panel_padding_top = Screen:scaleBySize(6),
+		-- with balanced breathing room), and omits the bottom footer bar.
+		panel_padding_top = Screen:scaleBySize(8),
 		panel_padding_bottom = Screen:scaleBySize(8),
 		text_button_gap = 0,
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
@@ -140,8 +140,8 @@ local POPUP_STYLE_LAYOUT = {
 		button_layout_mode = "compact_left",
 		buttons_in_header = true,
 		button_height_scale = 0.78,
-		button_compact_gap = Screen:scaleBySize(4),
-		header_separator_gap_top = Screen:scaleBySize(4),
+		button_compact_gap = Screen:scaleBySize(6),
+		header_separator_gap_top = Screen:scaleBySize(6),
 		header_separator_gap_bottom = Screen:scaleBySize(6),
 	},
 	[C.POPUP_STYLE_KINDLE] = {
