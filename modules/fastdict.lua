@@ -198,7 +198,31 @@ function FloatingDictionary:patchFastDict()
 		if plugin:isFastDictEnabled() and not fastdict_shared.session_disabled and not fuzzy_search then
 			local t0 = os.clock()
 			local ok, results_or_err, reason = pcall(function()
-				return plugin:getFastDictEngine(rd):lookup_words(words, dict_names)
+				local results, defer_reason = plugin:getFastDictEngine(rd):lookup_words(words, dict_names)
+				-- rawSdcv's contract is (cancelled, all_results) where
+				-- all_results is an array with one result array per requested
+				-- word. Reject a malformed engine response rather than letting
+				-- it reach ReaderDictionary:startSdcv's flattening loop and
+				-- crash the lookup; sdcv will answer it instead.
+				if results ~= nil then
+					if type(results) ~= "table" or #results ~= #words then
+						return nil, "malformed engine result"
+					end
+					for i = 1, #words do
+						if type(results[i]) ~= "table" then
+							return nil, "malformed engine result for word " .. tostring(i)
+						end
+						for _, entry in ipairs(results[i]) do
+							if type(entry) ~= "table"
+								or type(entry.dict) ~= "string"
+								or type(entry.word) ~= "string"
+								or type(entry.definition) ~= "string" then
+								return nil, "malformed engine entry for word " .. tostring(i)
+							end
+						end
+					end
+				end
+				return results, defer_reason
 			end)
 			if ok then
 				if results_or_err then
@@ -232,11 +256,15 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	UIManager:nextTick(function()
 		local engine = self:getFastDictEngine(rd)
 		local t0 = os.clock()
-		local ok, err
-		if rebuild then
-			ok, err = engine:rebuild_all()
-		else
-			ok, err = engine:build_all()
+		local call_ok, ok, err = pcall(function()
+			if rebuild then
+				return engine:rebuild_all()
+			else
+				return engine:build_all()
+			end
+		end)
+		if not call_ok then
+			ok, err = nil, ok -- pcall's second return is the error value
 		end
 		UIManager:close(info)
 		if ok then

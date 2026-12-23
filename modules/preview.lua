@@ -297,7 +297,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 			-- never deep inside the definition, so this can never
 			-- accidentally pull a later, unrelated "pron"-classed fragment
 			-- (e.g. inside a usage example) out of the body.
-			local head = html:sub(1, 400)
+			local head = U.truncateUtf8(html, 400)
 			local pos = 1
 			while true do
 				local tag_s, tag_e, classes = head:find('<span[^>]-class%s*=%s*"([^"]*)"[^>]*>', pos)

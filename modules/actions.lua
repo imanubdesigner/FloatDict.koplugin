@@ -437,7 +437,7 @@ function FloatingDictionary:getSelectionContext(word)
 	end
 
 	if #context > C.WORD_REVIEW_CONTEXT_MAX_CHARS then
-		context = context:sub(1, C.WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
+		context = U.truncateUtf8(context, C.WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
 	end
 
 	return context
