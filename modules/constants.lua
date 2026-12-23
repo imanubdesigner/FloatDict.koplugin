@@ -36,8 +36,11 @@ Constants.CARD_HEIGHT_RATIO_MIN = 0.20
 Constants.CARD_HEIGHT_RATIO_MAX = 1.00
 -- At or above this height ratio (or when the card leaves too little space
 -- outside for reliable e-ink tap-to-dismiss), the popup shows a top-right
--- Close button so the user is never trapped on devices without a Back key.
+-- Close button so the user is never trapped on devices without a Back key,
+-- and reserves top safe-area clearance so the card never slices across a top
+-- status/header bar (clock, title, battery) on Kindle/Kobo.
 Constants.CARD_FULLSCREEN_CLOSE_RATIO = 0.85
+Constants.CARD_FULLSCREEN_TOP_CLEARANCE = Screen:scaleBySize(30)
 Constants.MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 
 Constants.KOREADER_ICON_SIZE = Screen:scaleBySize(24)

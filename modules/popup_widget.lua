@@ -178,16 +178,25 @@ function FloatingDictionaryPopup:init()
 	self.width = screen_width - 2 * side_margin
 
 	local height_ratio = self.card_height_ratio or C.PANEL_MAX_HEIGHT_RATIO
-	-- Keep top and bottom outer margins symmetric (Classic/Kobo keep their
-	-- card frame on all four sides; Kindle has edge_margin == 0 so 100% fills
-	-- the entire screen edge-to-edge).
-	local max_available_height = math.max(1, screen_height - 2 * edge_margin)
-	local max_popup_height = math.min(
+	local prelim_max_h = math.min(
 		math.max(1, math.floor(screen_height * height_ratio) - edge_margin),
-		max_available_height
+		math.max(1, screen_height - 2 * edge_margin)
 	)
 	local show_close_button = height_ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
-		or (screen_height - max_popup_height) < Screen:scaleBySize(96)
+		or (screen_height - prelim_max_h) < Screen:scaleBySize(96)
+	-- Reserve top clearance when tall/full-screen so the card docks cleanly
+	-- below any top status/header bar (clock, book title, battery) instead of
+	-- slicing across its text; bottom keeps the style's own outer edge margin
+	-- (0 on Kindle for flush bottom docking, 6-10dp on Classic/Kobo).
+	local top_margin = show_close_button
+		and math.max(edge_margin, C.CARD_FULLSCREEN_TOP_CLEARANCE)
+		or edge_margin
+	local bottom_margin = edge_margin
+	local max_available_height = math.max(1, screen_height - top_margin - bottom_margin)
+	local max_popup_height = math.min(
+		math.max(1, math.floor(screen_height * height_ratio) - bottom_margin),
+		max_available_height
+	)
 
 	if Device:isTouchDevice() then
 		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
@@ -405,8 +414,9 @@ function FloatingDictionaryPopup:init()
 	-- would sit at the screen edge and is useless, so that same black rule
 	-- (same color/thickness/renderer as the one shown when the card is at
 	-- the bottom) is used as the separator under the dictionary name instead
-	-- of the gray hairline. The card never shows both at once.
-	local kindle_top_docked = (layout.top_border_only and self.anchor_top) and true or false
+	-- of the gray hairline. When tall/full-screen (show_close_button), always
+	-- draw the crisp top rule below the top status bar instead.
+	local kindle_top_docked = (layout.top_border_only and self.anchor_top and not show_close_button) and true or false
 	local body_sep_h = layout.button_row_separator_width
 	local body_sep_color = layout.body_separator_color
 	local kindle_end_line_h = 0
@@ -475,7 +485,7 @@ function FloatingDictionaryPopup:init()
 	end
 
 	self.height = fixed_height + html_height
-	self._fills_screen = (screen_height - self.height) < Screen:scaleBySize(96)
+	self._fills_screen = (max_available_height - self.height) < Screen:scaleBySize(48)
 
 	local body_rows = {}
 	if layout.top_border_only and not kindle_top_docked then
@@ -532,13 +542,21 @@ function FloatingDictionaryPopup:init()
 	})
 
 	if self.center_on_screen then
-		-- Word-review popup: centered exactly in the middle of the screen,
-		-- both horizontally and vertically, instead of anchored to an edge.
-		self.card_y = math.max(0, math.floor((screen_height - self.height) / 2))
-		self[1] = CenterContainer:new({
-			dimen = Screen:getSize(),
-			card_row,
-		})
+		-- Word-review popup: centered inside the safe vertical band so tall
+		-- cards still clear any top status bar cleanly.
+		if top_margin > bottom_margin then
+			self.card_y = top_margin + math.max(0, math.floor((max_available_height - self.height) / 2))
+			self[1] = VerticalGroup:new({
+				VerticalSpan:new({ width = self.card_y }),
+				card_row,
+			})
+		else
+			self.card_y = math.max(0, math.floor((screen_height - self.height) / 2))
+			self[1] = CenterContainer:new({
+				dimen = Screen:getSize(),
+				card_row,
+			})
+		end
 	else
 		-- Hug the card as close as possible to the actual selection, the
 		-- same way the small "Highlight / Add Note" menu (FloatingActionMenu)
@@ -565,14 +583,14 @@ function FloatingDictionaryPopup:init()
 			end
 		end
 
-		local min_y = edge_margin
-		local max_y = screen_height - self.height - edge_margin
+		local min_y = top_margin
+		local max_y = screen_height - self.height - bottom_margin
 		local target_y
 		if sel_top and sel_bottom then
 			local top_candidate = sel_top - gap - self.height
 			local bottom_candidate = sel_bottom + gap
 			local fits_top = top_candidate >= min_y
-			local fits_bottom = (bottom_candidate + self.height) <= (screen_height - edge_margin)
+			local fits_bottom = (bottom_candidate + self.height) <= (screen_height - bottom_margin)
 
 			if self.anchor_top and fits_top then
 				target_y = top_candidate
@@ -583,7 +601,7 @@ function FloatingDictionaryPopup:init()
 			elseif fits_bottom then
 				target_y = bottom_candidate
 			elseif max_y < min_y then
-				target_y = math.max(0, math.floor((screen_height - self.height) / 2))
+				target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
 			else
 				-- Neither side has room without running off screen: clamp
 				-- fully on screen, closest to the preferred side, rather
@@ -592,10 +610,10 @@ function FloatingDictionaryPopup:init()
 				target_y = math.max(min_y, math.min(target_y, max_y))
 			end
 		elseif max_y < min_y then
-			target_y = math.max(0, math.floor((screen_height - self.height) / 2))
+			target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
 		else
 			-- No usable selection boxes (or screen_edge mode): anchor cleanly
-			-- inside the symmetric top/bottom outer margins.
+			-- inside the top safe-area and bottom outer margins.
 			target_y = self.anchor_top and min_y or max_y
 		end
 

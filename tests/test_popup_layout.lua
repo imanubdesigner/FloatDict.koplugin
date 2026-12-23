@@ -412,7 +412,8 @@ do
         local layout = Styles.getPopupStyleLayout(style_id)
         local expected_w = SCREEN_W - 2 * layout.card_outer_side_margin
         local edge = layout.card_outer_bottom_margin
-        local expected_max_h = SCREEN_H - 2 * edge
+        local expected_top = math.max(edge, C.CARD_FULLSCREEN_TOP_CLEARANCE)
+        local expected_max_h = SCREEN_H - expected_top - edge
 
         for _, anchor_top in ipairs({ true, false }) do
             for _, border in ipairs({ 0, 2, 6 }) do
@@ -446,9 +447,9 @@ do
                     string.format("%s 100%% (top=%s, b=%d): height %d (container %d) == %d", style_id, tostring(anchor_top), border, p.height, csz.h, expected_max_h)
                 )
                 T.check(
-                    p.card_y == edge and (SCREEN_H - (p.card_y + p.height)) == edge,
-                    string.format("%s 100%% (top=%s, b=%d): symmetric top=%d bottom=%d == edge=%d",
-                        style_id, tostring(anchor_top), border, p.card_y, SCREEN_H - (p.card_y + p.height), edge)
+                    p.card_y == expected_top and (SCREEN_H - (p.card_y + p.height)) == edge,
+                    string.format("%s 100%% (top=%s, b=%d): top=%d (clears status bar >=%d), bottom=%d == edge=%d",
+                        style_id, tostring(anchor_top), border, p.card_y, expected_top, SCREEN_H - (p.card_y + p.height), edge)
                 )
                 T.check(
                     p._close_button ~= nil,
@@ -548,7 +549,10 @@ do
         })
         T.check(p_kindle_tabs._close_button ~= nil, "Kindle 100% with tabs has Close button")
         T.check(p_kindle_tabs.container:getSize().w == SCREEN_W, "Kindle 100% with tabs + Close stays exact screen width")
-        T.check(p_kindle_tabs.container:getSize().h == SCREEN_H, "Kindle 100% with tabs + Close fills exact screen height")
+        T.check(p_kindle_tabs.container:getSize().h == SCREEN_H - C.CARD_FULLSCREEN_TOP_CLEARANCE,
+            "Kindle 100% with tabs + Close fills screen below top status bar")
+        T.check(p_kindle_tabs.card_y == C.CARD_FULLSCREEN_TOP_CLEARANCE,
+            "Kindle 100% starts cleanly below top status bar clearance")
 
         local p_breadcrumb = Popup:new({
             style_id = C.POPUP_STYLE_CLASSIC,
@@ -579,8 +583,8 @@ do
         T.check(p_review._close_button ~= nil, "Word Review 100% has Close button in title bar")
         T.check(p_review.container:getSize().w == SCREEN_W - 2 * kobo_layout.card_outer_side_margin,
             "Word Review 100% title + Close stays exact card width")
-        T.check(p_review.card_y == kobo_layout.card_outer_bottom_margin,
-            "Word Review 100% stays centered with symmetric margins")
+        T.check(p_review.card_y == math.max(kobo_layout.card_outer_bottom_margin, C.CARD_FULLSCREEN_TOP_CLEARANCE),
+            "Word Review 100% starts cleanly below top status bar clearance")
 
         local p_kc_empty = Popup:new({
             style_id = C.POPUP_STYLE_KOBO_COMPACT,
