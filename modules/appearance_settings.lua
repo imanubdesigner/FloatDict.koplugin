@@ -144,6 +144,23 @@ function FloatingDictionary:genAppearanceMenu()
 				self:showCardHeightDialog(touchmenu_instance)
 			end,
 		},
+	}
+
+	if self:getCardHeightRatio() >= C.CARD_FULLSCREEN_CLOSE_RATIO then
+		table.insert(remaining, {
+			text_func = function()
+				local icon_path = self:getActionCustomIcon(C.ACTION_CLOSE)
+				local current = icon_path and icon_path:match("([^/]+)$") or _("default (×)")
+				return T(_("Close button icon: %1"), current)
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:showActionCustomIconPicker(C.ACTION_CLOSE, touchmenu_instance, self.genAppearanceMenu)
+			end,
+		})
+	end
+
+	local tail = {
 		{
 			text_func = function()
 				return T(_("Popup font size: %1"), self:getPopupFontSize())
@@ -200,6 +217,9 @@ function FloatingDictionary:genAppearanceMenu()
 	}
 
 	for _, item in ipairs(remaining) do
+		table.insert(items, item)
+	end
+	for _, item in ipairs(tail) do
 		table.insert(items, item)
 	end
 	return items
@@ -778,6 +798,7 @@ function FloatingDictionary:showCardHeightDialog(touchmenu_instance)
 						self:setCardHeightRatio(clamped_percent / 100)
 						UIManager:close(dialog)
 						if touchmenu_instance then
+							touchmenu_instance.item_table = self:genAppearanceMenu()
 							touchmenu_instance:updateItems()
 						end
 					end,

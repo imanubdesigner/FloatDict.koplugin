@@ -370,4 +370,347 @@ do
     )
 end
 
+-- 5. 100% max card height: symmetric margins, full-screen Kindle, automatic
+--    top-right Close button (>= 85%), and bidirectional vertical swipe dismiss
+do
+    T.check(C.CARD_HEIGHT_RATIO_MAX == 1.00, "CARD_HEIGHT_RATIO_MAX raised to 1.00 (100%)")
+    T.check(C.CARD_FULLSCREEN_CLOSE_RATIO == 0.85, "CARD_FULLSCREEN_CLOSE_RATIO is 0.85")
+
+    -- Verify settings clamping via appearance_settings.lua
+    local stored = {}
+    local prev_settings = G_reader_settings
+    G_reader_settings = {
+        readSetting = function(_, k) return stored[k] end,
+        saveSetting = function(_, k, v) stored[k] = v end,
+        isTrue = function() return false end,
+        nilOrTrue = function() return true end,
+    }
+    local FD = {}
+    local Appearance = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
+    Appearance.attach(FD)
+    FD:setCardHeightRatio(1.00)
+    T.check(FD:getCardHeightRatio() == 1.00, "setCardHeightRatio accepts 1.00 (100%)")
+    FD:setCardHeightRatio(1.50)
+    T.check(FD:getCardHeightRatio() == 1.00, "setCardHeightRatio clamps >1.00 to 1.00")
+    FD:setCardHeightRatio(0.05)
+    T.check(FD:getCardHeightRatio() == C.CARD_HEIGHT_RATIO_MIN, "setCardHeightRatio clamps <min to min")
+    G_reader_settings = prev_settings
+
+    -- Build a long HTML body so dynamic height stays at the ceiling (full screen)
+    local long_lines = {}
+    for i = 1, 80 do
+        long_lines[i] = "<p>Definition sense " .. i .. ": a detailed multi-line learner dictionary entry with examples.</p>"
+    end
+    local long_html = table.concat(long_lines)
+
+    for _, style_id in ipairs({
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }) do
+        local layout = Styles.getPopupStyleLayout(style_id)
+        local expected_w = SCREEN_W - 2 * layout.card_outer_side_margin
+        local edge = layout.card_outer_bottom_margin
+        local expected_max_h = SCREEN_H - 2 * edge
+
+        for _, anchor_top in ipairs({ true, false }) do
+            for _, border in ipairs({ 0, 2, 6 }) do
+                local closed = 0
+                local p = Popup:new({
+                    style_id = style_id,
+                    border_thickness = border,
+                    card_height_ratio = 1.00,
+                    html_body = long_html,
+                    header_word = "ephemeral",
+                    button_icon_size = math.floor(24 * 0.8 * SCALE),
+                    button_row_height = math.floor(46 * 0.8 * SCALE),
+                    actions = {
+                        { spec = { icon = "appbar.search" }, callback = noop },
+                        { spec = { text = "W" }, callback = noop },
+                    },
+                    anchor_top = anchor_top,
+                    popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+                    close_preview_callback = function()
+                        closed = closed + 1
+                        return true
+                    end,
+                })
+                local csz = p.container:getSize()
+                T.check(
+                    csz.w == expected_w,
+                    string.format("%s 100%% (top=%s, b=%d): width %d == %d", style_id, tostring(anchor_top), border, csz.w, expected_w)
+                )
+                T.check(
+                    csz.h == expected_max_h and p.height == expected_max_h,
+                    string.format("%s 100%% (top=%s, b=%d): height %d (container %d) == %d", style_id, tostring(anchor_top), border, p.height, csz.h, expected_max_h)
+                )
+                T.check(
+                    p.card_y == edge and (SCREEN_H - (p.card_y + p.height)) == edge,
+                    string.format("%s 100%% (top=%s, b=%d): symmetric top=%d bottom=%d == edge=%d",
+                        style_id, tostring(anchor_top), border, p.card_y, SCREEN_H - (p.card_y + p.height), edge)
+                )
+                T.check(
+                    p._close_button ~= nil,
+                    string.format("%s 100%% (top=%s, b=%d): Close button created", style_id, tostring(anchor_top), border)
+                )
+                local bsz = p._close_button:getSize()
+                T.check(
+                    bsz.w >= 40 * SCALE,
+                    string.format("%s 100%%: Close button width %d >= %d (e-ink touch target)", style_id, bsz.w, 40 * SCALE)
+                )
+                p._close_button.callback()
+                T.check(closed == 1, string.format("%s 100%%: Close button triggers close_preview_callback", style_id))
+
+                -- Full-screen card dismisses on BOTH north and south vertical swipes
+                T.check(p._fills_screen == true, string.format("%s 100%%: _fills_screen is true", style_id))
+                T.check(p:onSwipeFollow(nil, { direction = "north" }) == true and closed == 2,
+                    string.format("%s 100%%: swipe north dismisses full-screen card", style_id))
+                T.check(p:onSwipeFollow(nil, { direction = "south" }) == true and closed == 3,
+                    string.format("%s 100%%: swipe south dismisses full-screen card", style_id))
+            end
+        end
+
+        -- Compact card (70% and default 38%) must NOT show Close button
+        local p_compact = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.70,
+            html_body = "<p>Short definition.</p>",
+            header_word = "cat",
+            button_icon_size = math.floor(24 * 0.8 * SCALE),
+            button_row_height = math.floor(46 * 0.8 * SCALE),
+            actions = { { spec = { icon = "appbar.search" }, callback = noop } },
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_compact._close_button == nil, style_id .. " 70%: no Close button on compact card")
+        T.check(p_compact._fills_screen == false, style_id .. " 70%: _fills_screen is false")
+    end
+
+    -- Compact directional swipe remains unchanged (bottom-anchored ignores north, closes on south)
+    do
+        local closed = 0
+        local p_bottom = Popup:new({
+            style_id = C.POPUP_STYLE_CLASSIC,
+            border_thickness = 2,
+            card_height_ratio = 0.50,
+            html_body = "<p>Short definition.</p>",
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+            close_preview_callback = function()
+                closed = closed + 1
+                return true
+            end,
+        })
+        T.check(p_bottom:onSwipeFollow(nil, { direction = "north" }) == false and closed == 0,
+            "compact bottom card ignores swipe north")
+        T.check(p_bottom:onSwipeFollow(nil, { direction = "south" }) == true and closed == 1,
+            "compact bottom card closes on swipe south")
+    end
+
+    -- 100% card with short definition still shrinks dynamically while keeping Close button
+    do
+        local p_short_100 = Popup:new({
+            style_id = C.POPUP_STYLE_CLASSIC,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = "<p>A small feline.</p>",
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_short_100._close_button ~= nil, "100% card with short entry still exposes Close button")
+        T.check(p_short_100.height < SCREEN_H * 0.5, "100% card with short entry still shrinks dynamically")
+        T.check(p_short_100._fills_screen == false, "100% card shrunk to short entry has _fills_screen == false")
+    end
+
+    -- Top-bar sharing at 100%: Kindle tabs, long breadcrumb, Word Review title, Kobo Compact with 0 actions
+    do
+        local p_kindle_tabs = Popup:new({
+            style_id = C.POPUP_STYLE_KINDLE,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = long_html,
+            kindle_top_bar_height = C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+            kindle_bottom_bar_height = C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT,
+            kindle_tabs = {
+                { label = "Dictionary", active = true },
+                { label = "Highlight", active = false, callback = noop },
+                { label = "Wikipedia", active = false, callback = noop },
+                { label = "Translate", active = false, callback = noop },
+            },
+            actions = {
+                { spec = { icon = "chevron.left" }, callback = noop },
+                { spec = { icon = "chevron.right" }, callback = noop },
+            },
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_kindle_tabs._close_button ~= nil, "Kindle 100% with tabs has Close button")
+        T.check(p_kindle_tabs.container:getSize().w == SCREEN_W, "Kindle 100% with tabs + Close stays exact screen width")
+        T.check(p_kindle_tabs.container:getSize().h == SCREEN_H, "Kindle 100% with tabs + Close fills exact screen height")
+
+        local p_breadcrumb = Popup:new({
+            style_id = C.POPUP_STYLE_CLASSIC,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = long_html,
+            breadcrumb_labels = {
+                "alpha",
+                "supercalifragilisticexpialidociouscompoundwordexceedingnormalwidth",
+            },
+            anchor_top = true,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        local classic_w = SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC).card_outer_side_margin
+        T.check(p_breadcrumb._close_button ~= nil, "Classic 100% with breadcrumb has Close button")
+        T.check(p_breadcrumb.container:getSize().w == classic_w, "Classic 100% with long breadcrumb + Close does not widen card")
+
+        local p_review = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = long_html,
+            center_on_screen = true,
+            custom_title = "Word to review",
+            actions = {},
+        })
+        local kobo_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
+        T.check(p_review._close_button ~= nil, "Word Review 100% has Close button in title bar")
+        T.check(p_review.container:getSize().w == SCREEN_W - 2 * kobo_layout.card_outer_side_margin,
+            "Word Review 100% title + Close stays exact card width")
+        T.check(p_review.card_y == kobo_layout.card_outer_bottom_margin,
+            "Word Review 100% stays centered with symmetric margins")
+
+        local p_kc_empty = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = long_html,
+            header_word = "ubiquitous",
+            actions = {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_kc_empty._close_button ~= nil, "Kobo Compact 100% with 0 user actions still shows Close button")
+        T.check(p_kc_empty._close_button.align == "right" and p_kc_empty._close_button.padding_right == 0,
+            "Close button is flush-right aligned to content_width margin")
+        T.check(p_kc_empty.container:getSize().w == SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_side_margin,
+            "Kobo Compact 100% with 0 user actions stays exact card width")
+
+        -- Kobo Compact 100% with 12 crowded buttons + large headword (2-row header):
+        -- Close button stays pinned on row 1 (same row as headword), right-aligned
+        -- to content_width, NOT pushed down onto row 2 with the action buttons.
+        local kc_12_actions = {}
+        for _ = 1, 12 do
+            table.insert(kc_12_actions, { spec = { icon = "appbar.search" }, callback = noop })
+        end
+        local p_kc_12 = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            html_body = long_html,
+            header_word = "announcement",
+            header_font_face = { size = 38 },
+            button_icon_size = 24 * SCALE,
+            button_row_height = 46 * SCALE,
+            actions = kc_12_actions,
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        local kc_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT)
+        local kc_expected_w = SCREEN_W - 2 * kc_layout.card_outer_side_margin
+        T.check(p_kc_12._close_button ~= nil, "Kobo Compact 100% with 12 buttons has Close button")
+        T.check(p_kc_12.container:getSize().w == kc_expected_w,
+            "Kobo Compact 100% with 12 buttons stays exact card width")
+        -- Inspect header VerticalGroup: row 1 is body_rows[2][2][1], row 2 is body_rows[2][2][3]
+        local header_vg = p_kc_12.container[1][2][2]
+        local row1 = header_vg[1]
+        local row2 = header_vg[3]
+        local function containsWidget(node, target)
+            if node == target then return true end
+            if type(node) ~= "table" then return false end
+            for i = 1, #node do
+                if containsWidget(node[i], target) then return true end
+            end
+            return false
+        end
+        T.check(containsWidget(row1, p_kc_12._close_button),
+            "Kobo Compact 100% 2-row header: Close button is on row 1 (headword row)")
+        T.check(not containsWidget(row2, p_kc_12._close_button),
+            "Kobo Compact 100% 2-row header: Close button is NOT on row 2 (actions row)")
+        T.check(row1:getSize().w == row2:getSize().w,
+            "Kobo Compact 100% 2-row header: row 1 (with Close) and row 2 match exact content_width")
+    end
+
+    -- 6. Custom Close button icon (ACTION_CLOSE virtual action + Appearance menu)
+    do
+        local stored = {}
+        local prev_settings = G_reader_settings
+        G_reader_settings = {
+            readSetting = function(_, k) return stored[k] end,
+            saveSetting = function(_, k, v) stored[k] = v end,
+            isTrue = function() return false end,
+            nilOrTrue = function() return true end,
+        }
+        local FD = {
+            getExternalActions = function() return {} end,
+            isShowExternalButtonsEnabled = function() return false end,
+            getActionCustomIcon = function() return nil end,
+        }
+        local Appearance = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
+        local ButtonSettings = package.loaded["floatingdictionary._require"]("modules/button_settings")
+        Appearance.attach(FD)
+        ButtonSettings.attach(FD)
+
+        local close_action = FD:getActionById(C.ACTION_CLOSE)
+        T.check(close_action ~= nil and close_action.id == C.ACTION_CLOSE,
+            "ACTION_CLOSE resolves via getActionById for the icon picker")
+        local leaked = false
+        for _, a in ipairs(FD:getVisibleActions()) do
+            if a.id == C.ACTION_CLOSE then leaked = true end
+        end
+        T.check(not leaked, "ACTION_CLOSE never leaks into footer visible actions")
+
+        local function hasCloseIconMenuItem(items)
+            for _, it in ipairs(items) do
+                local txt = it.text or (it.text_func and it.text_func()) or ""
+                if txt:find("Close button icon", 1, true) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        FD:setCardHeightRatio(0.70)
+        T.check(not hasCloseIconMenuItem(FD:genAppearanceMenu()),
+            "Appearance menu hides Close button icon when card height < 85%")
+        FD:setCardHeightRatio(0.85)
+        T.check(hasCloseIconMenuItem(FD:genAppearanceMenu()),
+            "Appearance menu shows Close button icon when card height >= 85%")
+        FD:setCardHeightRatio(1.00)
+        T.check(hasCloseIconMenuItem(FD:genAppearanceMenu()),
+            "Appearance menu shows Close button icon when card height == 100%")
+        G_reader_settings = prev_settings
+
+        local p_custom_x = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = 1.00,
+            close_icon_file = "/custom/icons/close-alt.svg",
+            html_body = long_html,
+            header_word = "announcement",
+            actions = {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_custom_x._close_button ~= nil, "Popup with custom close_icon_file creates Close button")
+        T.check(p_custom_x._close_button.icon_file == "/custom/icons/close-alt.svg"
+            and p_custom_x._close_button.icon == nil,
+            "Custom close_icon_file overrides built-in Close icon")
+        T.check(p_custom_x._close_button.align == "right" and p_custom_x._close_button.padding_right == 0,
+            "Custom Close button keeps flush-right margin alignment")
+    end
+end
+
 T.finish("test_popup_layout")

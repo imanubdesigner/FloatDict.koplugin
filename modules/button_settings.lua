@@ -120,6 +120,13 @@ function FloatingDictionary:getActionById(action_id)
 			short_label = _("Dictionary"),
 		}
 	end
+	if action_id == C.ACTION_CLOSE then
+		return {
+			id = C.ACTION_CLOSE,
+			label = _("Close"),
+			short_label = "×",
+		}
+	end
 	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
 		self:getExternalActions()
 		return self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil

@@ -126,7 +126,9 @@ local PreviewButton = InputContainer:extend({
 	height = Screen:scaleBySize(48),
 	icon_width = C.KOREADER_ICON_SIZE,
 	icon_height = C.KOREADER_ICON_SIZE,
-	align = "center", -- "center" (default, used for footer icons) or "left" (text rows)
+	align = "center", -- "center" (default, used for footer icons), "left" (text rows), or "right" (top-right Close)
+	padding_left = nil, -- optional horizontal padding overrides (defaults to Size.padding.button)
+	padding_right = nil,
 	bold = true, -- text-label buttons are bold by default; pass false for a plain-weight label
 	fgcolor = nil, -- optional explicit text color for a text-fallback label (e.g. the Kindle
 	              -- style's inactive tabs); falls back to the disabled/normal default below
@@ -139,7 +141,8 @@ function PreviewButton:init()
 	-- Borderless buttons: keep the touch area, but remove the visible
 	-- button frame so the footer looks like a native icon toolbar.
 	local bordersize = 0
-	local padding_h = Size.padding.button
+	local padding_l = self.padding_left ~= nil and self.padding_left or Size.padding.button
+	local padding_r = self.padding_right ~= nil and self.padding_right or Size.padding.button
 	local auto_width = self.width == nil and self.auto_width
 	local outer_w
 	if not auto_width then
@@ -153,7 +156,7 @@ function PreviewButton:init()
 	else
 		padding_v = math.min(padding_v, math.max(0, math.floor(outer_h / 6)))
 	end
-	local inner_w = outer_w and math.max(1, outer_w - 2 * bordersize - 2 * padding_h) or nil
+	local inner_w = outer_w and math.max(1, outer_w - 2 * bordersize - padding_l - padding_r) or nil
 	local inner_h = math.max(1, outer_h - 2 * bordersize - 2 * padding_v)
 	local label
 
@@ -193,7 +196,7 @@ function PreviewButton:init()
 		local natural = label:getSize()
 		if natural and natural.w and natural.w > inner_w then
 			inner_w = natural.w
-			outer_w = inner_w + 2 * bordersize + 2 * padding_h
+			outer_w = inner_w + 2 * bordersize + padding_l + padding_r
 		end
 	end
 
@@ -202,7 +205,7 @@ function PreviewButton:init()
 		-- no stretching to a fixed slot width.
 		local label_size = label:getSize()
 		inner_w = math.max(1, (label_size and label_size.w or 0))
-		outer_w = inner_w + 2 * bordersize + 2 * padding_h
+		outer_w = inner_w + 2 * bordersize + padding_l + padding_r
 	end
 
 	self.label_widget = label
@@ -222,6 +225,19 @@ function PreviewButton:init()
 				HorizontalSpan:new({ width = spacer_width }),
 			}),
 		})
+	elseif self.align == "right" then
+		-- Flush the icon/label against the right edge of the touch box so a
+		-- top-right Close button aligns optically with the content's right
+		-- margin while keeping its extra touch width extending inward.
+		local label_size = label:getSize()
+		local spacer_width = math.max(0, inner_w - (label_size and label_size.w or 0))
+		content = CenterContainer:new({
+			dimen = Geom:new({ w = inner_w, h = inner_h }),
+			HorizontalGroup:new({
+				HorizontalSpan:new({ width = spacer_width }),
+				label,
+			}),
+		})
 	else
 		content = CenterContainer:new({
 			dimen = Geom:new({ w = inner_w, h = inner_h }),
@@ -233,8 +249,8 @@ function PreviewButton:init()
 		show_parent = self.show_parent,
 		bordersize = bordersize,
 		background = Blitbuffer.COLOR_WHITE,
-		padding_left = padding_h,
-		padding_right = padding_h,
+		padding_left = padding_l,
+		padding_right = padding_r,
 		padding_top = padding_v,
 		padding_bottom = padding_v,
 		content,

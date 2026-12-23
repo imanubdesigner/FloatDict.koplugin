@@ -819,3 +819,9 @@ msgstr "Altura de barra inferior"
 
 msgid "Height of the bottom navigation bar in Kindle style."
 msgstr "Altura de la barra inferior de navegación en el estilo Kindle."
+
+msgid "Close button icon: %1"
+msgstr "Icono del botón cerrar: %1"
+
+msgid "default (×)"
+msgstr "predeterminado (×)"

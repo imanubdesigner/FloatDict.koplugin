@@ -37,6 +37,21 @@ local BreadcrumbWord = ButtonWidgets.BreadcrumbWord
 local BreadcrumbIcon = ButtonWidgets.BreadcrumbIcon
 local Screen = Device.screen
 
+local function centerVertically(widget, widget_h, target_h)
+	local extra = target_h - widget_h
+	if extra <= 0 then
+		return widget
+	end
+	local pad_top = math.floor(extra / 2)
+	local pad_bottom = extra - pad_top
+	return VerticalGroup:new({
+		align = "left",
+		VerticalSpan:new({ width = pad_top }),
+		widget,
+		VerticalSpan:new({ width = pad_bottom }),
+	})
+end
+
 -- Preview popup --------------------------------------------------------------
 
 local FloatingDictionaryPopup = InputContainer:extend({
@@ -89,6 +104,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                    -- anchor_top, since the two are mutually exclusive
 	                    -- positioning modes.
 	card_height_ratio = nil, -- fraction of screen height for the card's max
+	close_icon_file = nil, -- optional custom SVG/PNG for the top-right Close button
 	                         -- height, as chosen by the user in the KOReader
 	                         -- settings menu; falls back to PANEL_MAX_HEIGHT_RATIO.
 	border_thickness = nil, -- popup border thickness in pixels, as chosen by
@@ -162,7 +178,16 @@ function FloatingDictionaryPopup:init()
 	self.width = screen_width - 2 * side_margin
 
 	local height_ratio = self.card_height_ratio or C.PANEL_MAX_HEIGHT_RATIO
-	local max_popup_height = math.floor(screen_height * height_ratio) - edge_margin
+	-- Keep top and bottom outer margins symmetric (Classic/Kobo keep their
+	-- card frame on all four sides; Kindle has edge_margin == 0 so 100% fills
+	-- the entire screen edge-to-edge).
+	local max_available_height = math.max(1, screen_height - 2 * edge_margin)
+	local max_popup_height = math.min(
+		math.max(1, math.floor(screen_height * height_ratio) - edge_margin),
+		max_available_height
+	)
+	local show_close_button = height_ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
+		or (screen_height - max_popup_height) < Screen:scaleBySize(96)
 
 	if Device:isTouchDevice() then
 		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
@@ -211,8 +236,71 @@ function FloatingDictionaryPopup:init()
 	local header_rows = {}
 	local header_extra_height = 0
 
+	-- Breadcrumb strip: only built (and only takes up space) when there's an
+	-- actual cascade trail (2+ steps) to show. Sits glued to the top of the
+	-- card, above the word/definition area, with its own thin separator line.
+	--
+	-- custom_title (used by the word-review popup) reuses this exact same
+	-- slot -- same height accounting, same separator line below it -- but
+	-- renders a plain left-aligned label instead of the tappable cascade
+	-- trail, and is never combined with an actual breadcrumb (a review card
+	-- never has cascade history of its own).
+	--
+	-- Kindle's own tab row (self.kindle_tabs, see the field comment above)
+	-- reuses this exact same slot too, and only when there's no real
+	-- cascade trail to show instead -- a genuine 2+-deep breadcrumb (the
+	-- user tapped a cross-reference link) still takes priority, so
+	-- back-navigation through the chain is never lost under Kindle style.
+	local has_breadcrumb = not self.custom_title
+		and type(self.breadcrumb_labels) == "table"
+		and #self.breadcrumb_labels > 1
+	local has_kindle_tabs = not self.custom_title
+		and type(self.kindle_tabs) == "table"
+		and #self.kindle_tabs > 0
+	local has_top_bar = (self.custom_title ~= nil) or has_breadcrumb or has_kindle_tabs
+
+	local close_gap = Screen:scaleBySize(8)
+	local top_close_btn = nil
+	local top_close_w = 0
+	local top_close_h = 0
+	if show_close_button and (has_top_bar or not buttons_in_header) then
+		local close_btn_h
+		if has_kindle_tabs and not has_breadcrumb
+			and self.style_id == C.POPUP_STYLE_KINDLE
+			and type(self.kindle_top_bar_height) == "number" then
+			close_btn_h = Screen:scaleBySize(self.kindle_top_bar_height)
+		end
+		top_close_btn = self:makeCloseButton(close_btn_h)
+		local csz = top_close_btn:getSize()
+		top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
+		top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
+		self._close_button = top_close_btn
+	end
+
+	local first_top_max_w = top_close_btn
+		and math.max(1, content_width - top_close_w - close_gap)
+		or content_width
+
+	local breadcrumb = has_breadcrumb and self:makeBreadcrumb(first_top_max_w) or nil
+	local title_widget = self.custom_title and TextWidget:new({
+		text = self.custom_title,
+		face = Font:getFace("cfont", layout.breadcrumb_font_size),
+		bold = true,
+		max_width = first_top_max_w,
+	}) or nil
+	local kindle_tabs_widget
+	if has_kindle_tabs then
+		local tabs_max_w = (not breadcrumb and top_close_btn) and first_top_max_w or content_width
+		kindle_tabs_widget = self:makeKindleTabsRow(tabs_max_w)
+		if self.style_id == C.POPUP_STYLE_KINDLE and type(self.kindle_top_bar_height) == "number" then
+			local target_h = Screen:scaleBySize(self.kindle_top_bar_height)
+			panel_padding_top = math.min(Screen:scaleBySize(4), math.max(0, math.floor(target_h * 0.1)))
+			breadcrumb_gap = math.min(layout.breadcrumb_gap, math.max(1, math.floor(target_h * 0.1)))
+		end
+	end
+
 	if buttons_in_header then
-		local header_widget = self:makeHeaderWithButtons(content_width)
+		local header_widget = self:makeHeaderWithButtons(content_width, show_close_button and not has_top_bar)
 		local header_h = self:getWidgetHeight(header_widget, self.button_row_height or C.BUTTON_HEIGHT)
 		local sep_top = layout.header_separator_gap_top or Screen:scaleBySize(4)
 		local sep_h = layout.button_row_separator_width
@@ -239,36 +327,6 @@ function FloatingDictionaryPopup:init()
 		buttons_height = self:getWidgetHeight(buttons, self.button_row_height or C.BUTTON_HEIGHT)
 	end
 
-	-- Breadcrumb strip: only built (and only takes up space) when there's an
-	-- actual cascade trail (2+ steps) to show. Sits glued to the top of the
-	-- card, above the word/definition area, with its own thin separator line.
-	--
-	-- custom_title (used by the word-review popup) reuses this exact same
-	-- slot -- same height accounting, same separator line below it -- but
-	-- renders a plain left-aligned label instead of the tappable cascade
-	-- trail, and is never combined with an actual breadcrumb (a review card
-	-- never has cascade history of its own).
-	--
-	-- Kindle's own tab row (self.kindle_tabs, see the field comment above)
-	-- reuses this exact same slot too, and only when there's no real
-	-- cascade trail to show instead -- a genuine 2+-deep breadcrumb (the
-	-- user tapped a cross-reference link) still takes priority, so
-	-- back-navigation through the chain is never lost under Kindle style.
-	local breadcrumb = not self.custom_title and self:makeBreadcrumb(content_width) or nil
-	local title_widget = self.custom_title and TextWidget:new({
-		text = self.custom_title,
-		face = Font:getFace("cfont", layout.breadcrumb_font_size),
-		bold = true,
-	}) or nil
-	local kindle_tabs_widget
-	if not self.custom_title and type(self.kindle_tabs) == "table" and #self.kindle_tabs > 0 then
-		kindle_tabs_widget = self:makeKindleTabsRow(content_width)
-		if self.style_id == C.POPUP_STYLE_KINDLE and type(self.kindle_top_bar_height) == "number" then
-			local target_h = Screen:scaleBySize(self.kindle_top_bar_height)
-			panel_padding_top = math.min(Screen:scaleBySize(4), math.max(0, math.floor(target_h * 0.1)))
-			breadcrumb_gap = math.min(layout.breadcrumb_gap, math.max(1, math.floor(target_h * 0.1)))
-		end
-	end
 	local breadcrumb_rows = {}
 	local breadcrumb_extra_height = 0
 	local top_widgets = {}
@@ -290,18 +348,31 @@ function FloatingDictionaryPopup:init()
 			-- in the card (html body, separator, buttons) with a trailing
 			-- filler span, so it stays flush left instead of being re-centered.
 			local top_widget_width = (top_widget:getSize() and top_widget:getSize().w) or 0
-			local top_filler = math.max(0, content_width - top_widget_width)
 			if top_index > 1 then
 				table.insert(breadcrumb_rows, VerticalSpan:new({ width = row_gap }))
 				top_height = top_height + row_gap
 			end
-			table.insert(breadcrumb_rows, HorizontalGroup:new({
-				HorizontalSpan:new({ width = layout.content_padding_left }),
-				top_widget,
-				HorizontalSpan:new({ width = top_filler }),
-				HorizontalSpan:new({ width = layout.content_padding_right }),
-			}))
-			top_height = top_height + widget_height
+			if top_index == 1 and top_close_btn then
+				local row_h = math.max(widget_height, top_close_h)
+				local top_filler = math.max(0, content_width - top_widget_width - top_close_w)
+				table.insert(breadcrumb_rows, HorizontalGroup:new({
+					HorizontalSpan:new({ width = layout.content_padding_left }),
+					centerVertically(top_widget, widget_height, row_h),
+					HorizontalSpan:new({ width = top_filler }),
+					centerVertically(top_close_btn, top_close_h, row_h),
+					HorizontalSpan:new({ width = layout.content_padding_right }),
+				}))
+				top_height = top_height + row_h
+			else
+				local top_filler = math.max(0, content_width - top_widget_width)
+				table.insert(breadcrumb_rows, HorizontalGroup:new({
+					HorizontalSpan:new({ width = layout.content_padding_left }),
+					top_widget,
+					HorizontalSpan:new({ width = top_filler }),
+					HorizontalSpan:new({ width = layout.content_padding_right }),
+				}))
+				top_height = top_height + widget_height
+			end
 		end
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = breadcrumb_gap }))
 		table.insert(breadcrumb_rows, LineWidget:new({
@@ -310,13 +381,26 @@ function FloatingDictionaryPopup:init()
 		}))
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
 		breadcrumb_extra_height = top_height + breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
+	elseif top_close_btn then
+		-- Near-fullscreen Classic/Kobo card without a breadcrumb/title: place
+		-- the Close button in the top-right corner without adding a redundant
+		-- empty divider line above the headword.
+		panel_padding_top = math.min(panel_padding_top, Screen:scaleBySize(4))
+		local close_filler = math.max(0, content_width - top_close_w)
+		table.insert(breadcrumb_rows, HorizontalGroup:new({
+			HorizontalSpan:new({ width = layout.content_padding_left }),
+			HorizontalSpan:new({ width = close_filler }),
+			top_close_btn,
+			HorizontalSpan:new({ width = layout.content_padding_right }),
+		}))
+		breadcrumb_extra_height = top_close_h
 	end
 
 	-- top_border_only (Kindle): only the top edge gets a border-thickness
 	-- worth of extra height (a single rule); Classic/Kobo reserve
 	-- border_thickness on both the top and bottom edge, since their
 	-- FrameContainer draws a real border on all four sides.
-	local border_height_allowance = layout.top_border_only and border_thickness or (2 * border_thickness)
+	local border_height_allowance = layout.top_border_only and math.max(1, border_thickness) or (2 * border_thickness)
 	-- Kindle with the card docked at the TOP of the screen: its top rule
 	-- would sit at the screen edge and is useless, so that same black rule
 	-- (same color/thickness/renderer as the one shown when the card is at
@@ -391,6 +475,7 @@ function FloatingDictionaryPopup:init()
 	end
 
 	self.height = fixed_height + html_height
+	self._fills_screen = (screen_height - self.height) < Screen:scaleBySize(96)
 
 	local body_rows = {}
 	if layout.top_border_only and not kindle_top_docked then
@@ -480,11 +565,13 @@ function FloatingDictionaryPopup:init()
 			end
 		end
 
+		local min_y = edge_margin
+		local max_y = screen_height - self.height - edge_margin
 		local target_y
 		if sel_top and sel_bottom then
 			local top_candidate = sel_top - gap - self.height
 			local bottom_candidate = sel_bottom + gap
-			local fits_top = top_candidate >= edge_margin
+			local fits_top = top_candidate >= min_y
 			local fits_bottom = (bottom_candidate + self.height) <= (screen_height - edge_margin)
 
 			if self.anchor_top and fits_top then
@@ -495,17 +582,21 @@ function FloatingDictionaryPopup:init()
 				target_y = top_candidate
 			elseif fits_bottom then
 				target_y = bottom_candidate
+			elseif max_y < min_y then
+				target_y = math.max(0, math.floor((screen_height - self.height) / 2))
 			else
 				-- Neither side has room without running off screen: clamp
 				-- fully on screen, closest to the preferred side, rather
 				-- than letting the card fall off the edge.
 				target_y = self.anchor_top and top_candidate or bottom_candidate
-				target_y = math.max(edge_margin, math.min(target_y, screen_height - self.height - edge_margin))
+				target_y = math.max(min_y, math.min(target_y, max_y))
 			end
+		elseif max_y < min_y then
+			target_y = math.max(0, math.floor((screen_height - self.height) / 2))
 		else
-			-- No usable selection boxes: fall back to the old plain
-			-- edge-anchored behavior.
-			target_y = self.anchor_top and edge_margin or (screen_height - self.height - edge_margin)
+			-- No usable selection boxes (or screen_edge mode): anchor cleanly
+			-- inside the symmetric top/bottom outer margins.
+			target_y = self.anchor_top and min_y or max_y
 		end
 
 		self.card_y = math.max(0, math.floor(target_y))
@@ -567,7 +658,8 @@ function FloatingDictionaryPopup:makeBreadcrumb(width)
 	end
 
 	-- Degenerate case: even the single last word doesn't fit the width on its
-	-- own. Show just the word (unbounded), rather than nothing at all.
+	-- own. Show just the word, bounded by `width` so it never overflows the
+	-- card frame (or pushes a top-right Close button off-edge).
 	if included_from > count then
 		included_from = count
 	end
@@ -583,7 +675,12 @@ function FloatingDictionaryPopup:makeBreadcrumb(width)
 	for i = included_from, count do
 		local is_last = (i == count)
 		if is_last then
-			table.insert(widgets, TextWidget:new({ text = labels[i], face = face, bold = true }))
+			table.insert(widgets, TextWidget:new({
+				text = labels[i],
+				face = face,
+				bold = true,
+				max_width = (not truncated and included_from == count) and width or nil,
+			}))
 		else
 			table.insert(widgets, BreadcrumbWord:new({
 				text = labels[i],
@@ -778,13 +875,45 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	return HorizontalGroup:new(widgets)
 end
 
+-- Builds the top-right Close button shown when the card is tall enough to
+-- leave little or no outside-tap area on e-ink. Flush-right aligned with
+-- padding_right = 0 so the "×" lines up optically with the content's right
+-- margin (text and divider lines), while the >=44dp touch area extends inward.
+function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size)
+	local base_icon = explicit_icon_size
+		or self._kindle_tab_icon_size
+		or self.button_icon_size
+		or C.KOREADER_ICON_SIZE
+	local icon_size = explicit_icon_size or math.min(base_icon, Screen:scaleBySize(24))
+	local min_touch = Screen:scaleBySize(44)
+	local target_h = btn_height and math.max(icon_size + Screen:scaleBySize(4), btn_height) or min_touch
+	local target_w = math.max(min_touch, icon_size + Size.padding.button)
+	return PreviewButton:new({
+		icon_file = self.close_icon_file,
+		icon = (not self.close_icon_file) and C.ICON_CLOSE or nil,
+		width = target_w,
+		height = target_h,
+		icon_width = icon_size,
+		icon_height = icon_size,
+		align = "right",
+		padding_right = 0,
+		show_parent = self,
+		callback = function()
+			return self:onClosePreview()
+		end,
+	})
+end
+
 -- Kobo Compact only: renders the headword (plus optional pronunciation and
 -- result counter) on the left and the compact action buttons packed on the
 -- right, all inside a single HorizontalGroup of width `content_width`. If
 -- the user configured too many/wide buttons to leave room for the headword,
 -- falls back cleanly to placing the compact buttons on a second row directly
--- beneath the headword so nothing overflows the card frame.
-function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
+-- beneath the headword so nothing overflows the card frame. When
+-- `include_close_button` is true, the Close ("×") button stays pinned to the
+-- right edge of the headword row (row 1) even when action buttons wrap to
+-- row 2, aligned flush with the content's right margin.
+function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_close_button)
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local button_height = self.button_row_height or C.BUTTON_HEIGHT
 	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
@@ -825,9 +954,22 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		table.insert(button_widgets, btn)
 	end
 
+	local close_btn = nil
+	local close_w = 0
+	local close_h = 0
+	if include_close_button then
+		close_btn = self:makeCloseButton(compact_height, compact_icon_size)
+		local csz = close_btn:getSize()
+		close_w = (csz and csz.w) or Screen:scaleBySize(44)
+		close_h = (csz and csz.h) or compact_height
+		self._close_button = close_btn
+	end
+
 	local button_count = #button_widgets
 	local gap_count = math.max(0, button_count - 1)
 	local needs_gap = button_count > 0 and header_gap or 0
+	local close_slot_w = close_btn and (close_w + header_gap) or 0
+	local row1_avail_w = math.max(1, content_width - close_slot_w)
 
 	local word_face = self.header_font_face or self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
 	local word_bold = not self.header_font_is_bold
@@ -883,19 +1025,19 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 	local word_natural_w = (word_probe_sz and word_probe_sz.w) or 0
 	word_probe:free()
 
-	local desired_word_area = math.min(word_natural_w + suffix_w, math.floor(content_width * 0.60))
+	local desired_word_area = math.min(word_natural_w + suffix_w, math.floor(row1_avail_w * 0.60))
 	local min_single_row_gap = button_gap > 0 and math.max(Screen:scaleBySize(2), math.floor(button_gap / 2)) or 0
 
 	local single_row_gap = button_gap
 	if button_count > 0 and gap_count > 0
-		and (sum_buttons_w + single_row_gap * gap_count + needs_gap + desired_word_area > content_width) then
-		local avail_gap = math.floor((content_width - sum_buttons_w - needs_gap - desired_word_area) / gap_count)
+		and (sum_buttons_w + single_row_gap * gap_count + needs_gap + desired_word_area > row1_avail_w) then
+		local avail_gap = math.floor((row1_avail_w - sum_buttons_w - needs_gap - desired_word_area) / gap_count)
 		single_row_gap = math.max(min_single_row_gap, math.min(button_gap, avail_gap))
 	end
 
 	local single_row_buttons_w = sum_buttons_w + single_row_gap * gap_count
 	local fits_single_row = (button_count == 0)
-		or (single_row_buttons_w + needs_gap + desired_word_area <= content_width)
+		or (single_row_buttons_w + needs_gap + desired_word_area <= row1_avail_w)
 
 	local used_gap = single_row_gap
 	if not fits_single_row and button_count > 0 then
@@ -907,6 +1049,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 
 	local buttons_group = nil
 	local buttons_w = 0
+	local buttons_h = 0
 	if button_count > 0 then
 		local packed = {}
 		for index, btn in ipairs(button_widgets) do
@@ -918,10 +1061,11 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		buttons_group = HorizontalGroup:new(packed)
 		local sz = buttons_group:getSize()
 		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
+		buttons_h = (sz and sz.h) or compact_height
 	end
 
 	if fits_single_row then
-		local available_left = math.max(1, content_width - buttons_w - needs_gap)
+		local available_left = math.max(1, row1_avail_w - buttons_w - needs_gap)
 		local word_max_w = math.max(Screen:scaleBySize(40), available_left - suffix_w)
 		if word_max_w + suffix_w > available_left then
 			word_max_w = math.max(1, available_left - suffix_w)
@@ -940,18 +1084,35 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		local left_group = HorizontalGroup:new(left_items)
 		local left_sz = left_group:getSize()
 		local left_w = (left_sz and left_sz.w or 0)
-		local spacer_w = math.max(0, content_width - left_w - buttons_w)
+		local left_h = (left_sz and left_sz.h or 0)
+		local right_gap = (buttons_group and close_btn) and header_gap or 0
+		local right_w = buttons_w + right_gap + close_w
+		local spacer_w = math.max(0, content_width - left_w - right_w)
+		local row_h = math.max(left_h, buttons_h, close_h)
 
-		local row_items = { left_group, HorizontalSpan:new({ width = spacer_w }) }
+		local row_items = {
+			centerVertically(left_group, left_h, row_h),
+			HorizontalSpan:new({ width = spacer_w }),
+		}
 		if buttons_group then
-			table.insert(row_items, buttons_group)
+			table.insert(row_items, centerVertically(buttons_group, buttons_h, row_h))
+		end
+		if close_btn then
+			if right_gap > 0 then
+				table.insert(row_items, HorizontalSpan:new({ width = right_gap }))
+			end
+			table.insert(row_items, centerVertically(close_btn, close_h, row_h))
 		end
 		return HorizontalGroup:new(row_items)
 	end
 
-	-- Overflow fallback: headword row on top, compact buttons row underneath,
-	-- both padded to content_width so alignment stays flush left.
-	local word_max_w = math.max(Screen:scaleBySize(40), content_width - suffix_w)
+	-- Overflow fallback: headword row on top (with Close pinned flush right
+	-- when enabled), compact action buttons row underneath, both padded to
+	-- content_width so alignment stays crisp left and right.
+	local word_max_w = math.max(Screen:scaleBySize(40), row1_avail_w - suffix_w)
+	if word_max_w + suffix_w > row1_avail_w then
+		word_max_w = math.max(1, row1_avail_w - suffix_w)
+	end
 	local word_widget = TextWidget:new({
 		text = self.header_word or "",
 		face = word_face,
@@ -964,14 +1125,28 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 	end
 	local left_group = HorizontalGroup:new(left_items)
 	local left_sz = left_group:getSize()
-	local left_filler = math.max(0, content_width - (left_sz and left_sz.w or 0))
+	local left_w = (left_sz and left_sz.w or 0)
+	local left_h = (left_sz and left_sz.h or 0)
+	local row1_widget
+	if close_btn then
+		local row1_h = math.max(left_h, close_h)
+		local left_filler = math.max(0, content_width - left_w - close_w)
+		row1_widget = HorizontalGroup:new({
+			centerVertically(left_group, left_h, row1_h),
+			HorizontalSpan:new({ width = left_filler }),
+			centerVertically(close_btn, close_h, row1_h),
+		})
+	else
+		local left_filler = math.max(0, content_width - left_w)
+		row1_widget = HorizontalGroup:new({
+			left_group,
+			HorizontalSpan:new({ width = left_filler }),
+		})
+	end
 	local buttons_filler = math.max(0, content_width - buttons_w)
 
 	return VerticalGroup:new({
-		HorizontalGroup:new({
-			left_group,
-			HorizontalSpan:new({ width = left_filler }),
-		}),
+		row1_widget,
 		VerticalSpan:new({ width = Screen:scaleBySize(6) }),
 		HorizontalGroup:new({
 			buttons_group,
@@ -1619,9 +1794,11 @@ function FloatingDictionaryPopup:onSwipeFollow(_arg, ges)
 		return self:onNextDictionary()
 	elseif ges.direction == "east" then
 		return self:onPrevDictionary()
-	elseif self.center_on_screen and (ges.direction == "north" or ges.direction == "south") then
-		-- Centered card: either vertical swipe direction dismisses it, since
-		-- there's no bottom/top edge it's anchored to.
+	elseif (self.center_on_screen or self._fills_screen)
+		and (ges.direction == "north" or ges.direction == "south") then
+		-- Centered or full-screen card: either vertical swipe direction
+		-- dismisses it, since there's no obvious top/bottom edge it's
+		-- anchored to.
 		return self:onClosePreview()
 	elseif ges.direction == (self.anchor_top and "north" or "south") then
 		-- Swipe away from wherever the card is currently anchored: down to

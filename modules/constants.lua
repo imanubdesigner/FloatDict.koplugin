@@ -33,7 +33,11 @@ Constants.UI_FONT_SIZE = 20
 -- read from SETTING_CARD_HEIGHT_RATIO via FloatingDictionary:getCardHeightRatio().
 Constants.PANEL_MAX_HEIGHT_RATIO = 0.38
 Constants.CARD_HEIGHT_RATIO_MIN = 0.20
-Constants.CARD_HEIGHT_RATIO_MAX = 0.70
+Constants.CARD_HEIGHT_RATIO_MAX = 1.00
+-- At or above this height ratio (or when the card leaves too little space
+-- outside for reliable e-ink tap-to-dismiss), the popup shows a top-right
+-- Close button so the user is never trapped on devices without a Back key.
+Constants.CARD_FULLSCREEN_CLOSE_RATIO = 0.85
 Constants.MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 
 Constants.KOREADER_ICON_SIZE = Screen:scaleBySize(24)
@@ -80,6 +84,7 @@ Constants.ICON_SEARCH = "appbar.search"
 Constants.ICON_SETTINGS = "appbar.settings"
 Constants.ICON_PREVIOUS = "chevron.left"
 Constants.ICON_NEXT = "chevron.right"
+Constants.ICON_CLOSE = "close"
 
 Constants.SETTING_ENABLED = "floatingdictionary_enabled"
 Constants.SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
@@ -164,9 +169,10 @@ Constants.KINDLE_TOP_BAR_HEIGHT_MAX = 90
 Constants.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT = 46
 Constants.KINDLE_BOTTOM_BAR_HEIGHT_MIN = 26
 Constants.KINDLE_BOTTOM_BAR_HEIGHT_MAX = 96
--- Virtual action id used only for customizing the Kindle "Dictionary" tab icon
--- via the standard icon picker (never included in C.ACTIONS).
+-- Virtual action ids used only for customizing dedicated UI icons via the
+-- standard icon picker (never included in C.ACTIONS).
 Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
+Constants.ACTION_CLOSE = "close_button"
 
 -- Popup text size: a fixed, user-chosen point size (not a delta off
 -- UI_FONT_SIZE).
