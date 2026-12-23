@@ -70,6 +70,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	next_callback = nil,
 	close_preview_callback = nil,
 	result_count = 1,
+	initial_scroll_to_bottom = false,
 	anchor_top = false, -- true when the selection sits low on screen and the
 	                    -- panel would otherwise cover it; anchors to the top instead.
 	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord
@@ -174,16 +175,21 @@ function FloatingDictionaryPopup:init()
 		}
 	end
 
-	if Device:hasKeys() then
-		self.key_events = {
-			Close = { { Device.input.group.Back } },
-			Follow = { { "Press" } },
-		}
-	end
+	self:registerKeyEvents()
 
-	local content_width = math.max(C.MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
+	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
+	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
+	-- top_border_only (Kindle style): a single rule along the very top
+	-- edge instead of a border on all four sides. FrameContainer gets
+	-- bordersize 0, so horizontal width is the full self.width; Classic/Kobo
+	-- draw a border on left and right, so inner rows must leave room for
+	-- 2 * frame_bordersize or FrameContainer overflows into the right margin.
+	local frame_bordersize = layout.top_border_only and 0 or border_thickness
+	local inner_card_width = math.max(1, self.width - 2 * frame_bordersize)
+
+	local content_width = math.max(C.MIN_CONTENT_WIDTH, inner_card_width - layout.content_padding_left - layout.content_padding_right)
 	local buttons_in_header = layout.buttons_in_header and true or false
-	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT))
+	local buttons_full_width = inner_card_width
 	local panel_padding_top = layout.panel_padding_top
 	local panel_padding_bottom = layout.panel_padding_bottom
 	local breadcrumb_gap = layout.breadcrumb_gap
@@ -300,14 +306,12 @@ function FloatingDictionaryPopup:init()
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = breadcrumb_gap }))
 		table.insert(breadcrumb_rows, LineWidget:new({
 			background = layout.breadcrumb_separator_color,
-			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * (self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT)), h = layout.button_row_separator_width }),
+			dimen = Geom:new({ w = inner_card_width, h = layout.button_row_separator_width }),
 		}))
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
 		breadcrumb_extra_height = top_height + breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
 	end
 
-	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
-	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	-- top_border_only (Kindle): only the top edge gets a border-thickness
 	-- worth of extra height (a single rule); Classic/Kobo reserve
 	-- border_thickness on both the top and bottom edge, since their
@@ -376,17 +380,19 @@ function FloatingDictionaryPopup:init()
 		end
 	end
 
+	if self.initial_scroll_to_bottom and self.htmlwidget and self.htmlwidget.htmlbox_widget then
+		local box = self.htmlwidget.htmlbox_widget
+		if box.page_count and box.page_count > 1 and box.setPageNumber then
+			box:setPageNumber(box.page_count)
+			if self.htmlwidget._updateScrollBar then
+				self.htmlwidget:_updateScrollBar()
+			end
+		end
+	end
+
 	self.height = fixed_height + html_height
 
 	local body_rows = {}
-	-- top_border_only (Kindle style): a single rule along the very top
-	-- edge instead of a border on all four sides -- see the layout comment
-	-- above. The FrameContainer itself gets bordersize 0 below, so this is
-	-- the *only* border drawn.
-	local frame_bordersize = border_thickness
-	if layout.top_border_only then
-		frame_bordersize = 0
-	end
 	if layout.top_border_only and not kindle_top_docked then
 		table.insert(body_rows, LineWidget:new({
 			background = border_color,
@@ -410,7 +416,7 @@ function FloatingDictionaryPopup:init()
 		if body_sep_h > 0 then
 			table.insert(body_rows, LineWidget:new({
 				background = body_sep_color,
-				dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
+				dimen = Geom:new({ w = inner_card_width, h = body_sep_h }),
 			}))
 		end
 		table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
@@ -782,8 +788,11 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local button_height = self.button_row_height or C.BUTTON_HEIGHT
 	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
-	local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
 	local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+	local compact_height = math.max(
+		math.floor(button_height * (layout.button_height_scale or 1)),
+		compact_icon_size + Screen:scaleBySize(4)
+	)
 	local button_gap = layout.button_compact_gap or 0
 	local header_gap = Screen:scaleBySize(8)
 
@@ -818,30 +827,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 
 	local button_count = #button_widgets
 	local gap_count = math.max(0, button_count - 1)
-	local min_word_area = math.min(math.floor(content_width * 0.30), Screen:scaleBySize(120))
 	local needs_gap = button_count > 0 and header_gap or 0
-
-	-- Shrink inter-button gap to 0 if needed before wrapping onto a second row.
-	local used_gap = button_gap
-	if button_count > 0 and used_gap > 0
-		and (sum_buttons_w + used_gap * gap_count + needs_gap + min_word_area > content_width) then
-		used_gap = 0
-	end
-
-	local buttons_group = nil
-	local buttons_w = 0
-	if button_count > 0 then
-		local packed = {}
-		for index, btn in ipairs(button_widgets) do
-			if index > 1 and used_gap > 0 then
-				table.insert(packed, HorizontalSpan:new({ width = used_gap }))
-			end
-			table.insert(packed, btn)
-		end
-		buttons_group = HorizontalGroup:new(packed)
-		local sz = buttons_group:getSize()
-		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
-	end
 
 	local word_face = self.header_font_face or self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
 	local word_bold = not self.header_font_is_bold
@@ -885,11 +871,56 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 		suffix_w = suffix_w + (sz and sz.w or 0)
 	end
 
-	local fits_single_row = (not buttons_group) or (buttons_w + needs_gap + min_word_area <= content_width)
+	-- Measure the headword's natural width so we wrap buttons cleanly onto a
+	-- second row rather than crushing normal words like "semplicemente" down
+	-- to "sempli..." when many action buttons are enabled.
+	local word_probe = TextWidget:new({
+		text = self.header_word or "",
+		face = word_face,
+		bold = word_bold,
+	})
+	local word_probe_sz = word_probe:getSize()
+	local word_natural_w = (word_probe_sz and word_probe_sz.w) or 0
+	word_probe:free()
+
+	local desired_word_area = math.min(word_natural_w + suffix_w, math.floor(content_width * 0.60))
+	local min_single_row_gap = button_gap > 0 and math.max(Screen:scaleBySize(2), math.floor(button_gap / 2)) or 0
+
+	local single_row_gap = button_gap
+	if button_count > 0 and gap_count > 0
+		and (sum_buttons_w + single_row_gap * gap_count + needs_gap + desired_word_area > content_width) then
+		local avail_gap = math.floor((content_width - sum_buttons_w - needs_gap - desired_word_area) / gap_count)
+		single_row_gap = math.max(min_single_row_gap, math.min(button_gap, avail_gap))
+	end
+
+	local single_row_buttons_w = sum_buttons_w + single_row_gap * gap_count
+	local fits_single_row = (button_count == 0)
+		or (single_row_buttons_w + needs_gap + desired_word_area <= content_width)
+
+	local used_gap = single_row_gap
+	if not fits_single_row and button_count > 0 then
+		used_gap = button_gap
+		if gap_count > 0 and (sum_buttons_w + used_gap * gap_count > content_width) then
+			used_gap = math.max(0, math.floor((content_width - sum_buttons_w) / gap_count))
+		end
+	end
+
+	local buttons_group = nil
+	local buttons_w = 0
+	if button_count > 0 then
+		local packed = {}
+		for index, btn in ipairs(button_widgets) do
+			if index > 1 and used_gap > 0 then
+				table.insert(packed, HorizontalSpan:new({ width = used_gap }))
+			end
+			table.insert(packed, btn)
+		end
+		buttons_group = HorizontalGroup:new(packed)
+		local sz = buttons_group:getSize()
+		buttons_w = (sz and sz.w) or (sum_buttons_w + used_gap * gap_count)
+	end
 
 	if fits_single_row then
-		-- Drop pronunciation from the single row only if suffix alone would
-		-- squeeze the headword below a readable floor.
 		local available_left = math.max(1, content_width - buttons_w - needs_gap)
 		local word_max_w = math.max(Screen:scaleBySize(40), available_left - suffix_w)
 		if word_max_w + suffix_w > available_left then
@@ -941,7 +972,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width)
 			left_group,
 			HorizontalSpan:new({ width = left_filler }),
 		}),
-		VerticalSpan:new({ width = Screen:scaleBySize(4) }),
+		VerticalSpan:new({ width = Screen:scaleBySize(6) }),
 		HorizontalGroup:new({
 			buttons_group,
 			HorizontalSpan:new({ width = buttons_filler }),
@@ -998,8 +1029,11 @@ function FloatingDictionaryPopup:makeButtons(width)
 	-- together and pinned to the left, with the rest of the row left empty
 	-- -- never stretched/justified to fill the full width like Classic.
 	if layout.button_layout_mode == "compact_left" then
-		local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
 		local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
+		local compact_height = math.max(
+			math.floor(button_height * (layout.button_height_scale or 1)),
+			compact_icon_size + Screen:scaleBySize(4)
+		)
 		local gap = layout.button_compact_gap or 0
 
 		local function makeCompactButton(spec, callback, hold_callback)
@@ -1022,12 +1056,29 @@ function FloatingDictionaryPopup:makeButtons(width)
 			})
 		end
 
+		local built_buttons = {}
+		local sum_w = 0
+		for _, item in ipairs(button_specs) do
+			local btn = makeCompactButton(item.spec, item.callback, item.hold_callback)
+			local sz = btn:getSize()
+			sum_w = sum_w + (sz and sz.w or 0)
+			table.insert(built_buttons, btn)
+		end
+
+		local left_margin = layout.content_padding_left or 0
+		local right_margin = layout.content_padding_right or 0
+		local gap_count = math.max(0, #built_buttons - 1)
+		local max_row_w = math.max(1, width - left_margin - right_margin)
+		if gap_count > 0 and sum_w + gap * gap_count > max_row_w then
+			gap = math.max(0, math.floor((max_row_w - sum_w) / gap_count))
+		end
+
 		local widgets = {}
-		for index, item in ipairs(button_specs) do
+		for index, btn in ipairs(built_buttons) do
 			if index > 1 and gap > 0 then
 				table.insert(widgets, HorizontalSpan:new({ width = gap }))
 			end
-			table.insert(widgets, makeCompactButton(item.spec, item.callback, item.hold_callback))
+			table.insert(widgets, btn)
 		end
 
 		-- Left-align the packed group within the full row width, but start
@@ -1039,7 +1090,6 @@ function FloatingDictionaryPopup:makeButtons(width)
 		-- invisible spacer absorbing whatever width is left over on the
 		-- right, so buttons never get stretched or redistributed across
 		-- the row.
-		local left_margin = layout.content_padding_left or 0
 		local group = HorizontalGroup:new(widgets)
 		local group_width = group:getSize().w or 0
 		local leftover = math.max(0, width - left_margin - group_width)
@@ -1422,6 +1472,24 @@ function FloatingDictionaryPopup:onHoldActionButton(action_index)
 end
 
 
+function FloatingDictionaryPopup:registerKeyEvents()
+	if Device:hasKeys() then
+		local group = Device.input and Device.input.group
+		self.key_events = self.key_events or {}
+		if group and group.Back then
+			self.key_events.Close = { { group.Back } }
+		end
+		self.key_events.Follow = { { "Press" } }
+		if group and group.PgBack then
+			self.key_events.ReadPrevResult = { { group.PgBack } }
+		end
+		if group and group.PgFwd then
+			self.key_events.ReadNextResult = { { group.PgFwd } }
+		end
+	end
+end
+FloatingDictionaryPopup.onPhysicalKeyboardConnected = FloatingDictionaryPopup.registerKeyEvents
+
 function FloatingDictionaryPopup:onPrevDictionary()
 	if not self.result_count or self.result_count <= 1 then
 		return true
@@ -1444,6 +1512,25 @@ function FloatingDictionaryPopup:onNextDictionary()
 		return self.next_callback()
 	end
 	return true
+end
+
+-- Page-turn keys bubble up here from ScrollHtmlWidget once the current
+-- definition reaches its top or bottom edge, matching KOReader's native
+-- DictQuickLookup continuous reading behavior.
+function FloatingDictionaryPopup:onReadPrevResult()
+	if not self.result_count or self.result_count <= 1 then
+		return true
+	end
+
+	UIManager:close(self)
+	if self.prev_callback then
+		return self.prev_callback(true)
+	end
+	return true
+end
+
+function FloatingDictionaryPopup:onReadNextResult()
+	return self:onNextDictionary()
 end
 
 function FloatingDictionaryPopup:onShowButtonSettings()

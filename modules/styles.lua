@@ -68,7 +68,7 @@ local POPUP_STYLE_LAYOUT = {
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1.5)),
 		button_row_separator_gap = 0,
 		content_padding_left = Screen:scaleBySize(18),
-		content_padding_right = Screen:scaleBySize(14),
+		content_padding_right = Screen:scaleBySize(18),
 		card_outer_side_margin = Screen:scaleBySize(10),
 		card_outer_bottom_margin = Screen:scaleBySize(10),
 		card_radius = Screen:scaleBySize(14),
@@ -94,7 +94,7 @@ local POPUP_STYLE_LAYOUT = {
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
 		button_row_separator_gap = 0,
 		content_padding_left = Screen:scaleBySize(20),
-		content_padding_right = Screen:scaleBySize(18),
+		content_padding_right = Screen:scaleBySize(20),
 		card_outer_side_margin = Screen:scaleBySize(6),
 		card_outer_bottom_margin = Screen:scaleBySize(6),
 		-- Fully rectangular card: no rounded corners at all.
@@ -104,30 +104,31 @@ local POPUP_STYLE_LAYOUT = {
 		breadcrumb_bottom_margin = Screen:scaleBySize(2),
 		breadcrumb_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
 		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
-		-- Kobo's reference footer: small, natural-sized icon buttons packed
+		-- Kobo's reference footer: natural-sized icon buttons packed
 		-- together and left-aligned, with empty space left over on the
 		-- right, instead of stretching to fill the row (see
 		-- button_layout_mode == "compact_left" in makeButtons).
 		button_layout_mode = "compact_left",
-		-- Kobo's buttons read noticeably smaller/tighter than Classic's.
-		button_height_scale = 0.72,
-		button_icon_scale = 0.8,
+		-- Keep icons homogeneous (1.0x) across all four styles while keeping
+		-- Kobo's footer row height tighter than Classic's.
+		button_height_scale = 0.78,
 		-- Horizontal gap between compact buttons (Classic instead uses a
 		-- full-height hairline separator between every button; Kobo has no
 		-- separators at all in the reference image, just even spacing).
-		button_compact_gap = Screen:scaleBySize(14),
+		button_compact_gap = Screen:scaleBySize(12),
 	},
 	[C.POPUP_STYLE_KOBO_COMPACT] = {
-		-- Kobo Compact: reuses Kobo's rectangular card, margins, and compact
-		-- icon sizing, but moves the action buttons into a single native
-		-- header row beside the headword and omits the bottom footer bar.
+		-- Kobo Compact: reuses Kobo's rectangular card and margins, moves the
+		-- action buttons into a single native header row beside the headword
+		-- (keeping the same homogeneous 1.0x icon size as every other style
+		-- with balanced breathing room), and omits the bottom footer bar.
 		panel_padding_top = Screen:scaleBySize(8),
 		panel_padding_bottom = Screen:scaleBySize(8),
 		text_button_gap = 0,
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1)),
 		button_row_separator_gap = 0,
 		content_padding_left = Screen:scaleBySize(20),
-		content_padding_right = Screen:scaleBySize(18),
+		content_padding_right = Screen:scaleBySize(20),
 		card_outer_side_margin = Screen:scaleBySize(6),
 		card_outer_bottom_margin = Screen:scaleBySize(6),
 		card_radius = 0,
@@ -138,10 +139,9 @@ local POPUP_STYLE_LAYOUT = {
 		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
 		button_layout_mode = "compact_left",
 		buttons_in_header = true,
-		button_height_scale = 0.72,
-		button_icon_scale = 0.8,
-		button_compact_gap = Screen:scaleBySize(4),
-		header_separator_gap_top = Screen:scaleBySize(4),
+		button_height_scale = 0.78,
+		button_compact_gap = Screen:scaleBySize(6),
+		header_separator_gap_top = Screen:scaleBySize(6),
 		header_separator_gap_bottom = Screen:scaleBySize(6),
 	},
 	[C.POPUP_STYLE_KINDLE] = {
@@ -157,7 +157,7 @@ local POPUP_STYLE_LAYOUT = {
 		button_row_separator_width = math.max(1, Screen:scaleBySize(1.5)),
 		button_row_separator_gap = 0,
 		content_padding_left = Screen:scaleBySize(20),
-		content_padding_right = Screen:scaleBySize(18),
+		content_padding_right = Screen:scaleBySize(20),
 		-- Full-bleed, screen-edge-docked panel (see the reference
 		-- screenshot): no side/bottom inset at all, unlike Classic/Kobo's
 		-- floating card. Combined with getPopupPositionMode() forcing
