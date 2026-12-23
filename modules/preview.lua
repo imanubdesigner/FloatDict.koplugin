@@ -729,7 +729,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		return showResult(target_index)
 	end
 
-	showResult = function(index)
+	showResult = function(index, scroll_to_bottom)
 		current_index = U.normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
@@ -1013,6 +1013,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			doc_font_size = self:getInterfaceFontSize(),
 			dialog = dict_self and dict_self.dialog,
 			result_count = preview_count,
+			initial_scroll_to_bottom = scroll_to_bottom and true or false,
 			anchor_top = anchor_top,
 			boxes = boxes,
 			popup_position_mode = self:getPopupPositionMode(),
@@ -1031,8 +1032,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			open_callback = function()
 				return openFullPopup(current_index)
 			end,
-			prev_callback = function()
-				return showResult(current_index - 1)
+			prev_callback = function(scroll_to_bottom_arg)
+				return showResult(current_index - 1, scroll_to_bottom_arg)
 			end,
 			next_callback = function()
 				return showResult(current_index + 1)
@@ -1191,7 +1192,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 	end
 	self.close_review_popup = closeAllReviewPopups
 
-	local function showReviewResult(index)
+	local function showReviewResult(index, scroll_to_bottom)
 		current_index = U.normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
@@ -1253,6 +1254,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			doc_font_size = self:getInterfaceFontSize(),
 			dialog = nil,
 			result_count = preview_count,
+			initial_scroll_to_bottom = scroll_to_bottom and true or false,
 			anchor_top = false,
 			center_on_screen = true,
 			custom_title = _("Word to review"),
@@ -1271,8 +1273,8 @@ function FloatingDictionary:showReviewPopup(word, results)
 				return self:lookupSelectedWord(dict_self, text)
 			end,
 			open_callback = nil,
-			prev_callback = function()
-				return showReviewResult(current_index - 1)
+			prev_callback = function(scroll_to_bottom_arg)
+				return showReviewResult(current_index - 1, scroll_to_bottom_arg)
 			end,
 			next_callback = function()
 				return showReviewResult(current_index + 1)

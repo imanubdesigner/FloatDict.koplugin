@@ -40,6 +40,7 @@ package.loaded["device"] = {
         scaleBySize = function(_, n) return n end,
         getWidth = function() return 800 end,
         getHeight = function() return 1000 end,
+        getSize = function() return { w = 800, h = 1000 } end,
     },
     isTouchDevice = function() return true end,
     hasKeys = function() return false end,
@@ -66,7 +67,7 @@ package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
 package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
 package.loaded["ui/size"] = {
     padding = { button = 4, default = 6, small = 4, large = 10 },
-    border = { window = 2, default = 1 },
+    border = { thin = 1, window = 2, default = 1 },
     line = { thin = 1 },
     margin = { default = 10 },
 }
@@ -513,6 +514,126 @@ do
     T.check(menu_opened == 1, "html_link_tapped_callback handles { uri = ... } table from HtmlBoxWidget")
     captured_shw_opts.html_link_tapped_callback({ uri = "http://other" })
     T.check(menu_opened == 1, "unrelated link URIs do not open dictionary menu")
+end
+
+-- 6. Page-turn buttons switch to next/prev dictionary at definition boundaries
+do
+    local dev = package.loaded["device"]
+    local orig_has_keys = dev.hasKeys
+    local orig_input = dev.input
+    local orig_shw_new = package.loaded["ui/widget/scrollhtmlwidget"].new
+
+    local pg_fwd_group = { "RPgFwd", "LPgFwd" }
+    local pg_back_group = { "RPgBack", "LPgBack" }
+    local back_group = { "Back" }
+    dev.input = {
+        group = {
+            Back = back_group,
+            PgFwd = pg_fwd_group,
+            PgBack = pg_back_group,
+        },
+    }
+
+    -- 6a. Hot-plug Bluetooth page turner / keyboard via onPhysicalKeyboardConnected
+    dev.hasKeys = function() return false end
+    local hotplug_popup = setmetatable({
+        key_events = { Home = { { "Home" } } },
+    }, { __index = Popup })
+    hotplug_popup:registerKeyEvents()
+    T.check(hotplug_popup.key_events.ReadNextResult == nil,
+        "no PgFwd/PgBack bindings when Device:hasKeys() is false")
+
+    dev.hasKeys = function() return true end
+    hotplug_popup:onPhysicalKeyboardConnected()
+    T.check(hotplug_popup.key_events.Home ~= nil,
+        "registerKeyEvents preserves existing Home key binding")
+    T.check(hotplug_popup.key_events.ReadNextResult
+        and hotplug_popup.key_events.ReadNextResult[1][1] == pg_fwd_group,
+        "ReadNextResult binds Device.input.group.PgFwd")
+    T.check(hotplug_popup.key_events.ReadPrevResult
+        and hotplug_popup.key_events.ReadPrevResult[1][1] == pg_back_group,
+        "ReadPrevResult binds Device.input.group.PgBack")
+    T.check(hotplug_popup.key_events.Close
+        and hotplug_popup.key_events.Close[1][1] == back_group,
+        "Close binds Device.input.group.Back")
+
+    -- 6b. onReadNextResult / onReadPrevResult vs onPrevDictionary
+    local next_calls, prev_args = 0, {}
+    closed_widgets = {}
+    local nav_popup = setmetatable({
+        result_count = 3,
+        next_callback = function()
+            next_calls = next_calls + 1
+            return true
+        end,
+        prev_callback = function(scroll_to_bottom)
+            table.insert(prev_args, scroll_to_bottom == true)
+            return true
+        end,
+    }, { __index = Popup })
+
+    T.check(nav_popup:onReadNextResult() == true and next_calls == 1 and #closed_widgets == 1,
+        "onReadNextResult closes popup and advances to next dictionary")
+    T.check(nav_popup:onReadPrevResult() == true and #prev_args == 1 and prev_args[1] == true
+        and #closed_widgets == 2,
+        "onReadPrevResult closes popup and asks previous dictionary to scroll to bottom")
+    T.check(nav_popup:onPrevDictionary() == true and #prev_args == 2 and prev_args[2] == false,
+        "onPrevDictionary (swipe/arrow) opens previous dictionary at top")
+
+    -- 6c. Single result consumes key press without closing or calling callbacks
+    closed_widgets = {}
+    local single_calls = 0
+    local single_popup = setmetatable({
+        result_count = 1,
+        next_callback = function() single_calls = single_calls + 1 end,
+        prev_callback = function() single_calls = single_calls + 1 end,
+    }, { __index = Popup })
+    T.check(single_popup:onReadNextResult() == true and single_popup:onReadPrevResult() == true
+        and single_calls == 0 and #closed_widgets == 0,
+        "single-result popup consumes PgFwd/PgBack without closing or switching")
+
+    -- 6d. initial_scroll_to_bottom positions multi-page ScrollHtmlWidget on its last page
+    local last_page_set, scrollbar_updates = nil, 0
+    package.loaded["ui/widget/scrollhtmlwidget"].new = function(_, o)
+        o.htmlbox_widget = {
+            page_number = 1,
+            page_count = 3,
+            setPageNumber = function(self_box, n)
+                self_box.page_number = n
+                last_page_set = n
+            end,
+        }
+        o._updateScrollBar = function()
+            scrollbar_updates = scrollbar_updates + 1
+        end
+        return o
+    end
+
+    local bottom_popup = Popup:new({
+        html_body = "<p>long definition</p>",
+        result_count = 2,
+        initial_scroll_to_bottom = true,
+    })
+    T.check(bottom_popup.htmlwidget.htmlbox_widget.page_number == 3
+        and last_page_set == 3 and scrollbar_updates == 1,
+        "initial_scroll_to_bottom starts multi-page definition on its last page")
+    T.check(bottom_popup.key_events.ReadNextResult ~= nil
+        and bottom_popup.key_events.ReadPrevResult ~= nil,
+        "Popup:init registers PgFwd/PgBack key events when Device:hasKeys() is true")
+
+    last_page_set, scrollbar_updates = nil, 0
+    local top_popup = Popup:new({
+        html_body = "<p>long definition</p>",
+        result_count = 2,
+        initial_scroll_to_bottom = false,
+    })
+    T.check(top_popup.htmlwidget.htmlbox_widget.page_number == 1
+        and last_page_set == nil and scrollbar_updates == 0,
+        "initial_scroll_to_bottom = false keeps definition at page 1")
+
+    dev.hasKeys = orig_has_keys
+    dev.input = orig_input
+    package.loaded["ui/widget/scrollhtmlwidget"].new = orig_shw_new
 end
 
 T.finish("test_dict_compat_and_nav")

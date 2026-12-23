@@ -70,6 +70,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	next_callback = nil,
 	close_preview_callback = nil,
 	result_count = 1,
+	initial_scroll_to_bottom = false,
 	anchor_top = false, -- true when the selection sits low on screen and the
 	                    -- panel would otherwise cover it; anchors to the top instead.
 	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord
@@ -174,12 +175,7 @@ function FloatingDictionaryPopup:init()
 		}
 	end
 
-	if Device:hasKeys() then
-		self.key_events = {
-			Close = { { Device.input.group.Back } },
-			Follow = { { "Press" } },
-		}
-	end
+	self:registerKeyEvents()
 
 	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
@@ -380,6 +376,16 @@ function FloatingDictionaryPopup:init()
 				html_height = max_html_height
 			else
 				self.htmlwidget = shrunk_widget
+			end
+		end
+	end
+
+	if self.initial_scroll_to_bottom and self.htmlwidget and self.htmlwidget.htmlbox_widget then
+		local box = self.htmlwidget.htmlbox_widget
+		if box.page_count and box.page_count > 1 and box.setPageNumber then
+			box:setPageNumber(box.page_count)
+			if self.htmlwidget._updateScrollBar then
+				self.htmlwidget:_updateScrollBar()
 			end
 		end
 	end
@@ -1466,6 +1472,24 @@ function FloatingDictionaryPopup:onHoldActionButton(action_index)
 end
 
 
+function FloatingDictionaryPopup:registerKeyEvents()
+	if Device:hasKeys() then
+		local group = Device.input and Device.input.group
+		self.key_events = self.key_events or {}
+		if group and group.Back then
+			self.key_events.Close = { { group.Back } }
+		end
+		self.key_events.Follow = { { "Press" } }
+		if group and group.PgBack then
+			self.key_events.ReadPrevResult = { { group.PgBack } }
+		end
+		if group and group.PgFwd then
+			self.key_events.ReadNextResult = { { group.PgFwd } }
+		end
+	end
+end
+FloatingDictionaryPopup.onPhysicalKeyboardConnected = FloatingDictionaryPopup.registerKeyEvents
+
 function FloatingDictionaryPopup:onPrevDictionary()
 	if not self.result_count or self.result_count <= 1 then
 		return true
@@ -1488,6 +1512,25 @@ function FloatingDictionaryPopup:onNextDictionary()
 		return self.next_callback()
 	end
 	return true
+end
+
+-- Page-turn keys bubble up here from ScrollHtmlWidget once the current
+-- definition reaches its top or bottom edge, matching KOReader's native
+-- DictQuickLookup continuous reading behavior.
+function FloatingDictionaryPopup:onReadPrevResult()
+	if not self.result_count or self.result_count <= 1 then
+		return true
+	end
+
+	UIManager:close(self)
+	if self.prev_callback then
+		return self.prev_callback(true)
+	end
+	return true
+end
+
+function FloatingDictionaryPopup:onReadNextResult()
+	return self:onNextDictionary()
 end
 
 function FloatingDictionaryPopup:onShowButtonSettings()
