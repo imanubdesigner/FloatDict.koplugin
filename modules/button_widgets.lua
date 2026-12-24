@@ -156,8 +156,16 @@ function PreviewButton:init()
 	else
 		padding_v = math.min(padding_v, math.max(0, math.floor(outer_h / 6)))
 	end
+	local padding_top = padding_v
+	local padding_bottom = padding_v
+	local icon_offset_y = (not is_text_label and type(self.icon_offset_y) == "number") and self.icon_offset_y or 0
+	if icon_offset_y ~= 0 and self.icon_height then
+		local avail_v = math.max(0, outer_h - 2 * bordersize - self.icon_height)
+		padding_top = math.max(0, math.min(avail_v, math.floor(avail_v / 2) + icon_offset_y))
+		padding_bottom = avail_v - padding_top
+	end
 	local inner_w = outer_w and math.max(1, outer_w - 2 * bordersize - padding_l - padding_r) or nil
-	local inner_h = math.max(1, outer_h - 2 * bordersize - 2 * padding_v)
+	local inner_h = math.max(1, outer_h - 2 * bordersize - padding_top - padding_bottom)
 	local label
 
 	if self.icon_file then
@@ -249,8 +257,8 @@ function PreviewButton:init()
 		background = Blitbuffer.COLOR_WHITE,
 		padding_left = padding_l,
 		padding_right = padding_r,
-		padding_top = padding_v,
-		padding_bottom = padding_v,
+		padding_top = padding_top,
+		padding_bottom = padding_bottom,
 		content,
 	})
 

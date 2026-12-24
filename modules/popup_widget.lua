@@ -272,21 +272,24 @@ function FloatingDictionaryPopup:init()
 	local top_close_btn = nil
 	local top_close_w = 0
 	local top_close_h = 0
+	local defer_kindle_close = show_close_button
+		and has_kindle_tabs and not has_breadcrumb
+		and self.style_id == C.POPUP_STYLE_KINDLE
 	if show_close_button and (has_top_bar or not buttons_in_header) then
-		local close_btn_h
-		if has_kindle_tabs and not has_breadcrumb
-			and self.style_id == C.POPUP_STYLE_KINDLE
-			and type(self.kindle_top_bar_height) == "number" then
-			close_btn_h = Screen:scaleBySize(self.kindle_top_bar_height)
+		if defer_kindle_close then
+			local base_close_icon = self._kindle_tab_icon_size or self.button_icon_size or C.KOREADER_ICON_SIZE
+			local close_icon_size = math.min(base_close_icon, Screen:scaleBySize(24))
+			top_close_w = math.max(Screen:scaleBySize(44), close_icon_size + Size.padding.button)
+		else
+			top_close_btn = self:makeCloseButton()
+			local csz = top_close_btn:getSize()
+			top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
+			top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
+			self._close_button = top_close_btn
 		end
-		top_close_btn = self:makeCloseButton(close_btn_h)
-		local csz = top_close_btn:getSize()
-		top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
-		top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
-		self._close_button = top_close_btn
 	end
 
-	local first_top_max_w = top_close_btn
+	local first_top_max_w = (top_close_btn or defer_kindle_close)
 		and math.max(1, content_width - top_close_w - close_gap)
 		or content_width
 
@@ -299,13 +302,21 @@ function FloatingDictionaryPopup:init()
 	}) or nil
 	local kindle_tabs_widget
 	if has_kindle_tabs then
-		local tabs_max_w = (not breadcrumb and top_close_btn) and first_top_max_w or content_width
+		local tabs_max_w = (not breadcrumb and (top_close_btn or defer_kindle_close)) and first_top_max_w or content_width
 		kindle_tabs_widget = self:makeKindleTabsRow(tabs_max_w)
 		if self.style_id == C.POPUP_STYLE_KINDLE and type(self.kindle_top_bar_height) == "number" then
 			local target_h = Screen:scaleBySize(self.kindle_top_bar_height)
 			panel_padding_top = math.min(Screen:scaleBySize(4), math.max(0, math.floor(target_h * 0.1)))
 			breadcrumb_gap = math.min(layout.breadcrumb_gap, math.max(1, math.floor(target_h * 0.1)))
 		end
+	end
+	if defer_kindle_close then
+		local m = self._kindle_tab_metrics
+		top_close_btn = self:makeCloseButton(m and m.slot_h or nil, nil, m and m.icon_offset_y or 0)
+		local csz = top_close_btn:getSize()
+		top_close_w = (csz and csz.w) or top_close_w
+		top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
+		self._close_button = top_close_btn
 	end
 
 	if buttons_in_header then
@@ -362,13 +373,26 @@ function FloatingDictionaryPopup:init()
 				top_height = top_height + row_gap
 			end
 			if top_index == 1 and top_close_btn then
-				local row_h = math.max(widget_height, top_close_h)
+				local close_slot = top_close_btn
+				local close_slot_h = top_close_h
+				if defer_kindle_close and self._kindle_tab_metrics then
+					local reserve = self._kindle_tab_metrics.bar_reserve or 0
+					if reserve > 0 then
+						close_slot = VerticalGroup:new({
+							align = "right",
+							top_close_btn,
+							VerticalSpan:new({ width = reserve }),
+						})
+						close_slot_h = top_close_h + reserve
+					end
+				end
+				local row_h = math.max(widget_height, close_slot_h)
 				local top_filler = math.max(0, content_width - top_widget_width - top_close_w)
 				table.insert(breadcrumb_rows, HorizontalGroup:new({
 					HorizontalSpan:new({ width = layout.content_padding_left }),
 					centerVertically(top_widget, widget_height, row_h),
 					HorizontalSpan:new({ width = top_filler }),
-					centerVertically(top_close_btn, top_close_h, row_h),
+					centerVertically(close_slot, close_slot_h, row_h),
 					HorizontalSpan:new({ width = layout.content_padding_right }),
 				}))
 				top_height = top_height + row_h
@@ -847,6 +871,11 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 		local geo_center = slot_h / 2
 		icon_offset_y = math.floor(text_optical_center - geo_center + 0.5)
 	end
+	self._kindle_tab_metrics = {
+		slot_h = slot_h,
+		bar_reserve = bar_gap + bar_thickness,
+		icon_offset_y = icon_offset_y,
+	}
 
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
@@ -915,7 +944,7 @@ end
 -- leave little or no outside-tap area on e-ink. Flush-right aligned with
 -- padding_right = 0 so the "×" lines up optically with the content's right
 -- margin (text and divider lines), while the >=44dp touch area extends inward.
-function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size)
+function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size, icon_offset_y)
 	local base_icon = explicit_icon_size
 		or self._kindle_tab_icon_size
 		or self.button_icon_size
@@ -931,6 +960,7 @@ function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size)
 		height = target_h,
 		icon_width = icon_size,
 		icon_height = icon_size,
+		icon_offset_y = icon_offset_y or 0,
 		align = "right",
 		padding_right = 0,
 		show_parent = self,

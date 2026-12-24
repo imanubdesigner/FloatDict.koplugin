@@ -548,6 +548,11 @@ do
             popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
         })
         T.check(p_kindle_tabs._close_button ~= nil, "Kindle 100% with tabs has Close button")
+        T.check(p_kindle_tabs._kindle_tab_metrics ~= nil
+            and p_kindle_tabs._close_button:getSize().h == p_kindle_tabs._kindle_tab_metrics.slot_h,
+            "Kindle Close button uses exact tab slot_h for touch area and vertical alignment")
+        T.check(p_kindle_tabs._close_button.icon_offset_y == p_kindle_tabs._kindle_tab_metrics.icon_offset_y,
+            "Kindle Close button shares exact optical icon_offset_y with tab icons")
         T.check(p_kindle_tabs.container:getSize().w == SCREEN_W, "Kindle 100% with tabs + Close stays exact screen width")
         T.check(p_kindle_tabs.container:getSize().h == SCREEN_H - C.CARD_FULLSCREEN_TOP_CLEARANCE,
             "Kindle 100% with tabs + Close fills screen below top status bar")
