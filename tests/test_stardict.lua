@@ -201,4 +201,94 @@ T.case("stardict: neighbors handles exact, duplicates, boundaries, syn, and miss
     T.eq(#nb_empty.next, 0)
 end)
 
+T.case("stardict: streaming cache build matches scan_offsets byte-for-byte", function()
+    local ffi = require("ffi")
+    local cp = T.fixtures .. "/dz/fixture.fdx"
+    os.remove(cp)
+    local d = assert(stardict.open(T.fixtures .. "/dz/fixture.ifo", "/tmp"))
+    assert(d:prepare_index())
+    T.eq(d.n_idx, 6)
+    T.eq(d.n_syn, 4)
+    local f = assert(io.open(cp, "rb"))
+    local blob = f:read("a")
+    f:close()
+    T.eq(blob:sub(1, 4), "FDX1", "magic")
+    T.eq(#blob, 32 + (6 + 1 + 4 + 1) * 4, "header + idx offsets + syn offsets")
+    local idx_offs = assert(stardict.scan_offsets(T.fixtures .. "/dz/fixture.idx", 8, 6))
+    local syn_offs = assert(stardict.scan_offsets(T.fixtures .. "/dz/fixture.syn", 4, 4))
+    T.eq(blob:sub(33), ffi.string(idx_offs, 7 * 4) .. ffi.string(syn_offs, 5 * 4),
+        "offsets block must equal a fresh scan")
+end)
+
+T.case("stardict: oversized index is not built inline during lookups", function()
+    local cp = T.fixtures .. "/dz/fixture.fdx"
+    os.remove(cp)
+    local saved = stardict.INLINE_BUILD_MAX_INDEX_BYTES
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = 10 -- the fixture index alone is bigger
+    local d = assert(stardict.open(T.fixtures .. "/dz/fixture.ifo", "/tmp"))
+    local ok, err = d:ensure_index()
+    T.eq(ok, nil, "cold oversized dictionary must not be scanned inline")
+    T.eq(d.cache_missing, true)
+    assert(err and err:match("too large"), tostring(err))
+    local sz = stardict._file_stat(cp)
+    T.eq(sz == nil or sz == 0, true, "no sidecar content may be written inline")
+    -- the explicit build path still builds regardless of size
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = saved
+    assert(d:prepare_index(), "prepare_index builds regardless of size")
+    T.eq(d.ready, true)
+    T.eq(d.n_idx, 6)
+    assert(stardict._file_stat(cp) > 32, "sidecar written by prepare_index")
+end)
+
+T.case("stardict: large-index build keeps peak memory flat", function()
+    if not io.open("/proc/self/status", "r") then
+        return -- no VmHWM probe (non-Linux host): nothing to measure
+    end
+    local function vm_hwm_kb()
+        local f = assert(io.open("/proc/self/status", "r"))
+        local v
+        for line in f:lines() do
+            v = line:match("^VmHWM:%s+(%d+)")
+            if v then break end
+        end
+        f:close()
+        return tonumber(v)
+    end
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute(string.format("mkdir -p %q", dir))
+    local N = 500000 -- ~8 MB index
+    local f = assert(io.open(dir .. "/big.ifo", "wb"))
+    f:write(string.format(
+        "StarDict's dict ifo file\nversion=2.4.2\nbookname=Big\nwordcount=%d\nsametypesequence=m\n", N))
+    f:close()
+    -- write the index incrementally so generation itself does not raise the
+    -- process high-water mark above what the build will reach
+    f = assert(io.open(dir .. "/big.idx", "wb"))
+    local payload = string.rep("\0", 8)
+    for i = 1, N, 2000 do
+        local chunk = {}
+        local last = math.min(i + 1999, N)
+        for j = i, last do
+            chunk[#chunk + 1] = "w" .. j .. "\0" .. payload
+        end
+        f:write(table.concat(chunk))
+    end
+    f:close()
+    local d = assert(stardict.open(dir .. "/big.ifo", dir))
+    local before = vm_hwm_kb()
+    local ok, err = d:_build_cache()
+    assert(ok, err)
+    local delta_kb = vm_hwm_kb() - before
+    -- streaming build: 1 MiB scan chunks + 16 KiB write batches. The old
+    -- full-array builder additionally materialized the offsets array and
+    -- its string copy, adding several MB of peak on a file this size.
+    T.check(delta_kb < 5 * 1024,
+        string.format("build peak grew by %.1f MB", delta_kb / 1024))
+    for _, name in ipairs({ "big.ifo", "big.idx", "big.fdx", "big.fdx.tmp" }) do
+        os.remove(dir .. "/" .. name)
+    end
+    os.execute(string.format("rmdir %q", dir))
+end)
+
 T.finish("test_stardict")

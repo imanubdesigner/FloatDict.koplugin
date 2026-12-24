@@ -139,4 +139,88 @@ T.case("engine: neighbors and lookup_in_dict", function()
     T.eq(#miss, 0)
 end)
 
+T.case("engine: cold oversized dictionary defers and queues a background build", function()
+    local stardict = require("stardict")
+    os.remove(T.fixtures .. "/dz/fixture.fdx")
+    os.remove(T.fixtures .. "/plain/fixture.fdx")
+    local saved = stardict.INLINE_BUILD_MAX_INDEX_BYTES
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = 10 -- every fixture dict is "oversized"
+    local e = new_engine()
+    local res, reason = e:lookup_words({ "cat" })
+    T.eq(res, nil, "cold oversized dictionary must not be scanned inline")
+    assert(reason and reason:match("cache not ready"), tostring(reason))
+    T.eq(e:has_pending_builds(), true, "dictionary queued for background build")
+    -- repeated deferrals must not duplicate the queue entry
+    T.eq(e:lookup_words({ "cat" }), nil)
+    T.eq(e:lookup_words({ "cat" }), nil)
+    local popped = 0
+    while e:pop_build_next() do
+        popped = popped + 1
+    end
+    T.eq(popped, 1, "queue dedupes")
+    T.eq(e:has_pending_builds(), false)
+    -- after an explicit build the lookup is answered directly
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = saved
+    assert(e:build_all())
+    local res2 = assert(e:lookup_words({ "cat" }))
+    T.eq(#res2[1], 1)
+end)
+
+T.case("engine: build_all keeps going when one dictionary fails", function()
+    local e = new_engine()
+    e:load()
+    local victim, other
+    for _, d in ipairs(e.dicts) do
+        if d.bookname == "Fixture fixture h" then victim = d end
+        if d.bookname == "Fixture fixture x" then other = d end
+    end
+    victim.prepare_index = function() error("simulated build explosion") end
+    local ok, err = e:build_all()
+    T.eq(ok, nil, "the first failure is reported")
+    assert(err and err:match("simulated build explosion"), tostring(err))
+    T.eq(other.ready, true, "remaining dictionaries still build")
+    local res = assert(e:lookup_words({ "cat" }, { "Fixture fixture x" }))
+    T.eq(#res[1], 1)
+end)
+
+T.case("engine: neighbors and lookup_in_dict queue cold oversized dictionaries", function()
+    local stardict = require("stardict")
+    os.remove(T.fixtures .. "/dz/fixture.fdx")
+    local saved = stardict.INLINE_BUILD_MAX_INDEX_BYTES
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = 10
+    local e = new_engine()
+    local nb, reason = e:neighbors("Fixture fixture h", "book", 1)
+    T.eq(nb, nil)
+    assert(reason and reason:match("cache not ready"), tostring(reason))
+    T.eq(e:has_pending_builds(), true)
+    -- same dictionary via lookup_in_dict: still one queue entry
+    local entries, reason2 = e:lookup_in_dict("Fixture fixture h", "book")
+    T.eq(entries, nil)
+    assert(reason2 and reason2:match("cache not ready"), tostring(reason2))
+    local popped = 0
+    while e:pop_build_next() do
+        popped = popped + 1
+    end
+    T.eq(popped, 1, "queue dedupes across entry points")
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = saved
+    assert(e:build_all())
+    local nb2 = assert(e:neighbors("Fixture fixture h", "book", 1))
+    T.eq(nb2.prev[1], "Book")
+end)
+
+T.case("engine: rebuild_all resets the background build queue", function()
+    local stardict = require("stardict")
+    os.remove(T.fixtures .. "/dz/fixture.fdx")
+    local saved = stardict.INLINE_BUILD_MAX_INDEX_BYTES
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = 10
+    local e = new_engine()
+    T.eq(e:lookup_words({ "cat" }), nil)
+    T.eq(e:has_pending_builds(), true, "cold dictionary queued")
+    stardict.INLINE_BUILD_MAX_INDEX_BYTES = saved
+    assert(e:rebuild_all())
+    T.eq(e:has_pending_builds(), false, "queue reset with the fresh dictionary objects")
+    local res = assert(e:lookup_words({ "cat" }))
+    T.eq(#res[1], 1)
+end)
+
 T.finish("test_engine")

@@ -53,6 +53,7 @@ local fastdict_shared = {
 	engine = nil,
 	orig_rawSdcv = nil,
 	session_disabled = false,
+	build_scheduled = false,
 }
 
 local M = {}
@@ -87,6 +88,47 @@ function FloatingDictionary:getFastDictEngine(rd)
 		})
 	end
 	return fastdict_shared.engine
+end
+
+-- Drains the engine's background cache-build queue one dictionary per UI
+-- tick. A large dictionary's sidecar scan must never run synchronously
+-- inside a lookup -- that stall on the search path is exactly the freeze
+-- FastDict exists to avoid -- but it also must not wait for the user to
+-- find the "Build index caches" menu item. Yielding to the event loop
+-- between dictionaries keeps the UI as responsive as a single dictionary's
+-- scan allows, and the streaming build keeps its memory footprint flat.
+function FloatingDictionary:scheduleFastDictCacheBuild()
+	if fastdict_shared.build_scheduled then
+		return
+	end
+	local engine = fastdict_shared.engine
+	if not engine or not engine:has_pending_builds() then
+		return
+	end
+	fastdict_shared.build_scheduled = true
+	local plugin = self
+	UIManager:nextTick(function()
+		fastdict_shared.build_scheduled = false
+		if not plugin:isFastDictEnabled() or fastdict_shared.session_disabled then
+			return -- the queue persists; the next lookup re-schedules the drain
+		end
+		local d = engine:pop_build_next()
+		if not d then
+			return
+		end
+		logger.dbg("FastDict: background cache build starting for", d.bookname)
+		local ok, res, err = pcall(function() return d:prepare_index() end)
+		if not ok then
+			logger.warn("FastDict: background cache build failed for", d.bookname, ":", res)
+		elseif not res then
+			logger.warn("FastDict: background cache build failed for", d.bookname, ":", err)
+		else
+			logger.dbg("FastDict: background cache built for", d.bookname)
+		end
+		if engine:has_pending_builds() then
+			plugin:scheduleFastDictCacheBuild()
+		end
+	end)
 end
 
 -- Returns { dict = bookname, prev_word = string|nil, next_word = string|nil }
@@ -126,6 +168,8 @@ function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
 	end
 	if not nb then
 		logger.dbg("FastDict: neighbors unavailable:", reason)
+		-- a cold cache here is queued for background build too
+		self:scheduleFastDictCacheBuild()
 		return nil
 	end
 	return {
@@ -155,6 +199,8 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 	end
 	if not entries or #entries == 0 then
 		logger.dbg("FastDict: neighbor word lookup empty:", reason)
+		-- a cold cache here is queued for background build too
+		self:scheduleFastDictCacheBuild()
 		return nil
 	end
 	local same_dict = template_result and template_result.dict == dict_name
@@ -225,6 +271,10 @@ function FloatingDictionary:patchFastDict()
 				return results, defer_reason
 			end)
 			if ok then
+				-- a deferred lookup may have queued large-index dictionaries
+				-- for background cache building; start draining the queue off
+				-- the search path (no-op when nothing is queued)
+				plugin:scheduleFastDictCacheBuild()
 				if results_or_err then
 					logger.dbg(string.format(
 						"FastDict: answered lookup in %.1f ms", (os.clock() - t0) * 1000))

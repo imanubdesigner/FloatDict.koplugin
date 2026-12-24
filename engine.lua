@@ -25,6 +25,7 @@ function M.new(opts)
         dict_dirs = assert(opts.dict_dirs),
         cache_dir = opts.cache_dir or "/tmp",
         dicts = nil,
+        build_queue = {},
     }, Engine)
 end
 
@@ -58,6 +59,9 @@ end
 function Engine:load()
     self.dicts = {}
     self.by_name = {}
+    -- queued Dict references belong to the previous scan; fresh objects
+    -- start with an empty queue
+    self.build_queue = {}
     for _, dir in ipairs(self.dict_dirs) do
         local ifos = {}
         find_ifos(dir, ifos)
@@ -74,6 +78,56 @@ function Engine:load()
             end
         end
     end
+end
+
+--- Queue a dictionary whose sidecar cache is missing for background build.
+--- The queue is drained one dictionary per UI tick by the plugin layer
+--- (modules/fastdict.lua); the engine itself stays free of KOReader
+--- dependencies.
+function Engine:_queue_build(d)
+    if d._build_queued or not d.supported or d.ready then
+        return
+    end
+    d._build_queued = true
+    self.build_queue[#self.build_queue + 1] = d
+end
+
+function Engine:has_pending_builds()
+    return self.build_queue ~= nil and #self.build_queue > 0
+end
+
+--- Remove and return the next dictionary that still needs its cache built,
+--- or nil when the queue is empty. Skips dictionaries that became ready in
+--- the meantime (e.g. via the menu's "Build index caches" action).
+function Engine:pop_build_next()
+    while self.build_queue and #self.build_queue > 0 do
+        local d = table.remove(self.build_queue, 1)
+        d._build_queued = nil
+        if d.supported and not d.ready then
+            return d
+        end
+    end
+    return nil
+end
+
+--- Make `d` ready for lookups without ever scanning a large index
+--- synchronously on the caller's (UI thread) path: small indexes are built
+--- inline by ensure_index, a missing large-index cache is queued for
+--- background build and reported as transient.
+--- @return true, or nil, reason, is_transient
+function Engine:_ensure_ready(d)
+    if d.ready then
+        return true
+    end
+    local okc, cerr = d:ensure_index()
+    if okc then
+        return true
+    end
+    if d.cache_missing then
+        self:_queue_build(d)
+        return nil, "cache not ready: " .. tostring(d.bookname or d.ifo_path), true
+    end
+    return nil, "index error: " .. tostring(cerr), false
 end
 
 -- Words sdcv would route to regex/fuzzy/data lookup instead of simple lookup
@@ -129,6 +183,21 @@ function Engine:lookup_words(words, dict_names)
     for wi, word in ipairs(words) do
         local per = {}
         for _, d in ipairs(order) do
+            if not d.ready then
+                -- ensure_index builds small indexes inline; a cold
+                -- large-index dictionary is queued for background build and
+                -- this call defers to sdcv (vanilla KOReader speed) instead
+                local okc, cerr, transient = self:_ensure_ready(d)
+                if not okc then
+                    if transient then
+                        return nil, cerr
+                    end
+                    -- quarantine this dictionary and let sdcv answer the call
+                    d.supported = false
+                    d.unsupported_reason = cerr
+                    return nil, "dictionary failed, deferring to sdcv: " .. cerr
+                end
+            end
             local ok, entries = pcall(d.lookup, d, word)
             if not ok then
                 -- quarantine this dictionary and let sdcv answer the call
@@ -184,6 +253,12 @@ function Engine:neighbors(dict_name, word, count, fallback_names)
     if not d then
         return nil, err
     end
+    if not d.ready then
+        local okc, cerr = self:_ensure_ready(d)
+        if not okc then
+            return nil, cerr
+        end
+    end
     local ok, res = pcall(d.neighbors, d, word, count)
     if not ok then
         return nil, "neighbors error: " .. tostring(res)
@@ -206,6 +281,12 @@ function Engine:lookup_in_dict(dict_name, word)
     if not d then
         return nil, err
     end
+    if not d.ready then
+        local okc, cerr = self:_ensure_ready(d)
+        if not okc then
+            return nil, cerr
+        end
+    end
     local ok, entries = pcall(d.lookup, d, word)
     if not ok then
         return nil, "lookup error: " .. tostring(entries)
@@ -218,6 +299,8 @@ function Engine:lookup_in_dict(dict_name, word)
 end
 
 --- Build (or load) sidecar caches for every supported dictionary.
+--- One dictionary's failure does not abort the others: its error is
+--- recorded and the remaining dictionaries are still built.
 function Engine:build_all()
     if not self.dicts then
         self:load()
@@ -225,8 +308,10 @@ function Engine:build_all()
     local first_err
     for _, d in ipairs(self.dicts) do
         if d.supported then
-            local ok, err = d:ensure_index()
+            local ok, res, err = pcall(function() return d:prepare_index() end)
             if not ok then
+                first_err = first_err or ("cache build error: " .. tostring(res))
+            elseif not res then
                 first_err = first_err or err
             end
         end
