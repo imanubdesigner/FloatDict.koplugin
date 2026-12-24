@@ -770,7 +770,9 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	local base_gap = Screen:scaleBySize(20)
 	local min_gap = Screen:scaleBySize(8)
 	local bar_thickness = Screen:scaleBySize(3)
-	local bar_gap = Screen:scaleBySize(3)
+	-- Constant tight gap between the active label/icon and its underline bar,
+	-- independent of Top bar height so taller bars never detach the indicator.
+	local bar_gap = Screen:scaleBySize(2)
 	local gap_count = #tabs - 1
 
 	local target_bar_h = type(self.kindle_top_bar_height) == "number"
@@ -856,7 +858,9 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 		gap = computeGap(tabs_total)
 	end
 
-	local slot_h = max_content_h and math.max(content_max_h, max_content_h) or content_max_h
+	local slot_h = target_bar_h
+		and math.max(content_max_h + bar_thickness, target_bar_h)
+		or (content_max_h + bar_gap + bar_thickness)
 
 	-- Align icon tabs to the optical center of the text tabs on the same row.
 	-- FreeType TextWidget boxes include extra leading above the cap/x-height and
@@ -873,8 +877,10 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	end
 	self._kindle_tab_metrics = {
 		slot_h = slot_h,
-		bar_reserve = bar_gap + bar_thickness,
+		bar_reserve = 0,
 		icon_offset_y = icon_offset_y,
+		bar_gap = bar_gap,
+		bar_thickness = bar_thickness,
 	}
 
 	local widgets = {}
@@ -884,7 +890,6 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 		end
 
 		local tab_widget
-		local tab_width
 		if tabHasIcon(tab) then
 			tab_widget = BreadcrumbIcon:new({
 				icon_file = tab.icon_file,
@@ -894,12 +899,14 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				width = icon_slot_w,
 				height = slot_h,
 				offset_y = icon_offset_y,
+				underline_thickness = tab.active and bar_thickness or 0,
+				underline_gap = bar_gap,
+				underline_color = tab.active and Blitbuffer.COLOR_BLACK or nil,
 				dim = not tab.active,
 				callback = tab.callback,
 			})
-			tab_width = (tab_widget:getSize() and tab_widget:getSize().w) or icon_slot_w
 		else
-			local label = BreadcrumbWord:new({
+			tab_widget = BreadcrumbWord:new({
 				text = tab.label,
 				face = face,
 				bold = tab.active and true or false,
@@ -908,33 +915,14 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				-- devices where "unset" isn't quite black.
 				fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
 				height = slot_h,
+				underline_thickness = tab.active and bar_thickness or 0,
+				underline_gap = bar_gap,
+				underline_color = tab.active and Blitbuffer.COLOR_BLACK or nil,
 				callback = tab.callback,
 			})
-			local label_sz = label:getSize()
-			tab_width = (label_sz and label_sz.w) or 0
-			tab_widget = label
 		end
 
-		-- Underline indicator: a solid bar under the active tab only, the
-		-- same width as its tab. Inactive tabs get an invisible spacer of
-		-- identical height so every tab still lines up cleanly regardless
-		-- of which one is active.
-		local indicator
-		if tab.active then
-			indicator = LineWidget:new({
-				background = Blitbuffer.COLOR_BLACK,
-				dimen = Geom:new({ w = tab_width, h = bar_thickness }),
-			})
-		else
-			indicator = VerticalSpan:new({ width = bar_thickness })
-		end
-
-		table.insert(widgets, VerticalGroup:new({
-			align = "left",
-			tab_widget,
-			VerticalSpan:new({ width = bar_gap }),
-			indicator,
-		}))
+		table.insert(widgets, tab_widget)
 	end
 
 	return HorizontalGroup:new(widgets)

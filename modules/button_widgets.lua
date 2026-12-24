@@ -313,6 +313,9 @@ local BreadcrumbWord = InputContainer:extend({
 	fgcolor = nil, -- optional explicit text color; used by the Kindle style's tab
 	              -- row (see makeKindleTabsRow) to gray out the inactive tabs
 	height = nil,  -- optional full touch-target height (Kindle tab bar)
+	underline_thickness = 0,
+	underline_gap = 0,
+	underline_color = nil,
 	callback = nil,
 })
 
@@ -325,19 +328,41 @@ function BreadcrumbWord:init()
 	})
 	self.label_widget = label
 	local label_sz = label:getSize() or { w = 0, h = 0 }
+	local u_thick = (self.underline_color and type(self.underline_thickness) == "number" and self.underline_thickness > 0)
+		and self.underline_thickness or 0
 	if type(self.height) == "number" and self.height > label_sz.h then
 		local VerticalGroup = require("ui/widget/verticalgroup")
 		local VerticalSpan = require("ui/widget/verticalspan")
 		local extra_v = self.height - label_sz.h
 		local pad_top = math.floor(extra_v / 2)
 		local pad_bottom = extra_v - pad_top
-		self.dimen = Geom:new({ w = label_sz.w, h = self.height })
-		self[1] = VerticalGroup:new({
+		if u_thick > 0 and pad_bottom < u_thick then
+			pad_top = math.max(0, extra_v - u_thick)
+			pad_bottom = extra_v - pad_top
+		end
+		local items = {
 			align = "left",
 			VerticalSpan:new({ width = pad_top }),
 			label,
-			VerticalSpan:new({ width = pad_bottom }),
-		})
+		}
+		if u_thick > 0 and pad_bottom >= u_thick then
+			local LineWidget = require("ui/widget/linewidget")
+			local u_gap = math.min(self.underline_gap or 0, math.max(0, pad_bottom - u_thick))
+			local rem_bottom = math.max(0, pad_bottom - u_gap - u_thick)
+			self.underline_gap_actual = u_gap
+			table.insert(items, VerticalSpan:new({ width = u_gap }))
+			table.insert(items, LineWidget:new({
+				background = self.underline_color,
+				dimen = Geom:new({ w = label_sz.w, h = u_thick }),
+			}))
+			if rem_bottom > 0 then
+				table.insert(items, VerticalSpan:new({ width = rem_bottom }))
+			end
+		else
+			table.insert(items, VerticalSpan:new({ width = pad_bottom }))
+		end
+		self.dimen = Geom:new({ w = label_sz.w, h = self.height })
+		self[1] = VerticalGroup:new(items)
 	else
 		self.dimen = label_sz
 		self[1] = label
@@ -370,6 +395,9 @@ local BreadcrumbIcon = InputContainer:extend({
 	width = nil,
 	height = nil,
 	offset_y = 0, -- optional optical vertical shift within the full touch slot
+	underline_thickness = 0,
+	underline_gap = 0,
+	underline_color = nil,
 	dim = false,
 	callback = nil,
 })
@@ -400,23 +428,45 @@ function BreadcrumbIcon:init()
 	local slot_h = math.max(icon_h, self.height or 0)
 	local offset_y = type(self.offset_y) == "number" and self.offset_y or 0
 	local extra_v = slot_h - icon_h
+	local u_thick = (self.underline_color and type(self.underline_thickness) == "number" and self.underline_thickness > 0)
+		and self.underline_thickness or 0
 	local box
-	if offset_y ~= 0 and extra_v > 0 then
+	if (offset_y ~= 0 or u_thick > 0) and extra_v > 0 then
 		local VerticalGroup = require("ui/widget/verticalgroup")
 		local VerticalSpan = require("ui/widget/verticalspan")
 		local pad_top = math.max(0, math.min(extra_v, math.floor(extra_v / 2 + offset_y)))
 		local pad_bottom = extra_v - pad_top
+		if u_thick > 0 and pad_bottom < u_thick then
+			pad_top = math.max(0, extra_v - u_thick)
+			pad_bottom = extra_v - pad_top
+		end
 		self.icon_pad_top = pad_top
 		self.icon_pad_bottom = pad_bottom
-		box = VerticalGroup:new({
+		local items = {
 			align = "center",
 			VerticalSpan:new({ width = pad_top }),
 			CenterContainer:new({
 				dimen = Geom:new({ w = slot_w, h = icon_h }),
 				icon_widget,
 			}),
-			VerticalSpan:new({ width = pad_bottom }),
-		})
+		}
+		if u_thick > 0 and pad_bottom >= u_thick then
+			local LineWidget = require("ui/widget/linewidget")
+			local u_gap = math.min(self.underline_gap or 0, math.max(0, pad_bottom - u_thick))
+			local rem_bottom = math.max(0, pad_bottom - u_gap - u_thick)
+			self.underline_gap_actual = u_gap
+			table.insert(items, VerticalSpan:new({ width = u_gap }))
+			table.insert(items, LineWidget:new({
+				background = self.underline_color,
+				dimen = Geom:new({ w = slot_w, h = u_thick }),
+			}))
+			if rem_bottom > 0 then
+				table.insert(items, VerticalSpan:new({ width = rem_bottom }))
+			end
+		else
+			table.insert(items, VerticalSpan:new({ width = pad_bottom }))
+		end
+		box = VerticalGroup:new(items)
 		self.dimen = Geom:new({ w = slot_w, h = slot_h })
 	else
 		box = CenterContainer:new({

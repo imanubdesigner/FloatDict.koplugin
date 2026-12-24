@@ -305,18 +305,27 @@ do
         and created_icon_widgets[2].file == "/icons/RESALTADOR.svg",
         "makeKindleTabsRow passes exact icon_file paths to IconWidget")
     -- Trigger inactive icon tab callback through row structure
-    row[3][1]:onTapBreadcrumbIcon()
+    row[3]:onTapBreadcrumbIcon()
     T.check(clicked == "h", "tapping inactive Kindle icon tab fires its action callback")
-    -- Both icon and text tabs preserve the full bar content height (52 - 3 - 3 = 46)
-    -- and icon tabs shift slightly down to align with the text tab's optical center.
-    local icon_tab = row[3][1]
-    local text_tab = row[5][1]
-    T.check(icon_tab.dimen.h == 46 and text_tab.dimen.h == 46,
-        "Kindle icon and text tabs keep full content height as touch target")
+    -- Both icon and text tabs preserve the full top bar height (52) as touch target,
+    -- icon tabs shift down slightly to match the text tab's optical center,
+    -- and the active underline stays tightly anchored beneath the active label/icon.
+    local active_tab = row[1]
+    local icon_tab = row[3]
+    local text_tab = row[5]
+    T.check(active_tab.dimen.h == 52 and icon_tab.dimen.h == 52 and text_tab.dimen.h == 52,
+        "Kindle active, icon, and text tabs keep full Top bar height (52) as touch target")
     T.check(icon_tab.icon_pad_top and icon_tab.icon_pad_bottom
         and icon_tab.icon_pad_top > icon_tab.icon_pad_bottom
-        and (icon_tab.icon_pad_top + icon_tab.icon_height + icon_tab.icon_pad_bottom) == 46,
+        and (icon_tab.icon_pad_top + icon_tab.icon_height + icon_tab.icon_pad_bottom) == 52,
         "Kindle icon tab shifts down slightly within full slot_h to match text optical center")
+    T.check(active_tab.underline_gap_actual == 2,
+        "Active Kindle tab underline stays anchored at constant 2px gap regardless of bar height")
+    -- Taller bar (80px) keeps the exact same tight underline gap (2px), not stretched down
+    fake_popup.kindle_top_bar_height = 80
+    local tall_row = fake_popup:makeKindleTabsRow(600)
+    T.check(tall_row[1].dimen.h == 80 and tall_row[1].underline_gap_actual == 2,
+        "Taller Kindle top bar keeps full 80px touch area and constant 2px underline gap")
 end
 
 T.finish("test_kindle_customization")
