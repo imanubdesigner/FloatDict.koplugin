@@ -193,10 +193,15 @@ package.loaded["ui/widget/linewidget"] = {
     end,
 }
 
+local created_html_widgets = {}
 package.loaded["ui/widget/scrollhtmlwidget"] = {
     new = function(_, o)
         o = o or {}
         o.getSize = function() return { w = o.width or 0, h = o.height or 0 } end
+        o.free = function(self)
+            self.free_calls = (self.free_calls or 0) + 1
+        end
+        table.insert(created_html_widgets, o)
         return o
     end,
 }
@@ -369,5 +374,35 @@ do
         "Kobo Compact crowded header stays within card width when wrapping to 2 rows"
     )
 end
+
+T.case("popup: discarded ScrollHtmlWidget candidates are freed exactly once", function()
+    local function fresh_widgets()
+        created_html_widgets = {}
+    end
+
+    -- Normal shrink: initial max-height widget is replaced and must be freed;
+    -- the kept shrunk widget must remain untouched for the popup's CloseWidget.
+    fresh_widgets()
+    local p = makePopup(C.POPUP_STYLE_CLASSIC, 2)
+    T.eq(#created_html_widgets, 2, "initial + shrunk candidate created")
+    T.check(p.htmlwidget == created_html_widgets[2], "shrunk widget becomes the live widget")
+    T.eq(created_html_widgets[1].free_calls, 1, "replaced widget freed once")
+    T.eq(created_html_widgets[2].free_calls, nil, "kept widget is freed via CloseWidget, not now")
+
+    -- Overflow: shrunk candidate is discarded and must be freed; the original
+    -- max-height widget stays live and must not be freed.
+    fresh_widgets()
+    local original_overflow = Popup.isHtmlWidgetOverflowing
+    Popup.isHtmlWidgetOverflowing = function() return true end
+    local ok, err = pcall(function()
+        local p_overflow = makePopup(C.POPUP_STYLE_CLASSIC, 2)
+        T.eq(#created_html_widgets, 2, "initial + overflowing candidate created")
+        T.check(p_overflow.htmlwidget == created_html_widgets[1], "original widget retained")
+        T.eq(created_html_widgets[1].free_calls, nil, "retained widget is not freed")
+        T.eq(created_html_widgets[2].free_calls, 1, "discarded overflowing candidate freed once")
+    end)
+    Popup.isHtmlWidgetOverflowing = original_overflow
+    if not ok then error(err) end
+end)
 
 T.finish("test_popup_layout")

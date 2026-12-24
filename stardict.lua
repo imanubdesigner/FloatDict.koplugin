@@ -486,6 +486,11 @@ function Dict:close()
     if self.dict_f then self.dict_f:close() self.dict_f = nil end
     if self.idx_f then self.idx_f:close() self.idx_f = nil end
     if self.syn_f then self.syn_f:close() self.syn_f = nil end
+    -- The FFI offset pointers point into _cache_blob; drop the pointers
+    -- before releasing the blob so nothing can call through a stale view.
+    self.idx_off, self.syn_off = nil, nil
+    self._cache_blob = nil
+    self.n_idx, self.n_syn = nil, nil
     self.ready = false
 end
 

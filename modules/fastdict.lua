@@ -119,8 +119,12 @@ function FloatingDictionary:scheduleFastDictCacheBuild()
 		logger.dbg("FastDict: background cache build starting for", d.bookname)
 		local ok, res, err = pcall(function() return d:prepare_index() end)
 		if not ok then
+			d.supported = false
+			d.unsupported_reason = "background cache build error: " .. tostring(res)
 			logger.warn("FastDict: background cache build failed for", d.bookname, ":", res)
 		elseif not res then
+			d.supported = false
+			d.unsupported_reason = "background cache build error: " .. tostring(err)
 			logger.warn("FastDict: background cache build failed for", d.bookname, ":", err)
 		else
 			logger.dbg("FastDict: background cache built for", d.bookname)

@@ -373,9 +373,15 @@ function FloatingDictionaryPopup:init()
 			if self:isHtmlWidgetOverflowing(shrunk_widget) then
 				-- Shrinking triggered unnecessary scrolling; keep the full
 				-- ceiling height so short entries stay visible without swiping.
+				self:freeHtmlWidget(shrunk_widget)
 				html_height = max_html_height
 			else
+				local old_widget = self.htmlwidget
 				self.htmlwidget = shrunk_widget
+				-- The replaced widget is not part of the final widget tree,
+				-- so CloseWidget propagation will never reach it; release its
+				-- MuPDF document / blitbuffer explicitly.
+				self:freeHtmlWidget(old_widget)
 			end
 		end
 	end
@@ -1351,6 +1357,21 @@ function FloatingDictionaryPopup:estimateHtmlContentHeight(content_width, html_b
 
 	-- Small safety buffer for rounding/descenders/inline images.
 	return math.ceil(total_lines * line_height) + Screen:scaleBySize(6)
+end
+
+-- Release a temporary ScrollHtmlWidget that will not make it into the popup's
+-- final widget tree. Its HtmlBoxWidget owns a MuPDF document and blitbuffer,
+-- and UIManager only walks the live tree on CloseWidget, so caller must free
+-- discarded candidates explicitly.
+function FloatingDictionaryPopup:freeHtmlWidget(widget)
+	if type(widget) ~= "table" then
+		return
+	end
+	local free = widget.free
+	if type(free) ~= "function" then
+		return
+	end
+	pcall(free, widget)
 end
 
 function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body)

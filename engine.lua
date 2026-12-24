@@ -331,8 +331,10 @@ function Engine:rebuild_all()
     for _, d in ipairs(self.dicts) do
         d:close()
         d.ready = false
+        d._build_queued = nil
         os.remove(d:cache_path())
     end
+    self.build_queue = {}
     self.dicts = nil
     self.by_name = nil
     return self:build_all()

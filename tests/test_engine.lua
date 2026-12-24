@@ -211,14 +211,22 @@ end)
 T.case("engine: rebuild_all resets the background build queue", function()
     local stardict = require("stardict")
     os.remove(T.fixtures .. "/dz/fixture.fdx")
+    os.remove(T.fixtures .. "/plain/fixture.fdx")
     local saved = stardict.INLINE_BUILD_MAX_INDEX_BYTES
     stardict.INLINE_BUILD_MAX_INDEX_BYTES = 10
     local e = new_engine()
     T.eq(e:lookup_words({ "cat" }), nil)
     T.eq(e:has_pending_builds(), true, "cold dictionary queued")
+    local old_dict = e.dicts[1]
+    T.eq(old_dict._build_queued, true, "old dictionary marked queued")
     stardict.INLINE_BUILD_MAX_INDEX_BYTES = saved
+    assert(e:lookup_words({ "cat" }), "warm lookup after threshold restored")
+    T.check(old_dict._cache_blob ~= nil, "old dictionary loaded its cache blob")
     assert(e:rebuild_all())
     T.eq(e:has_pending_builds(), false, "queue reset with the fresh dictionary objects")
+    T.eq(old_dict._build_queued, nil, "queued flag cleared on old dictionary")
+    T.eq(old_dict._cache_blob, nil, "old dictionary blob released during rebuild")
+    T.eq(old_dict.ready, false)
     local res = assert(e:lookup_words({ "cat" }))
     T.eq(#res[1], 1)
 end)
