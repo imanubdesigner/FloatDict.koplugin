@@ -45,6 +45,15 @@ local function getLongHoldThresholdSeconds()
 	return 3
 end
 
+local function hasDefinition(results)
+	for _, result in ipairs(results or {}) do
+		if not result.no_result then
+			return true
+		end
+	end
+	return false
+end
+
 local M = {}
 
 function M.attach(FloatingDictionary)
@@ -121,7 +130,13 @@ function FloatingDictionary:patchDictionary()
 		-- screen. Scheduling it a tick later guarantees it runs after that
 		-- synchronous closeAllCards() has already happened.
 		local is_root_selection = link == nil and not plugin.pending_cascade_step
-		if is_root_selection and not plugin.native_dict_popup_active and plugin:isSmallMenuEnabled() then
+		-- Minimal mode shows the definition card alone. The small menu still
+		-- appears when there is no definition to show (e.g. a phrase), since
+		-- it is then the only way to act on the selection.
+		local card_only = plugin.enabled and plugin:isMinimalModeEnabled()
+			and not plugin.opening_original_popup and hasDefinition(results)
+		if is_root_selection and not plugin.native_dict_popup_active
+			and plugin:isSmallMenuEnabled() and not card_only then
 			UIManager:scheduleIn(0.05, function()
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
 			end)

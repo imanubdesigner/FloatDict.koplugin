@@ -825,3 +825,9 @@ msgstr "Close button icon: %1"
 
 msgid "default (×)"
 msgstr "default (×)"
+
+msgid "Minimal mode"
+msgstr "Minimal mode"
+
+msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+msgstr "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
