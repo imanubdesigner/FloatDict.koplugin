@@ -1535,18 +1535,20 @@ function WordReview:collectSavedWordRows(plugin)
 			local history = self:loadHistoryFromPath(history_path)
 			local book_title, book_author = self:getBookDisplayTitle(file)
 			for key, entry in pairs(history.words or {}) do
-				table.insert(rows, {
-					history_path = history_path,
-					book_file = file,
-					book_title = book_title,
-					book_author = book_author,
-					key = key,
-					word = entry.word or key,
-					count = tonumber(entry.count) or 1,
-					last_ts = tonumber(entry.last_ts) or 0,
-					context = entry.context,
-					mastered = entry.mastered and true or false,
-				})
+				if type(entry) == "table" then
+					table.insert(rows, {
+						history_path = history_path,
+						book_file = file,
+						book_title = book_title,
+						book_author = book_author,
+						key = key,
+						word = entry.word or key,
+						count = tonumber(entry.count) or 1,
+						last_ts = tonumber(entry.last_ts) or 0,
+						context = entry.context,
+						mastered = entry.mastered and true or false,
+					})
+				end
 			end
 		end
 	end
@@ -2307,13 +2309,18 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 
 	local rebuild -- forward declaration
 
+	local cached_mastered_count = nil
+
 	local function masteredCount()
-		local all_rows = self:collectSavedWordRows(plugin)
-		local n = 0
-		for _, r in ipairs(all_rows) do
-			if r.mastered then n = n + 1 end
+		if cached_mastered_count == nil then
+			local all_rows = self:collectSavedWordRows(plugin)
+			local n = 0
+			for _, r in ipairs(all_rows) do
+				if r.mastered then n = n + 1 end
+			end
+			cached_mastered_count = n
 		end
-		return n
+		return cached_mastered_count
 	end
 
 	local function exit()
@@ -2341,6 +2348,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local function toggleMastered()
 		local row = rows[index]
 		self:setWordMastered(row, not row.mastered)
+		cached_mastered_count = nil
 		rebuild()
 	end
 
@@ -2350,6 +2358,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			text = T(_("Delete \"%1\" from your saved words?"), row.word),
 			ok_text = _("Delete"),
 			ok_callback = function()
+				cached_mastered_count = nil
 				opts.on_delete(row)
 				exit()
 			end,

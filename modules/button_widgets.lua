@@ -196,7 +196,6 @@ function PreviewButton:init()
 		local natural = label:getSize()
 		if natural and natural.w and natural.w > inner_w then
 			inner_w = natural.w
-			outer_w = inner_w + 2 * bordersize + padding_l + padding_r
 		end
 	end
 
@@ -205,7 +204,6 @@ function PreviewButton:init()
 		-- no stretching to a fixed slot width.
 		local label_size = label:getSize()
 		inner_w = math.max(1, (label_size and label_size.w or 0))
-		outer_w = inner_w + 2 * bordersize + padding_l + padding_r
 	end
 
 	self.label_widget = label

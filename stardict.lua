@@ -101,6 +101,8 @@ function M.open(ifo_path, fallback_cache_dir)
     }, Dict)
     if not d.bookname or d.bookname == "" then
         d.supported, d.unsupported_reason = false, "missing bookname"
+    elseif d.wordcount < 0 or d.synwordcount < 0 then
+        d.supported, d.unsupported_reason = false, "negative wordcount or synwordcount"
     elseif info.idxoffsetbits == "64" then
         d.supported, d.unsupported_reason = false, "64-bit idx offsets"
     elseif not d.sametypesequence or not SUPPORTED_TYPES[d.sametypesequence] then
@@ -116,6 +118,9 @@ end
 -- stride = fixed bytes after each NUL (8 for .idx with 32-bit offsets, 4 for .syn).
 -- Returns a uint32 FFI array with expected_count+1 slots (last = file size).
 function M.scan_offsets(path, stride, expected_count)
+    if type(expected_count) ~= "number" or expected_count < 0 then
+        return nil, "invalid expected count: " .. tostring(expected_count)
+    end
     local f = io.open(path, "rb")
     if not f then
         return nil, "cannot open " .. path
@@ -171,9 +176,13 @@ function Dict:cache_path()
         return self._cache_path
     end
     local next_to_dict = self.base .. ".fdx"
+    local existed = file_stat(next_to_dict) ~= nil
     local probe = io.open(next_to_dict, "a+b")
     if probe then
         probe:close()
+        if not existed then
+            os.remove(next_to_dict)
+        end
         self._cache_path = next_to_dict
     else
         local name = self.base:gsub("[^%w%-_.]", "#") .. ".fdx"
@@ -421,6 +430,9 @@ end
 function Dict:_idx_entry(i) -- 0-based; returns word, offset, size
     local raw = self:_read_range(self.idx_f, tonumber(self.idx_off[i]), tonumber(self.idx_off[i + 1]))
     local z = raw:find("\0", 1, true)
+    if not z or #raw < z + 8 then
+        error("corrupt .idx entry at index " .. tostring(i))
+    end
     local o1, o2, o3, o4, s1, s2, s3, s4 = raw:byte(z + 1, z + 8)
     return raw:sub(1, z - 1),
         ((o1 * 256 + o2) * 256 + o3) * 256 + o4,
@@ -429,12 +441,19 @@ end
 
 function Dict:_idx_word(i)
     local raw = self:_read_range(self.idx_f, tonumber(self.idx_off[i]), tonumber(self.idx_off[i + 1]))
-    return raw:sub(1, raw:find("\0", 1, true) - 1)
+    local z = raw:find("\0", 1, true)
+    if not z then
+        error("corrupt .idx word at index " .. tostring(i))
+    end
+    return raw:sub(1, z - 1)
 end
 
 function Dict:_syn_entry(i) -- 0-based; returns word, target idx entry number
     local raw = self:_read_range(self.syn_f, tonumber(self.syn_off[i]), tonumber(self.syn_off[i + 1]))
     local z = raw:find("\0", 1, true)
+    if not z or #raw < z + 4 then
+        error("corrupt .syn entry at index " .. tostring(i))
+    end
     local n1, n2, n3, n4 = raw:byte(z + 1, z + 4)
     return raw:sub(1, z - 1), ((n1 * 256 + n2) * 256 + n3) * 256 + n4
 end

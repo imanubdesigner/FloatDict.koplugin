@@ -190,15 +190,6 @@ end
 -- missing translation never shows a blank string.
 function L.gettext(msgid)
 	local code = L.getLanguage()
-	if code == L.DEFAULT_LANGUAGE then
-		local catalog = loadLanguage(code)
-		local value = catalog[msgid]
-		if value ~= nil and value ~= "" then
-			return value
-		end
-		return msgid
-	end
-
 	local catalog = loadLanguage(code)
 	local value = catalog[msgid]
 	if value ~= nil and value ~= "" then

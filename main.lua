@@ -368,13 +368,34 @@ function FloatingDictionary:destroy()
 		pcall(self.close_review_popup)
 	end
 
-	if self.patched_dictionary and self.original_showDict and self.patched_dictionary._floatingdictionary_patched then
-		self.patched_dictionary.showDict = self.original_showDict
-		self.patched_dictionary._floatingdictionary_patched = nil
+	if self.patched_dictionary then
+		if self.original_showDict and self.patched_dictionary._floatingdictionary_patched then
+			self.patched_dictionary.showDict = self.original_showDict
+			self.patched_dictionary._floatingdictionary_patched = nil
+		end
+		if self.original_addToDictButtons and self.patched_dictionary._floatingdictionary_addbuttons_patched then
+			self.patched_dictionary.addToDictButtons = self.original_addToDictButtons
+			self.patched_dictionary._floatingdictionary_addbuttons_patched = nil
+		end
+	end
+
+	if self.patched_highlight then
+		if self.original_onHoldRelease and self.patched_highlight._floatingdictionary_holdrelease_patched then
+			self.patched_highlight.onHoldRelease = self.original_onHoldRelease
+			self.patched_highlight._floatingdictionary_holdrelease_patched = nil
+		end
+		if self.original_resetHoldTimer and self.patched_highlight._floatingdictionary_holdtimer_patched then
+			self.patched_highlight._resetHoldTimer = self.original_resetHoldTimer
+			self.patched_highlight._floatingdictionary_holdtimer_patched = nil
+		end
 	end
 
 	self.original_showDict = nil
+	self.original_addToDictButtons = nil
 	self.patched_dictionary = nil
+	self.original_onHoldRelease = nil
+	self.original_resetHoldTimer = nil
+	self.patched_highlight = nil
 	self.selection_snapshot = nil
 	self.plugin_icon_cache = nil
 	self.cascade_history = {}

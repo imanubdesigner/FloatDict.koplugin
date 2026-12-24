@@ -74,6 +74,7 @@ function FloatingDictionary:patchDictionary()
 	-- before.
 	if type(dictionary.addToDictButtons) == "function" and not dictionary._floatingdictionary_addbuttons_patched then
 		local original_addToDictButtons = dictionary.addToDictButtons
+		self.original_addToDictButtons = original_addToDictButtons
 		dictionary.addToDictButtons = function(dict_self, spec)
 			ExternalPlugins.recordModernButton(spec)
 			return original_addToDictButtons(dict_self, spec)
@@ -204,6 +205,8 @@ function FloatingDictionary:patchHoldRelease()
 	if type(original_onHoldRelease) ~= "function" then
 		return
 	end
+	self.patched_highlight = highlight
+	self.original_onHoldRelease = original_onHoldRelease
 
 	-- FIX: "plugin" must be captured here as a local closing over "self"
 	-- (the FloatingDictionary instance) -- exactly like patchDictionary()
@@ -229,6 +232,7 @@ function FloatingDictionary:patchHoldRelease()
 	if not highlight._floatingdictionary_holdtimer_patched then
 		local original_resetHoldTimer = highlight._resetHoldTimer
 		if type(original_resetHoldTimer) == "function" then
+			self.original_resetHoldTimer = original_resetHoldTimer
 			highlight._resetHoldTimer = function(hl_self, clear, ...)
 				if clear then
 					plugin.hold_timer_started_at = nil

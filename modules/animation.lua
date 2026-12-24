@@ -72,6 +72,9 @@ if not UIManager._floatingdictionary_repaint_patched then
 	local refresh_methods = userpatch.getUpValue(orig_repaint, "refresh_methods")
 	local update_dither = userpatch.getUpValue(orig_repaint, "update_dither")
 
+	if not refresh_methods or not update_dither then
+		logger.warn("FloatingDictAnim: UIManager._repaint upvalues unavailable; swipe animation disabled.")
+	else
 	local FLOATINGDICT_ANIM_STEPS = 10
 
 	UIManager._repaint = function(self)
@@ -201,6 +204,7 @@ if not UIManager._floatingdictionary_repaint_patched then
 
 		self._refresh_stack = {}
 		self.refresh_counted = false
+	end
 	end
 end
 

@@ -421,7 +421,7 @@ local function _unpack(zip_path, dest_dir)
             -- Skip directory entries (libarchive creates parent dirs when
             -- writing files) and refuse paths that try to climb out.
             if rel and rel ~= "" and rel:sub(-1) ~= "/" then
-                if rel:find("..", 1, true) then
+                if rel:sub(1, 1) == "/" or rel:find("..", 1, true) then
                     extract_err = "unsafe path in archive: " .. rel
                     break
                 end
