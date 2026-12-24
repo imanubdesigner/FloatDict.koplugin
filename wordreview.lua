@@ -814,9 +814,14 @@ function WordReview:saveHistory(plugin, history)
 		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
 		return false
 	end
-	f:write("return ")
-	f:write(serialized)
-	f:close()
+	local ok_w1, err_w1 = f:write("return ")
+	local ok_w2, err_w2 = f:write(serialized)
+	local ok_close, err_close = f:close()
+	if not ok_w1 or not ok_w2 or not ok_close then
+		logger.warn("WordReview: failed to write history file:", tmp_path, err_w1 or err_w2 or err_close)
+		os.remove(tmp_path)
+		return false
+	end
 
 	-- Atomic-ish replace: write to a temp file first, then rename over the
 	-- real one, so a crash mid-write never leaves a half-written, unreadable
@@ -1466,9 +1471,14 @@ function WordReview:saveHistoryToPath(path, history)
 		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
 		return false
 	end
-	f:write("return ")
-	f:write(serialized)
-	f:close()
+	local ok_w1, err_w1 = f:write("return ")
+	local ok_w2, err_w2 = f:write(serialized)
+	local ok_close, err_close = f:close()
+	if not ok_w1 or not ok_w2 or not ok_close then
+		logger.warn("WordReview: failed to write history file:", tmp_path, err_w1 or err_w2 or err_close)
+		os.remove(tmp_path)
+		return false
+	end
 
 	local ok_rename = os.rename(tmp_path, path)
 	if not ok_rename then

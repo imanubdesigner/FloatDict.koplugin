@@ -57,10 +57,17 @@ T.case("engine: broken dict is quarantined, call defers once", function()
         if d.bookname == "Fixture fixture h" then victim = d end
     end
     victim.lookup = function() error("simulated corruption") end
+    local closed = false
+    local orig_close = victim.close
+    victim.close = function(self)
+        closed = true
+        return orig_close(self)
+    end
     local res, reason = e:lookup_words({ "cat" })
     T.eq(res, nil, "call with broken dict defers to sdcv")
     assert(reason:match("simulated corruption"), reason)
     T.eq(victim.supported, false, "broken dict quarantined")
+    T.eq(closed, true, "broken dict closed before quarantine")
     -- subsequent calls with the remaining dict named explicitly still work
     local res2 = assert(e:lookup_words({ "cat" }, { "Fixture fixture x" }))
     T.eq(#res2[1], 1)

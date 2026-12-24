@@ -55,25 +55,19 @@ local fastdict_shared = {
 	session_disabled = false,
 }
 
-local M = {}
-
-function M.attach(FloatingDictionary)
-
-function FloatingDictionary:isFastDictEnabled()
+local function isFastDictSettingEnabled()
 	return G_reader_settings:nilOrTrue(C.SETTING_FASTDICT_ENABLED)
-end
-
-function FloatingDictionary:setFastDictEnabled(enabled)
-	G_reader_settings:saveSetting(C.SETTING_FASTDICT_ENABLED, enabled and true or false)
-	fastdict_shared.session_disabled = false
 end
 
 -- Builds (memoized) the engine for a given ReaderDictionary instance: dict
 -- dirs are its data_dir plus a sibling "_ext" dir when present, matching
 -- how KOReader itself locates user-installed dictionaries alongside the
 -- built-in ones.
-function FloatingDictionary:getFastDictEngine(rd)
+local function getOrCreateEngine(rd)
 	if not fastdict_shared.engine then
+		if not rd or not rd.data_dir then
+			return nil
+		end
 		local dict_dirs = { rd.data_dir }
 		local dict_ext = rd.data_dir .. "_ext"
 		if lfs.attributes(dict_ext, "mode") == "directory" then
@@ -87,6 +81,23 @@ function FloatingDictionary:getFastDictEngine(rd)
 		})
 	end
 	return fastdict_shared.engine
+end
+
+local M = {}
+
+function M.attach(FloatingDictionary)
+
+function FloatingDictionary:isFastDictEnabled()
+	return isFastDictSettingEnabled()
+end
+
+function FloatingDictionary:setFastDictEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_FASTDICT_ENABLED, enabled and true or false)
+	fastdict_shared.session_disabled = false
+end
+
+function FloatingDictionary:getFastDictEngine(rd)
+	return getOrCreateEngine(rd)
 end
 
 -- Returns { dict = bookname, prev_word = string|nil, next_word = string|nil }
@@ -192,13 +203,23 @@ function FloatingDictionary:patchFastDict()
 	end
 
 	fastdict_shared.orig_rawSdcv = ReaderDictionary.rawSdcv
-	local plugin = self
 
+	-- Deliberately does not capture `self` (a per-document FloatingDictionary
+	-- instance) so closing a book never pins its ReaderUI/document graph in
+	-- memory for the rest of the session.
 	ReaderDictionary.rawSdcv = function(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
-		if plugin:isFastDictEnabled() and not fastdict_shared.session_disabled and not fuzzy_search then
+		if isFastDictSettingEnabled()
+			and not fastdict_shared.session_disabled
+			and not fuzzy_search
+			and rd and rd.data_dir
+			and type(words) == "table" then
 			local t0 = os.clock()
 			local ok, results_or_err, reason = pcall(function()
-				return plugin:getFastDictEngine(rd):lookup_words(words, dict_names)
+				local engine = getOrCreateEngine(rd)
+				if not engine then
+					return nil, "engine unavailable"
+				end
+				return engine:lookup_words(words, dict_names)
 			end)
 			if ok then
 				if results_or_err then
@@ -222,7 +243,7 @@ end
 -- blocks the UI thread.
 function FloatingDictionary:buildFastDictCaches(rebuild)
 	local rd = self.ui and self.ui.dictionary
-	if not rd then
+	if not rd or not rd.data_dir then
 		return
 	end
 	local InfoMessage = require("ui/widget/infomessage")
@@ -230,23 +251,26 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	UIManager:show(info)
 	UIManager:forceRePaint()
 	UIManager:nextTick(function()
-		local engine = self:getFastDictEngine(rd)
 		local t0 = os.clock()
-		local ok, err
-		if rebuild then
-			ok, err = engine:rebuild_all()
-		else
-			ok, err = engine:build_all()
-		end
+		local call_ok, ok, err = pcall(function()
+			local engine = getOrCreateEngine(rd)
+			if not engine then
+				return nil, "engine unavailable"
+			end
+			if rebuild then
+				return engine:rebuild_all()
+			end
+			return engine:build_all()
+		end)
 		UIManager:close(info)
-		if ok then
+		if call_ok and ok then
 			UIManager:show(InfoMessage:new({
 				text = T(_("FastDict: caches ready (%1 s)."),
 					string.format("%.1f", os.clock() - t0)),
 			}))
 		else
 			UIManager:show(InfoMessage:new({
-				text = T(_("FastDict: cache build failed: %1"), tostring(err)),
+				text = T(_("FastDict: cache build failed: %1"), tostring(call_ok and err or ok)),
 			}))
 		end
 	end)

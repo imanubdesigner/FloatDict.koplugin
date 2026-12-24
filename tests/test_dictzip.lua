@@ -90,4 +90,35 @@ T.case("dictzip: rejects gzip with FEXTRA but no RA subfield", function()
     os.remove(dst)
 end)
 
+T.case("dictzip: rejects truncated RA subfield and zero chlen", function()
+    local dst = os.tmpname() .. ".gz"
+    local f = assert(io.open(dst, "wb"))
+    f:write("\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\x00")
+    -- xlen=6, RA subfield truncated before chlen/chcnt
+    f:write("\x06\x00RA\x02\x00\x01\x00")
+    f:close()
+    local r, err = dictzip.open(dst)
+    T.eq(r, nil)
+    assert(err and err:match("truncated"), "expected truncated RA error: " .. tostring(err))
+    os.remove(dst)
+
+    local dst2 = os.tmpname() .. ".gz"
+    local f2 = assert(io.open(dst2, "wb"))
+    f2:write("\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\x00")
+    -- xlen=10, RA with ver=1, chlen=0, chcnt=0
+    f2:write("\x0a\x00RA\x06\x00\x01\x00\x00\x00\x00\x00")
+    f2:close()
+    local r2, err2 = dictzip.open(dst2)
+    T.eq(r2, nil)
+    assert(err2 and err2:match("RA"), "expected invalid RA error: " .. tostring(err2))
+    os.remove(dst2)
+end)
+
+T.case("dictzip: close is idempotent", function()
+    local r = assert(dictzip.open(dz_path))
+    r:close()
+    r:close()
+    T.eq(r.f, nil)
+end)
+
 T.finish("test_dictzip")

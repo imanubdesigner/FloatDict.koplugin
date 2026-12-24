@@ -210,20 +210,25 @@ function Dict:_build_cache()
     if not f then
         return nil, "cannot write " .. tmp
     end
-    f:write(CACHE_MAGIC)
-    f:write(pack_u32(CACHE_VERSION, idx_size, idx_mtime,
-        syn_size or 0, syn_mtime or 0,
-        self.wordcount + 1, syn_off and (self.synwordcount + 1) or 0))
-    f:write(ffi.string(idx_off, (self.wordcount + 1) * 4))
-    if syn_off then
-        f:write(ffi.string(syn_off, (self.synwordcount + 1) * 4))
+    local ok_w = f:write(CACHE_MAGIC)
+        and f:write(pack_u32(CACHE_VERSION, idx_size, idx_mtime,
+            syn_size or 0, syn_mtime or 0,
+            self.wordcount + 1, syn_off and (self.synwordcount + 1) or 0))
+        and f:write(ffi.string(idx_off, (self.wordcount + 1) * 4))
+    if ok_w and syn_off then
+        ok_w = f:write(ffi.string(syn_off, (self.synwordcount + 1) * 4))
     end
-    f:close()
+    local ok_close = f:close()
+    if not ok_w or not ok_close then
+        os.remove(tmp)
+        return nil, "cannot write " .. tmp
+    end
     -- required on FAT/vfat filesystems (Kindle user storage), where rename
     -- won't overwrite an existing file.
     os.remove(cp)
     local ok = os.rename(tmp, cp)
     if not ok then
+        os.remove(tmp)
         return nil, "cannot rename " .. tmp
     end
     return true
@@ -314,20 +319,24 @@ function Dict:ensure_index()
     end
     self.idx_f = self.idx_f or io.open(self.base .. ".idx", "rb")
     if not self.idx_f then
+        self:close()
         return nil, "cannot open " .. self.base .. ".idx"
     end
     if self.synwordcount > 0 then
         self.syn_f = self.syn_f or io.open(self.base .. ".syn", "rb")
         if not self.syn_f then
+            self:close()
             return nil, "cannot open " .. self.base .. ".syn"
         end
     end
     if not self:_load_cache() then
         local ok, err = self:_build_cache()
         if not ok then
+            self:close()
             return nil, err
         end
         if not self:_load_cache() then
+            self:close()
             return nil, "sidecar cache unreadable after build: " .. self:cache_path()
         end
     end

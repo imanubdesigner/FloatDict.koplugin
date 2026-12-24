@@ -105,10 +105,18 @@ function M.open(path)
         local si1, si2 = extra:byte(pos, pos + 1)
         local len = u16le(extra, pos + 2)
         if si1 == 82 and si2 == 65 then -- 'R','A'
+            if pos + 9 > xlen then
+                f:close()
+                return nil, "truncated RA subfield: " .. path
+            end
             chlen = u16le(extra, pos + 6)
             local chcnt = u16le(extra, pos + 8)
-            sizes = {}
             local p = pos + 10
+            if chcnt > 0 and p + chcnt * 2 - 1 > xlen then
+                f:close()
+                return nil, "truncated RA chunk table: " .. path
+            end
+            sizes = {}
             for i = 1, chcnt do
                 sizes[i] = u16le(extra, p)
                 p = p + 2
@@ -116,9 +124,9 @@ function M.open(path)
         end
         pos = pos + 4 + len
     end
-    if not chlen or not sizes then
+    if not chlen or chlen == 0 or not sizes then
         f:close()
-        return nil, "no RA subfield (not dictzip): " .. path
+        return nil, "no valid RA subfield (not dictzip): " .. path
     end
     -- skip optional FNAME / FCOMMENT / FHCRC to find the data start
     for _, flag in ipairs({ 0x08, 0x10 }) do
@@ -133,6 +141,10 @@ function M.open(path)
         f:read(2)
     end
     local data_start = f:seek()
+    if not data_start then
+        f:close()
+        return nil, "cannot seek: " .. path
+    end
     local offs = {}
     local o = data_start
     for i = 1, #sizes do
@@ -158,7 +170,11 @@ function DictZip:_chunk(i) -- 0-based chunk number
         error("chunk out of range: " .. i)
     end
     self.f:seek("set", self.offs[i + 1])
-    local cdata = self.f:read(self.sizes[i + 1])
+    local want = self.sizes[i + 1]
+    local cdata = self.f:read(want)
+    if not cdata or #cdata == 0 or #cdata < want then
+        error("truncated dictzip chunk: " .. i)
+    end
     local out = inflate_raw(cdata, self.chlen)
     -- flush-when-full: the whole cache is cleared once it reaches
     -- MAX_CACHED_CHUNKS, rather than evicting a single least-recently-used
@@ -188,7 +204,10 @@ function DictZip:read(offset, size)
 end
 
 function DictZip:close()
-    self.f:close()
+    if self.f then
+        self.f:close()
+        self.f = nil
+    end
 end
 
 return M

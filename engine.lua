@@ -132,6 +132,7 @@ function Engine:lookup_words(words, dict_names)
             local ok, entries = pcall(d.lookup, d, word)
             if not ok then
                 -- quarantine this dictionary and let sdcv answer the call
+                pcall(d.close, d)
                 d.supported = false
                 d.unsupported_reason = "lookup error: " .. tostring(entries)
                 return nil, "dictionary failed, deferring to sdcv: " .. tostring(entries)
