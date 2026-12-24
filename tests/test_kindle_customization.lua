@@ -307,6 +307,16 @@ do
     -- Trigger inactive icon tab callback through row structure
     row[3][1]:onTapBreadcrumbIcon()
     T.check(clicked == "h", "tapping inactive Kindle icon tab fires its action callback")
+    -- Both icon and text tabs preserve the full bar content height (52 - 3 - 3 = 46)
+    -- and icon tabs shift slightly down to align with the text tab's optical center.
+    local icon_tab = row[3][1]
+    local text_tab = row[5][1]
+    T.check(icon_tab.dimen.h == 46 and text_tab.dimen.h == 46,
+        "Kindle icon and text tabs keep full content height as touch target")
+    T.check(icon_tab.icon_pad_top and icon_tab.icon_pad_bottom
+        and icon_tab.icon_pad_top > icon_tab.icon_pad_bottom
+        and (icon_tab.icon_pad_top + icon_tab.icon_height + icon_tab.icon_pad_bottom) == 46,
+        "Kindle icon tab shifts down slightly within full slot_h to match text optical center")
 end
 
 T.finish("test_kindle_customization")

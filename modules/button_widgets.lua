@@ -304,6 +304,7 @@ local BreadcrumbWord = InputContainer:extend({
 	bold = false,
 	fgcolor = nil, -- optional explicit text color; used by the Kindle style's tab
 	              -- row (see makeKindleTabsRow) to gray out the inactive tabs
+	height = nil,  -- optional full touch-target height (Kindle tab bar)
 	callback = nil,
 })
 
@@ -315,8 +316,24 @@ function BreadcrumbWord:init()
 		fgcolor = self.fgcolor,
 	})
 	self.label_widget = label
-	self.dimen = label:getSize()
-	self[1] = label
+	local label_sz = label:getSize() or { w = 0, h = 0 }
+	if type(self.height) == "number" and self.height > label_sz.h then
+		local VerticalGroup = require("ui/widget/verticalgroup")
+		local VerticalSpan = require("ui/widget/verticalspan")
+		local extra_v = self.height - label_sz.h
+		local pad_top = math.floor(extra_v / 2)
+		local pad_bottom = extra_v - pad_top
+		self.dimen = Geom:new({ w = label_sz.w, h = self.height })
+		self[1] = VerticalGroup:new({
+			align = "left",
+			VerticalSpan:new({ width = pad_top }),
+			label,
+			VerticalSpan:new({ width = pad_bottom }),
+		})
+	else
+		self.dimen = label_sz
+		self[1] = label
+	end
 
 	if self.callback then
 		self.ges_events = {
@@ -344,6 +361,7 @@ local BreadcrumbIcon = InputContainer:extend({
 	icon_height = C.KOREADER_ICON_SIZE,
 	width = nil,
 	height = nil,
+	offset_y = 0, -- optional optical vertical shift within the full touch slot
 	dim = false,
 	callback = nil,
 })
@@ -369,14 +387,37 @@ function BreadcrumbIcon:init()
 		})
 	end
 
+	local icon_h = self.icon_height or 1
 	local slot_w = math.max(self.icon_width or 1, self.width or 0)
-	local slot_h = math.max(self.icon_height or 1, self.height or 0)
-	local box = CenterContainer:new({
-		dimen = Geom:new({ w = slot_w, h = slot_h }),
-		icon_widget,
-	})
+	local slot_h = math.max(icon_h, self.height or 0)
+	local offset_y = type(self.offset_y) == "number" and self.offset_y or 0
+	local extra_v = slot_h - icon_h
+	local box
+	if offset_y ~= 0 and extra_v > 0 then
+		local VerticalGroup = require("ui/widget/verticalgroup")
+		local VerticalSpan = require("ui/widget/verticalspan")
+		local pad_top = math.max(0, math.min(extra_v, math.floor(extra_v / 2 + offset_y)))
+		local pad_bottom = extra_v - pad_top
+		self.icon_pad_top = pad_top
+		self.icon_pad_bottom = pad_bottom
+		box = VerticalGroup:new({
+			align = "center",
+			VerticalSpan:new({ width = pad_top }),
+			CenterContainer:new({
+				dimen = Geom:new({ w = slot_w, h = icon_h }),
+				icon_widget,
+			}),
+			VerticalSpan:new({ width = pad_bottom }),
+		})
+		self.dimen = Geom:new({ w = slot_w, h = slot_h })
+	else
+		box = CenterContainer:new({
+			dimen = Geom:new({ w = slot_w, h = slot_h }),
+			icon_widget,
+		})
+		self.dimen = box:getSize()
+	end
 	self.icon_widget = icon_widget
-	self.dimen = box:getSize()
 	self[1] = box
 
 	if self.callback then

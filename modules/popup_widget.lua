@@ -764,10 +764,15 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	end
 
 	-- Total width of all tabs (icons + full, untruncated text labels) at given sizes.
+	-- Also tracks the reference text tab's metrics (height/baseline) so icon tabs
+	-- can be aligned vertically to the text's optical center without shrinking any
+	-- tab's touch area.
 	local function measureTabs(font_size, icon_size, icon_slot_w)
 		local face = Font:getFace("cfont", font_size)
 		local total = 0
 		local max_h = 0
+		local text_h = nil
+		local text_baseline = nil
 		for _, tab in ipairs(tabs) do
 			if tabHasIcon(tab) then
 				total = total + math.max(icon_size, icon_slot_w)
@@ -779,12 +784,20 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 					bold = tab.active and true or false,
 				})
 				local size = probe:getSize()
+				local ph = size and size.h or 0
 				total = total + (size and size.w or 0)
-				max_h = math.max(max_h, size and size.h or 0)
+				max_h = math.max(max_h, ph)
+				if not text_h or tab.active then
+					text_h = ph
+					local ok_bl, bl = pcall(function()
+						return probe.getBaseline and probe:getBaseline() or nil
+					end)
+					text_baseline = (ok_bl and type(bl) == "number" and bl > 0) and bl or nil
+				end
 				probe:free()
 			end
 		end
-		return face, total, max_h
+		return face, total, max_h, text_h, text_baseline
 	end
 
 	local function computeGap(tabs_total)
@@ -798,7 +811,8 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	local font_size = base_font_size
 	local icon_size = base_icon_size
 	local icon_slot_w = math.max(icon_size, Screen:scaleBySize(32))
-	local face, tabs_total, content_max_h = measureTabs(font_size, icon_size, icon_slot_w)
+	local face, tabs_total, content_max_h, ref_text_h, ref_text_baseline =
+		measureTabs(font_size, icon_size, icon_slot_w)
 	local gap = computeGap(tabs_total)
 	while (font_size > min_font_size or icon_size > min_icon_size or icon_slot_w > icon_size)
 		and tabs_total + gap * gap_count > width do
@@ -813,11 +827,26 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				icon_slot_w = icon_size
 			end
 		end
-		face, tabs_total, content_max_h = measureTabs(font_size, icon_size, icon_slot_w)
+		face, tabs_total, content_max_h, ref_text_h, ref_text_baseline =
+			measureTabs(font_size, icon_size, icon_slot_w)
 		gap = computeGap(tabs_total)
 	end
 
 	local slot_h = max_content_h and math.max(content_max_h, max_content_h) or content_max_h
+
+	-- Align icon tabs to the optical center of the text tabs on the same row.
+	-- FreeType TextWidget boxes include extra leading above the cap/x-height and
+	-- descender room below the baseline, so geometrically centered icons sit
+	-- slightly higher than text labels like "Dictionary", "WordReference", "X-Ray".
+	local icon_offset_y = 0
+	if ref_text_h and ref_text_h > 0 and slot_h and slot_h > icon_size then
+		local text_top = math.floor((slot_h - ref_text_h) / 2)
+		local baseline = ref_text_baseline or (ref_text_h * 0.785)
+		local optical_h = ref_text_h * 0.40 -- ~x-height ratio for sans-serif labels (e.g. Noto Sans)
+		local text_optical_center = text_top + baseline - optical_h / 2
+		local geo_center = slot_h / 2
+		icon_offset_y = math.floor(text_optical_center - geo_center + 0.5)
+	end
 
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
@@ -835,6 +864,7 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				icon_height = icon_size,
 				width = icon_slot_w,
 				height = slot_h,
+				offset_y = icon_offset_y,
 				dim = not tab.active,
 				callback = tab.callback,
 			})
@@ -848,24 +878,12 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				-- fgcolor nil) so it never reads as a lighter default/gray on
 				-- devices where "unset" isn't quite black.
 				fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
+				height = slot_h,
 				callback = tab.callback,
 			})
 			local label_sz = label:getSize()
 			tab_width = (label_sz and label_sz.w) or 0
-			local label_h = (label_sz and label_sz.h) or 0
-			local extra_v = math.max(0, slot_h - label_h)
-			if extra_v > 0 then
-				local pad_top = math.floor(extra_v / 2)
-				local pad_bottom = extra_v - pad_top
-				tab_widget = VerticalGroup:new({
-					align = "left",
-					VerticalSpan:new({ width = pad_top }),
-					label,
-					VerticalSpan:new({ width = pad_bottom }),
-				})
-			else
-				tab_widget = label
-			end
+			tab_widget = label
 		end
 
 		-- Underline indicator: a solid bar under the active tab only, the
