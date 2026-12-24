@@ -722,4 +722,58 @@ do
     end
 end
 
+-- Minimal mode: no button, tab, breadcrumb or title in any style, at any
+-- height, and the card still closes and still fits its frame.
+do
+    local function countTappable(node, seen)
+        seen = seen or {}
+        if type(node) ~= "table" or seen[node] then
+            return 0
+        end
+        seen[node] = true
+        local n = node.callback and 1 or 0
+        for _, child in ipairs(node) do
+            n = n + countTappable(child, seen)
+        end
+        return n
+    end
+
+    for _, style in ipairs(Styles.POPUP_STYLES) do
+        for _, ratio in ipairs({ 0.38, 1.00 }) do
+            local closed = 0
+            local function build(minimal)
+                return Popup:new({
+                    style_id = style.id,
+                    minimal = minimal,
+                    border_thickness = 2,
+                    card_height_ratio = ratio,
+                    html_body = "<p>Short definition.</p>",
+                    header_word = "ephemeral",
+                    actions = { { spec = { text = "W" }, callback = noop } },
+                    kindle_tabs = { { label = "Dictionary", active = true }, { label = "Wiki", callback = noop } },
+                    breadcrumb_labels = { "one", "two" },
+                    breadcrumb_callback = noop,
+                    close_preview_callback = function()
+                        closed = closed + 1
+                        return true
+                    end,
+                })
+            end
+            local name = string.format("minimal %s %d%%", style.id, ratio * 100)
+            local full, p = build(false), build(true)
+            T.check(countTappable(full.container) > 0, name .. ": normal card has buttons")
+            T.check(countTappable(p.container) == 0, name .. ": nothing tappable on the card")
+            T.check(p._close_button == nil, name .. ": no Close button")
+            T.check(p.height < full.height, name .. ": card is shorter without the bars")
+            T.check(p.container:getSize().h == p.height,
+                string.format("%s: container height %d == %d", name, p.container:getSize().h, p.height))
+            T.check(p:onSwipeFollow(nil, { direction = "south" }) == true and closed == 1,
+                name .. ": swipe still closes the card")
+        end
+    end
+
+    local review = Popup:new({ minimal = true, custom_title = "Word to review", html_body = "<p>x</p>" })
+    T.check(review.custom_title == nil, "minimal: review card has no title")
+end
+
 T.finish("test_popup_layout")

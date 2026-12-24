@@ -94,6 +94,17 @@ function FloatingDictionary:genAppearanceMenu()
 		},
 	}
 
+	table.insert(items, {
+		text = _("Minimal mode"),
+		help_text = _("Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."),
+		checked_func = function()
+			return self:isMinimalModeEnabled()
+		end,
+		callback = function()
+			self:setMinimalModeEnabled(not self:isMinimalModeEnabled())
+		end,
+	})
+
 	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
 		table.insert(items, {
 			text = _("Kindle options"),
@@ -620,6 +631,16 @@ function FloatingDictionary:setPopupStyle(style_id)
 		style_id = C.POPUP_STYLE_DEFAULT
 	end
 	G_reader_settings:saveSetting(C.SETTING_POPUP_STYLE, style_id)
+end
+
+-- Minimal mode (off by default): works on top of whichever popup style is
+-- selected, leaving only the word and its definition on the card.
+function FloatingDictionary:isMinimalModeEnabled()
+	return G_reader_settings:isTrue(C.SETTING_MINIMAL_MODE)
+end
+
+function FloatingDictionary:setMinimalModeEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_MINIMAL_MODE, enabled and true or false)
 end
 
 -- Radio-button submenu listing the available popup presentation styles.

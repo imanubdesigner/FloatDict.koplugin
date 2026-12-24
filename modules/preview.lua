@@ -232,6 +232,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 
 
 	local style_id = self:getPopupStyle()
+	local minimal = self:isMinimalModeEnabled()
 	local is_kobo_family = (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KOBO_COMPACT)
 	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 
@@ -258,7 +259,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	-- Classic keeps its previous behavior (counter appended to dict_name)
 	-- unchanged.
 	local word_counter_suffix = ""
-	if not result.no_result and result_count and result_count > 1 then
+	if not minimal and not result.no_result and result_count and result_count > 1 then
 		if is_kobo_family or style_id == C.POPUP_STYLE_KINDLE then
 			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
 		else
@@ -345,7 +346,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	if has_multi_results then
 		meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
 	end
-	local meta_html = '<div class="floatingdictionary-meta">' .. meta_inner .. "</div>"
+	local meta_html = minimal and "" or ('<div class="floatingdictionary-meta">' .. meta_inner .. "</div>")
 	local separator_html = '<div class="floatingdictionary-separator"></div>'
 	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
 	-- definition markup in a class the header CSS above can target, so the
@@ -408,6 +409,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		button_icon_size = button_icon_size,
 		button_row_height = button_row_height,
 		style_id = style_id,
+		minimal = minimal,
 		header_word = header_word,
 		header_counter = header_counter,
 		header_pron = header_pron,
@@ -820,7 +822,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		-- "Dictionary" -- also while the cascade breadcrumb is showing
 		-- (the popup draws the breadcrumb above it), so the buttons never
 		-- fall back to the bottom section.
-		local kindle_tabs_shown = kindle_style
+		local kindle_tabs_shown = kindle_style and not preview_payload.minimal
 		local kindle_tabs = nil
 		if kindle_tabs_shown then
 			local dict_tab = {
@@ -872,7 +874,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			end
 		end
 
-		local visible_actions = self:getVisibleActions()
+		local visible_actions = preview_payload.minimal and {} or self:getVisibleActions()
 		local needs_nearby = false
 		for _, action in ipairs(visible_actions) do
 			if action.kind == "word_prev" or action.kind == "word_next" then
@@ -1001,6 +1003,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			minimal = preview_payload.minimal,
 			header_word = preview_payload.header_word,
 			header_counter = preview_payload.header_counter,
 			header_pron = preview_payload.header_pron,
@@ -1243,6 +1246,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			minimal = preview_payload.minimal,
 			header_word = preview_payload.header_word,
 			header_counter = preview_payload.header_counter,
 			header_pron = preview_payload.header_pron,

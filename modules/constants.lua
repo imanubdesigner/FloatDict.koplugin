@@ -162,6 +162,9 @@ Constants.POPUP_STYLE_KOBO_COMPACT = "kobo_compact"
 Constants.POPUP_STYLE_KINDLE = "kindle"
 Constants.POPUP_STYLE_DEFAULT = Constants.POPUP_STYLE_CLASSIC
 
+-- Minimal mode: any popup style, reduced to just the word and its definition.
+Constants.SETTING_MINIMAL_MODE = "floatingdictionary_minimal_mode"
+
 -- Kindle style customization settings ----------------------------------------
 Constants.SETTING_KINDLE_TAB_ICONS = "floatingdictionary_kindle_tab_icons"
 Constants.SETTING_KINDLE_TOP_BAR_HEIGHT = "floatingdictionary_kindle_top_bar_height"

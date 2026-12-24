@@ -235,6 +235,7 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 - **Language:** interface language of the plugin.
 - **Preview Font / Popup Font Size:** typography inside the card.
 - **Popup Style:** Classic, Kobo, Kobo Compact or Kindle.
+- **Minimal Mode:** off by default. Reduces the card, in any style, to the word and its definition: no buttons, tabs, dictionary name, counter or Highlight / Add Note menu. Swipe left/right to change dictionary, tap outside to close.
 - **Popup Position:** *Near word* or *Screen edge*. Kindle always uses *Screen edge*; switching back restores your previous choice.
 - **Card Height:** maximum height as a percentage of the screen.
 - **Popup Border:** thickness and darkness.
