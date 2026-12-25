@@ -201,4 +201,90 @@ T.case("stardict: neighbors handles exact, duplicates, boundaries, syn, and miss
     T.eq(#nb_empty.next, 0)
 end)
 
+local make_big_dict_dir = dofile(T.dir .. "/make_big_dict.lua")
+local function make_big_dict(n, name)
+    local dir = make_big_dict_dir(n, name)
+    return dir, dir .. "/" .. name .. ".ifo"
+end
+
+local function rm_dir(dir)
+    os.execute(string.format("rm -rf %q", dir))
+end
+
+T.case("stardict: streaming scan matches a naive scan across chunk boundaries", function()
+    -- variable-length words over 2+ MiB force words and 8-byte tails to
+    -- straddle the 1 MiB read boundary at many alignments
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute(string.format("mkdir -p %q", dir))
+    local path = dir .. "/v.idx"
+    local f = assert(io.open(path, "wb"))
+    local expected, pos, n = { 0 }, 0, 0
+    math.randomseed(7)
+    local parts = {}
+    while pos < 2.5 * 1048576 do
+        local w = string.rep("a", math.random(1, 40))
+        parts[#parts + 1] = w .. "\0" .. string.rep("\1", 8)
+        pos = pos + #w + 9
+        n = n + 1
+        expected[#expected + 1] = pos
+        if #parts == 1000 then f:write(table.concat(parts)); parts = {} end
+    end
+    f:write(table.concat(parts))
+    f:close()
+    local offs = assert(stardict.scan_offsets(path, 8, n))
+    for i = 0, n do
+        if tonumber(offs[i]) ~= expected[i + 1] then
+            error(string.format("offset %d: got %d expected %d", i, tonumber(offs[i]), expected[i + 1]))
+        end
+    end
+    local bad, err = stardict.scan_offsets(path, 8, n + 1)
+    T.eq(bad, nil)
+    assert(err and err:find("mismatch"), err)
+    rm_dir(dir)
+end)
+
+T.case("stardict: large cold index is not built inline, prepare_index/attach work", function()
+    local dir, ifo = make_big_dict(300000, "big") -- ~5 MB .idx > inline limit
+    local d = assert(stardict.open(ifo, dir))
+    assert(not d:_inline_build_ok(), "test dict must exceed the inline limit")
+    local ok, err = d:ensure_index()
+    T.eq(ok, nil)
+    assert(d.cache_missing and err:find("too large"), err)
+    assert(not d.ready)
+    T.eq(io.open(d:cache_path(), "rb"), nil, "no cache may be written on the lookup path")
+    local _, a_err = d:attach_built_cache()
+    assert(a_err and a_err:find("missing"), a_err)
+    -- the background child runs exactly this; the parent then attaches
+    assert(d:_build_cache())
+    assert(d:attach_built_cache())
+    T.eq(d.ready, true)
+    local res = d:lookup("w0000042")
+    T.eq(#res, 1)
+    T.eq(res[1].definition, "\ndef42")
+    d:close()
+    T.eq(d._cache_blob, nil, "close releases the cache blob")
+    T.eq(d.idx_off, nil)
+    assert(not d.ready)
+    -- the explicit path builds regardless of size
+    os.remove(d:cache_path())
+    assert(d:prepare_index())
+    T.eq(d.ready, true)
+    d:close()
+    rm_dir(dir)
+end)
+
+T.case("stardict: streamed build leaves no tmp file and survives reload", function()
+    local dir, ifo = make_big_dict(5000, "small")
+    local d = assert(stardict.open(ifo, dir))
+    assert(d:ensure_index()) -- small: built inline
+    T.eq(io.open(d:cache_path() .. ".tmp", "rb"), nil)
+    d:close()
+    local d2 = assert(stardict.open(ifo, dir))
+    assert(d2:ensure_index()) -- loaded from the sidecar
+    T.eq(#d2:lookup("w0004999"), 1)
+    d2:close()
+    rm_dir(dir)
+end)
+
 T.finish("test_stardict")

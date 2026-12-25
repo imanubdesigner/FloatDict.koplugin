@@ -25,6 +25,8 @@ function M.new(opts)
         dict_dirs = assert(opts.dict_dirs),
         cache_dir = opts.cache_dir or "/tmp",
         dicts = nil,
+        build_queue = {},
+        build_running = false,
     }, Engine)
 end
 
@@ -58,6 +60,8 @@ end
 function Engine:load()
     self.dicts = {}
     self.by_name = {}
+    -- queued Dict objects belong to the previous scan
+    self.build_queue = {}
     for _, dir in ipairs(self.dict_dirs) do
         local ifos = {}
         find_ifos(dir, ifos)
@@ -74,6 +78,97 @@ function Engine:load()
             end
         end
     end
+end
+
+--- Queue a dictionary whose sidecar cache is missing for background build.
+function Engine:_queue_build(d)
+    if d._build_queued or not d.supported or d.ready then
+        return
+    end
+    d._build_queued = true
+    self.build_queue[#self.build_queue + 1] = d
+end
+
+function Engine:has_pending_builds()
+    return #self.build_queue > 0
+end
+
+--- Pop the next queued dictionary that still needs its cache, or nil.
+function Engine:pop_build_next()
+    while #self.build_queue > 0 do
+        local d = table.remove(self.build_queue, 1)
+        d._build_queued = nil
+        if d.supported and not d.ready then
+            return d
+        end
+    end
+    return nil
+end
+
+local function quarantine(d, reason)
+    d.supported = false
+    d.unsupported_reason = reason
+end
+
+--- Build queued caches one at a time in the background, without ever
+-- scanning on the UI thread. KOReader specifics are injected so this file
+-- stays dependency free:
+--   runner.spawn(fn)      run fn in a separate process; returns a handle, or
+--                         false, err
+--   runner.done(handle)   true once that process has finished (non-blocking)
+--   runner.schedule(fn, seconds)  call fn later on the main loop
+-- The child only writes the .fdx file; the parent then attaches it, so a
+-- crashed or killed child just leaves the dictionary on sdcv.
+function Engine:pump_builds(runner)
+    if self.build_running then
+        return
+    end
+    local d = self:pop_build_next()
+    if not d then
+        return
+    end
+    local handle, err = runner.spawn(function()
+        local ok, e = d:_build_cache()
+        if not ok then
+            print("FastDict: background cache build failed:", e)
+        end
+    end)
+    if not handle then
+        quarantine(d, "cannot start background cache build: " .. tostring(err))
+        return self:pump_builds(runner)
+    end
+    self.build_running = true
+    local function poll()
+        if not runner.done(handle) then
+            runner.schedule(poll, runner.poll_seconds or 1)
+            return
+        end
+        self.build_running = false
+        local ok, e = d:attach_built_cache()
+        if not ok then
+            quarantine(d, e)
+        end
+        self:pump_builds(runner)
+    end
+    runner.schedule(poll, runner.poll_seconds or 1)
+end
+
+--- Make `d` ready without scanning a large index on the caller's thread.
+-- @return true, or nil, reason, is_transient (transient = cache queued for
+-- background build; the dictionary is fine, just not ready yet)
+function Engine:_ensure_ready(d)
+    if d.ready then
+        return true
+    end
+    local ok, err = d:ensure_index()
+    if ok then
+        return true
+    end
+    if d.cache_missing then
+        self:_queue_build(d)
+        return nil, "cache not ready: " .. tostring(d.bookname or d.ifo_path), true
+    end
+    return nil, "index error: " .. tostring(err), false
 end
 
 -- Words sdcv would route to regex/fuzzy/data lookup instead of simple lookup
@@ -124,6 +219,23 @@ function Engine:lookup_words(words, dict_names)
             end
             order[#order + 1] = d
         end
+    end
+    -- Prepare every dictionary first so all cold large caches get queued by
+    -- one lookup; a cold one defers this call to sdcv.
+    local deferred
+    for _, d in ipairs(order) do
+        local ok, err, transient = self:_ensure_ready(d)
+        if not ok then
+            if transient then
+                deferred = deferred or err
+            else
+                quarantine(d, err)
+                return nil, "dictionary failed, deferring to sdcv: " .. err
+            end
+        end
+    end
+    if deferred then
+        return nil, deferred
     end
     local all = {}
     for wi, word in ipairs(words) do
@@ -185,6 +297,10 @@ function Engine:neighbors(dict_name, word, count, fallback_names)
     if not d then
         return nil, err
     end
+    local ready, why = self:_ensure_ready(d)
+    if not ready then
+        return nil, why
+    end
     local ok, res = pcall(d.neighbors, d, word, count)
     if not ok then
         return nil, "neighbors error: " .. tostring(res)
@@ -207,6 +323,10 @@ function Engine:lookup_in_dict(dict_name, word)
     if not d then
         return nil, err
     end
+    local ready, why = self:_ensure_ready(d)
+    if not ready then
+        return nil, why
+    end
     local ok, entries = pcall(d.lookup, d, word)
     if not ok then
         return nil, "lookup error: " .. tostring(entries)
@@ -226,7 +346,7 @@ function Engine:build_all()
     local first_err
     for _, d in ipairs(self.dicts) do
         if d.supported then
-            local ok, err = d:ensure_index()
+            local ok, err = d:prepare_index()
             if not ok then
                 first_err = first_err or err
             end

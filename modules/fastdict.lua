@@ -4,6 +4,7 @@ local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
+local ffiutil = require("ffi/util")
 
 local function requireLocal(name)
 	local loader = package.loaded["floatingdictionary._require"]
@@ -83,6 +84,60 @@ local function getOrCreateEngine(rd)
 	return fastdict_shared.engine
 end
 
+-- Runs queued cache builds in a forked subprocess (low priority, killable)
+-- so a large dictionary's index scan never blocks the UI thread. The child
+-- only writes the .fdx file; the engine attaches it afterwards.
+local build_runner = {
+	poll_seconds = 1,
+	spawn = function(fn)
+		return ffiutil.runInSubProcess(fn)
+	end,
+	done = function(pid)
+		return ffiutil.isSubProcessDone(pid)
+	end,
+	schedule = function(fn, seconds)
+		UIManager:scheduleIn(seconds, fn)
+	end,
+}
+
+-- Starts draining the engine's build queue, off the lookup path. No-op when
+-- nothing is queued, a build is running, or FastDict is off.
+local function scheduleCacheBuilds()
+	local engine = fastdict_shared.engine
+	if not engine or not engine:has_pending_builds() then
+		return
+	end
+	UIManager:nextTick(function()
+		if isFastDictSettingEnabled() and not fastdict_shared.session_disabled then
+			local ok, err = pcall(engine.pump_builds, engine, build_runner)
+			if not ok then
+				logger.warn("FastDict: background cache build failed to start:", err)
+			end
+		end
+	end)
+end
+
+-- rawSdcv contract: one array of {dict, word, definition} strings per word.
+-- A malformed engine answer would crash ReaderDictionary:startSdcv, so reject
+-- it here and let sdcv answer instead.
+local function isWellFormedResults(results, words)
+	if type(results) ~= "table" or #results ~= #words then
+		return false
+	end
+	for i = 1, #words do
+		if type(results[i]) ~= "table" then
+			return false
+		end
+		for _, e in ipairs(results[i]) do
+			if type(e) ~= "table" or type(e.dict) ~= "string"
+				or type(e.word) ~= "string" or type(e.definition) ~= "string" then
+				return false
+			end
+		end
+	end
+	return true
+end
+
 local M = {}
 
 function M.attach(FloatingDictionary)
@@ -137,6 +192,7 @@ function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
 	end
 	if not nb then
 		logger.dbg("FastDict: neighbors unavailable:", reason)
+		scheduleCacheBuilds() -- a cold cache here is queued too
 		return nil
 	end
 	return {
@@ -166,6 +222,7 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 	end
 	if not entries or #entries == 0 then
 		logger.dbg("FastDict: neighbor word lookup empty:", reason)
+		scheduleCacheBuilds()
 		return nil
 	end
 	local same_dict = template_result and template_result.dict == dict_name
@@ -219,9 +276,16 @@ function FloatingDictionary:patchFastDict()
 				if not engine then
 					return nil, "engine unavailable"
 				end
-				return engine:lookup_words(words, dict_names)
+				local results, why = engine:lookup_words(words, dict_names)
+				if results ~= nil and not isWellFormedResults(results, words) then
+					return nil, "malformed engine result"
+				end
+				return results, why
 			end)
 			if ok then
+				-- a cold large dictionary may have been queued: build it in
+				-- the background, never on this lookup
+				scheduleCacheBuilds()
 				if results_or_err then
 					logger.dbg(string.format(
 						"FastDict: answered lookup in %.1f ms", (os.clock() - t0) * 1000))

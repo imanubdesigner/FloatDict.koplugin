@@ -241,6 +241,9 @@ msgstr "O Dicionário Flutuante está atualizado (%1)."
 msgid "Floating Dictionary settings"
 msgstr "Definições do Dicionário Flutuante"
 
+msgid "Floating Dictionary updated to %1.\nClose and reopen KOReader to finish."
+msgstr "O Dicionário Flutuante foi atualizado para %1.\nFeche e reabra o KOReader para concluir."
+
 msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 msgstr "O Dicionário Flutuante foi atualizado para %1.\nReinicie o KOReader para concluir."
 
@@ -825,3 +828,42 @@ msgstr "Ícone do botão fechar: %1"
 
 msgid "default (×)"
 msgstr "predefinido (×)"
+
+msgid "About & Updates"
+msgstr "Sobre e atualizações"
+
+msgid "Check for beta updates"
+msgstr "Verificar atualizações beta"
+
+msgid "Developer updates"
+msgstr "Atualizações de desenvolvimento"
+
+msgid "Developer updates: %1"
+msgstr "Atualizações de desenvolvimento: %1"
+
+msgid "Development branch"
+msgstr "Ramo de desenvolvimento"
+
+msgid "Development branch: %1"
+msgstr "Ramo de desenvolvimento: %1"
+
+msgid "Branch name (leave empty for stable)"
+msgstr "Nome do ramo (vazio para estável)"
+
+msgid "Install branch: %1"
+msgstr "Instalar ramo: %1"
+
+msgid "Reset to latest stable release"
+msgstr "Repor para a última versão estável"
+
+msgid "Installed: %1 (release)"
+msgstr "Instalado: %1 (release)"
+
+msgid "Installed: %1 (branch: %2)"
+msgstr "Instalado: %1 (ramo: %2)"
+
+msgid "Invalid branch name: %1"
+msgstr "Nome de ramo inválido: %1"
+
+msgid "Install branch"
+msgstr "Instalar ramo"

@@ -16,10 +16,11 @@ local function requireLocal(name)
 end
 package.loaded["floatingdictionary._require"] = requireLocal
 
+local C = requireLocal("modules/constants")
 local L10n = requireLocal("l10n")
 local _ = L10n.gettext
+local T = require("ffi/util").template
 -- OTA updater: checks GitHub Releases for a newer version and installs it.
--- See addToMainMenu below ("Check for updates").
 local Updater = requireLocal("updater")
 -- About screen (logo, credits to the original author, copyright, repo URL).
 local About = requireLocal("about")
@@ -247,6 +248,149 @@ function FloatingDictionary:scheduleWordReview(is_resume)
 	end
 end
 
+local function getDevBranch()
+	local b = G_reader_settings:readSetting(C.SETTING_UPDATE_DEV_BRANCH)
+	if type(b) == "string" and b ~= "" then
+		return b
+	end
+	return nil
+end
+
+local function onReleaseInstalled()
+	G_reader_settings:saveSetting(C.SETTING_UPDATE_INSTALL_SOURCE, "release")
+	G_reader_settings:saveSetting(C.SETTING_UPDATE_DEV_BRANCH, nil)
+	G_reader_settings:flush()
+end
+
+local function editDevBranch(touchmenu_instance)
+	local InputDialog = require("ui/widget/inputdialog")
+	local dlg
+	dlg = InputDialog:new({
+		title = _("Development branch"),
+		input = getDevBranch() or "",
+		input_hint = _("Branch name (leave empty for stable)"),
+		buttons = { {
+			{
+				text = _("Cancel"),
+				id = "close",
+				callback = function()
+					UIManager:close(dlg)
+				end,
+			},
+			{
+				text = _("Save"),
+				is_enter_default = true,
+				callback = function()
+					local raw = dlg:getInputText() or ""
+					local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+					G_reader_settings:saveSetting(
+						C.SETTING_UPDATE_DEV_BRANCH,
+						trimmed ~= "" and trimmed or nil
+					)
+					G_reader_settings:flush()
+					UIManager:close(dlg)
+					if touchmenu_instance and touchmenu_instance.updateItems then
+						touchmenu_instance:updateItems()
+					end
+				end,
+			},
+		} },
+	})
+	UIManager:show(dlg)
+	dlg:onShowKeyboard()
+end
+
+local function buildAboutUpdatesMenu()
+	return {
+		{
+			text_func = function() return _("About") end,
+			keep_menu_open = true,
+			separator = true,
+			callback = function()
+				About.show()
+			end,
+		},
+		{
+			text_func = function() return _("Check for updates") end,
+			keep_menu_open = true,
+			callback = function()
+				Updater.checkForUpdates(false, onReleaseInstalled)
+			end,
+		},
+		{
+			text_func = function() return _("Check for beta updates") end,
+			keep_menu_open = true,
+			separator = true,
+			callback = function()
+				Updater.checkForUpdates(true, onReleaseInstalled)
+			end,
+		},
+		{
+			text_func = function()
+				local b = getDevBranch()
+				if not b then return _("Developer updates") end
+				return T(_("Developer updates: %1"), b)
+			end,
+			sub_item_table_func = function()
+				return {
+					{
+						text_func = function()
+							local b = getDevBranch()
+							if not b then return _("Development branch") end
+							return T(_("Development branch: %1"), b)
+						end,
+						keep_menu_open = true,
+						callback = function(touchmenu_instance)
+							editDevBranch(touchmenu_instance)
+						end,
+					},
+					{
+						text_func = function()
+							local b = getDevBranch()
+							if not b then return _("Install branch") end
+							return T(_("Install branch: %1"), b)
+						end,
+						enabled_func = function()
+							return getDevBranch() ~= nil
+						end,
+						keep_menu_open = true,
+						callback = function()
+							local b = getDevBranch()
+							if b then
+								Updater.installBranch(b, function()
+									G_reader_settings:saveSetting(C.SETTING_UPDATE_INSTALL_SOURCE, "branch:" .. b)
+									G_reader_settings:flush()
+								end)
+							end
+						end,
+					},
+					{
+						text_func = function() return _("Reset to latest stable release") end,
+						keep_menu_open = true,
+						separator = true,
+						callback = function()
+							Updater.installLatestStable(onReleaseInstalled)
+						end,
+					},
+					{
+						text_func = function()
+							local ver = Updater.getInstalledVersion()
+							local src = G_reader_settings:readSetting(C.SETTING_UPDATE_INSTALL_SOURCE) or "release"
+							local branch = src:match("^branch:(.+)$")
+							if branch then
+								return T(_("Installed: %1 (branch: %2)"), ver, branch)
+							end
+							return T(_("Installed: %1 (release)"), ver)
+						end,
+						enabled_func = function() return false end,
+						keep_menu_open = true,
+					},
+				}
+			end,
+		},
+	}
+end
+
 function FloatingDictionary:addToMainMenu(menu_items)
 	if not (self.ui and self.ui.document) then
 		-- Docless (file browser) context: a much simpler menu than the full
@@ -267,23 +411,14 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				{
 					text_func = function() return _("Word Review") end,
 					keep_menu_open = true,
+					separator = true,
 					callback = function()
 						WordReview:showManageWordsScreen(self)
 					end,
 				},
 				{
-					text_func = function() return _("Check for updates") end,
-					keep_menu_open = true,
-					callback = function()
-						Updater.checkForUpdates(false)
-					end,
-				},
-				{
-					text_func = function() return _("About") end,
-					keep_menu_open = true,
-					callback = function()
-						About.show()
-					end,
+					text_func = function() return _("About & Updates") end,
+					sub_item_table_func = buildAboutUpdatesMenu,
 				},
 			},
 		}
@@ -303,19 +438,12 @@ function FloatingDictionary:addToMainMenu(menu_items)
 		sub_item_table = {
 			{
 				text_func = function() return _("Enable Floating Dictionary") end,
+				separator = true,
 				checked_func = function()
 					return self:isPreviewEnabled()
 				end,
 				callback = function()
 					self:setPreviewEnabled(not self:isPreviewEnabled())
-				end,
-			},
-			{
-				text_func = function() return _("Check for updates") end,
-				keep_menu_open = true,
-				separator = true,
-				callback = function()
-					Updater.checkForUpdates(false)
 				end,
 			},
 			{
@@ -344,11 +472,8 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				separator = true,
 			},
 			{
-				text_func = function() return _("About") end,
-				keep_menu_open = true,
-				callback = function()
-					About.show()
-				end,
+				text_func = function() return _("About & Updates") end,
+				sub_item_table_func = buildAboutUpdatesMenu,
 			},
 		},
 	}

@@ -265,6 +265,9 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 		},
 		{
 			text = _("Enable small menu"),
+			enabled_func = function()
+				return self:getCardHeightRatio() < C.SMALL_MENU_MAX_CARD_RATIO
+			end,
 			checked_func = function()
 				return self:isSmallMenuEnabled()
 			end,
@@ -912,8 +915,11 @@ end
 -- Master on/off switch for the small menu (FloatingActionMenu), independent
 -- from isPreviewEnabled (the floating dictionary card's own switch). See
 -- SETTING_SMALL_MENU_ENABLED above.
+-- Forced off while the card is tall (it would overlap the menu);
+-- the saved preference is kept and applies again at smaller heights.
 function FloatingDictionary:isSmallMenuEnabled()
 	return G_reader_settings:nilOrTrue(C.SETTING_SMALL_MENU_ENABLED)
+		and self:getCardHeightRatio() < C.SMALL_MENU_MAX_CARD_RATIO
 end
 
 function FloatingDictionary:setSmallMenuEnabled(enabled)

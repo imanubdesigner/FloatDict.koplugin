@@ -297,7 +297,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 			-- never deep inside the definition, so this can never
 			-- accidentally pull a later, unrelated "pron"-classed fragment
 			-- (e.g. inside a usage example) out of the body.
-			local head = html:sub(1, 400)
+			local head = U.truncateUtf8(html, 400)
 			local pos = 1
 			while true do
 				local tag_s, tag_e, classes = head:find('<span[^>]-class%s*=%s*"([^"]*)"[^>]*>', pos)
@@ -976,7 +976,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					needs_network = (action.id == C.ACTION_WIKIPEDIA or action.id == C.ACTION_TRANSLATE) or nil,
 					-- Edit word opens an InputDialog on top of the card; keep
 					-- the card open so cancelling leaves the session intact.
-					keep_open = (action.id == C.ACTION_EDIT_WORD) or nil,
+					keep_open = (action.id == C.ACTION_EDIT_WORD or action.id == C.ACTION_SEARCH_DICT) or nil,
 					callback = function()
 						-- Only "Save for review" actually uses this; computed
 						-- lazily here (not for every action) since it's the
@@ -1019,8 +1019,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			boxes = boxes,
 			popup_position_mode = self:getPopupPositionMode(),
 			breadcrumb_labels = breadcrumb_labels,
-			breadcrumb_callback = function(index)
-				return self:onBreadcrumbSelect(index)
+			breadcrumb_callback = function(crumb_index)
+				return self:onBreadcrumbSelect(crumb_index)
 			end,
 			kindle_tabs = kindle_tabs,
 			kindle_top_bar_height = kindle_style and self:getKindleTopBarHeight() or nil,

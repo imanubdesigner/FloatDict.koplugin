@@ -284,12 +284,12 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 			wavy_fill = true,
 		}
 
-		ReaderView.drawHighlightRect = function(self, bb, _x, _y, rect, drawer, color, draw_note_mark)
+		ReaderView.drawHighlightRect = function(self, bb, orig_x, orig_y, rect, drawer, color, draw_note_mark)
 			if not custom_drawers[drawer] then
 				-- Not one of ours: fall back to KOReader's normal drawing
 				-- (this covers Shade, Invert, Underline, and anything else,
 				-- including any drawer this plugin doesn't know about).
-				return orig_drawHighlightRect(self, bb, _x, _y, rect, drawer, color, draw_note_mark)
+				return orig_drawHighlightRect(self, bb, orig_x, orig_y, rect, drawer, color, draw_note_mark)
 			end
 
 			local x, y, w, h = rect.x, rect.y, rect.w, rect.h

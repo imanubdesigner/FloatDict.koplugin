@@ -40,6 +40,9 @@ Constants.CARD_HEIGHT_RATIO_MAX = 1.00
 -- and reserves top safe-area clearance so the card never slices across a top
 -- status/header bar (clock, title, battery) on Kindle/Kobo.
 Constants.CARD_FULLSCREEN_CLOSE_RATIO = 0.85
+-- At or above this card height the small menu is forced off: card and menu
+-- would overlap, and the footer already offers the same buttons.
+Constants.SMALL_MENU_MAX_CARD_RATIO = 0.60
 Constants.CARD_FULLSCREEN_TOP_CLEARANCE = Screen:scaleBySize(30)
 Constants.MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 
@@ -152,6 +155,10 @@ Constants.SETTING_FONT_FAMILY = "floatingdictionary_font_family"
 -- FastDict: whether instant (in-process) lookups are enabled.
 Constants.SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
 
+-- Updater settings -----------------------------------------------------------
+Constants.SETTING_UPDATE_DEV_BRANCH = "floatingdictionary_update_dev_branch"
+Constants.SETTING_UPDATE_INSTALL_SOURCE = "floatingdictionary_update_install_source"
+
 -- Popup style keys -----------------------------------------------------------
 Constants.SETTING_POPUP_STYLE = "floatingdictionary_popup_style"
 Constants.POPUP_STYLE_CLASSIC = "classic"
@@ -189,6 +196,9 @@ Constants.ACTION_WIKIPEDIA = "wikipedia"
 Constants.ACTION_VOCABULARY = "vocabulary"
 Constants.ACTION_TRANSLATE = "translate"
 Constants.ACTION_EDIT_WORD = "edit_word"
+Constants.ACTION_SEARCH_DICT = "search_dict"
+Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
+Constants.ACTION_OPEN_VOCAB = "open_vocab"
 Constants.ACTION_NAV_PREV = "nav_prev"
 Constants.ACTION_NAV_NEXT = "nav_next"
 Constants.ACTION_WORD_PREV = "word_prev"
@@ -205,6 +215,9 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
 	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
 	{ id = Constants.ACTION_EDIT_WORD, label = _("Edit word"), short_label = _("Edit"), default_hidden = true },
+	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
+	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
+	{ id = Constants.ACTION_OPEN_VOCAB, label = _("Vocabulary Builder"), short_label = _("Vocab"), default_hidden = true },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
 	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
 	{ id = Constants.ACTION_WORD_NEXT, label = _("Next word"), short_label = "↓", kind = "word_next", default_hidden = true },

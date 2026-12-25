@@ -43,6 +43,26 @@ local function trim(text)
 	return tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
+-- Truncate to at most `max_bytes` without splitting a multi-byte UTF-8
+-- sequence. Lua strings are byte arrays, so a plain string.sub(text, 1, N)
+-- can cut a Chinese/Japanese/Korean character in half and leave invalid
+-- UTF-8 for the HTML/CSS popup renderer to consume.
+local function truncateUtf8(text, max_bytes)
+	text = tostring(text or "")
+	if not max_bytes or max_bytes <= 0 or #text <= max_bytes then
+		return text
+	end
+	local cut = max_bytes
+	while cut > 0 do
+		local next_byte = text:byte(cut + 1)
+		if not next_byte or next_byte < 0x80 or next_byte >= 0xC0 then
+			break
+		end
+		cut = cut - 1
+	end
+	return text:sub(1, cut)
+end
+
 -- Turns a (usually sdcv-produced) HTML definition into a short, plain-text
 -- string suitable for storing outside this plugin -- specifically, as the
 -- definition text shown in this plugin's own Word Review context. No
@@ -77,7 +97,7 @@ local function htmlToPlainText(html, max_chars)
 	text = trim(text)
 
 	if max_chars and #text > max_chars then
-		text = text:sub(1, max_chars)
+		text = truncateUtf8(text, max_chars)
 	end
 
 	return text
@@ -475,6 +495,7 @@ end
 
 Utils.getButtonInitial = getButtonInitial
 Utils.trim = trim
+Utils.truncateUtf8 = truncateUtf8
 Utils.htmlToPlainText = htmlToPlainText
 Utils.truncateHeaderText = truncateHeaderText
 Utils.countSelectionWords = countSelectionWords

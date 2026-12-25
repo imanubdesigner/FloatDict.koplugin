@@ -114,10 +114,15 @@ function M.open(ifo_path, fallback_cache_dir)
     return d
 end
 
---- Scan a .idx/.syn file once, recording the offset of every entry.
--- stride = fixed bytes after each NUL (8 for .idx with 32-bit offsets, 4 for .syn).
--- Returns a uint32 FFI array with expected_count+1 slots (last = file size).
-function M.scan_offsets(path, stride, expected_count)
+-- Core .idx/.syn scanner. Walks the file once in 1 MiB chunks and calls
+-- emit(offset) for entry 0's start (always 0) and for the start of every
+-- following entry (the last one is the file size). Each chunk is searched in
+-- place and never concatenated with its predecessor, so peak memory is
+-- O(chunk), independent of the entry count. An entry start is pure
+-- arithmetic (NUL position + stride), so a word straddling two chunks needs
+-- no carried bytes; only the fixed-width tail needs a skip count.
+-- Returns the entry count, or nil, err on a structural mismatch.
+local function scan_stream(path, stride, expected_count, emit)
     if type(expected_count) ~= "number" or expected_count < 0 then
         return nil, "invalid expected count: " .. tostring(expected_count)
     end
@@ -125,38 +130,57 @@ function M.scan_offsets(path, stride, expected_count)
     if not f then
         return nil, "cannot open " .. path
     end
-    local offs = ffi.new("uint32_t[?]", expected_count + 1)
-    local count = 0
-    local base, buf, pos = 0, "", 1
-    offs[0] = 0
+    local count, last_emit = 0, 0
+    local base = 0 -- file offset of the current chunk's first byte
+    local skip = 0 -- tail bytes of the previous entry still to skip
+    emit(0)
     while true do
-        local z = buf:find("\0", pos, true)
-        if z then
+        local chunk = f:read(1048576)
+        if not chunk then break end
+        local clen = #chunk
+        local pos = skip + 1
+        skip = 0
+        while pos <= clen do
+            local z = chunk:find("\0", pos, true)
+            if not z then break end -- the word continues in the next chunk
             if count >= expected_count then
                 f:close()
                 return nil, string.format("scan mismatch in %s: more than %d entries", path, expected_count)
             end
             count = count + 1
+            last_emit = base + z + stride
+            emit(last_emit)
             pos = z + stride + 1
-            offs[count] = base + pos - 1
-        else
-            local chunk = f:read(1048576)
-            if not chunk then break end
-            -- keep unscanned tail; `pos` may point past the buffer end when an
-            -- entry's fixed-width tail straddles the refill boundary
-            local blen = #buf
-            local keep = pos <= blen and buf:sub(pos) or ""
-            local skip = pos > blen and (pos - blen - 1) or 0
-            buf = keep .. chunk
-            base = base + (blen - #keep)
-            pos = 1 + skip
+            if pos > clen then
+                skip = pos - clen - 1 -- the tail continues in the next chunk
+            end
         end
+        base = base + clen
     end
     local fsize = f:seek("end")
     f:close()
-    if count ~= expected_count or offs[count] ~= fsize then
+    if count ~= expected_count or last_emit ~= fsize then
         return nil, string.format("scan mismatch in %s: %d entries / sentinel %d (expected %d / %d)",
-            path, count, count > 0 and tonumber(offs[count]) or -1, expected_count, fsize)
+            path, count, last_emit, expected_count, fsize)
+    end
+    return count
+end
+
+--- Scan a .idx/.syn file once, recording the offset of every entry.
+-- stride = fixed bytes after each NUL (8 for .idx with 32-bit offsets, 4 for .syn).
+-- Returns a uint32 FFI array with expected_count+1 slots (last = file size).
+function M.scan_offsets(path, stride, expected_count)
+    if type(expected_count) ~= "number" or expected_count < 0 then
+        return nil, "invalid expected count: " .. tostring(expected_count)
+    end
+    local offs = ffi.new("uint32_t[?]", expected_count + 1)
+    local i = 0
+    local count, err = scan_stream(path, stride, expected_count, function(off)
+        offs[i] = off
+        i = i + 1
+    end)
+    if not count then
+        return nil, err
     end
     return offs
 end
@@ -191,26 +215,28 @@ function Dict:cache_path()
     return self._cache_path
 end
 
+-- Offsets buffered per file write while building a sidecar cache (4096
+-- uint32 = 16 KiB): build memory stays flat however many entries there are.
+local OFFSET_BATCH = 4096
+
+--- Total .idx + .syn bytes up to which a missing sidecar cache is still
+-- built inline during a lookup. Larger dictionaries defer that lookup to
+-- sdcv and get their cache built by a background subprocess instead (see
+-- engine.lua). Tune here; there is no user setting.
+M.INLINE_BUILD_MAX_INDEX_BYTES = 4 * 1024 * 1024
+
 function Dict:_build_cache()
     local idx_path = self.base .. ".idx"
     local idx_size, idx_mtime = file_stat(idx_path)
     if not idx_size then
         return nil, "missing " .. idx_path
     end
-    local idx_off, err = M.scan_offsets(idx_path, 8, self.wordcount)
-    if not idx_off then
-        return nil, err
-    end
-    local syn_off, syn_size, syn_mtime
+    local syn_path, syn_size, syn_mtime
     if self.synwordcount > 0 then
-        local syn_path = self.base .. ".syn"
+        syn_path = self.base .. ".syn"
         syn_size, syn_mtime = file_stat(syn_path)
         if not syn_size then
             return nil, "missing " .. syn_path
-        end
-        syn_off, err = M.scan_offsets(syn_path, 4, self.synwordcount)
-        if not syn_off then
-            return nil, err
         end
     end
     local cp = self:cache_path()
@@ -219,24 +245,58 @@ function Dict:_build_cache()
     if not f then
         return nil, "cannot write " .. tmp
     end
+    local function fail(err)
+        f:close()
+        os.remove(tmp)
+        return nil, err
+    end
     local ok_w = f:write(CACHE_MAGIC)
         and f:write(pack_u32(CACHE_VERSION, idx_size, idx_mtime,
             syn_size or 0, syn_mtime or 0,
-            self.wordcount + 1, syn_off and (self.synwordcount + 1) or 0))
-        and f:write(ffi.string(idx_off, (self.wordcount + 1) * 4))
-    if ok_w and syn_off then
-        ok_w = f:write(ffi.string(syn_off, (self.synwordcount + 1) * 4))
+            self.wordcount + 1, syn_path and (self.synwordcount + 1) or 0))
+    if not ok_w then
+        return fail("cannot write " .. tmp)
     end
-    local ok_close = f:close()
-    if not ok_w or not ok_close then
+    -- stream one file's offsets into the cache; a failed write aborts the scan
+    local function stream(path, stride, expected)
+        local batch = ffi.new("uint32_t[?]", OFFSET_BATCH)
+        local n, write_ok = 0, true
+        local count, err = scan_stream(path, stride, expected, function(off)
+            if not write_ok then return end
+            batch[n] = off
+            n = n + 1
+            if n == OFFSET_BATCH then
+                write_ok = f:write(ffi.string(batch, n * 4)) and true or false
+                n = 0
+            end
+        end)
+        if not count then
+            return nil, err
+        end
+        if write_ok and n > 0 then
+            write_ok = f:write(ffi.string(batch, n * 4)) and true or false
+        end
+        if not write_ok then
+            return nil, "cannot write " .. tmp
+        end
+        return true
+    end
+    local ok, err = stream(idx_path, 8, self.wordcount)
+    if ok and syn_path then
+        ok, err = stream(syn_path, 4, self.synwordcount)
+    end
+    if not ok then
+        return fail(err)
+    end
+    if not f:close() then
         os.remove(tmp)
         return nil, "cannot write " .. tmp
     end
     -- required on FAT/vfat filesystems (Kindle user storage), where rename
     -- won't overwrite an existing file.
     os.remove(cp)
-    local ok = os.rename(tmp, cp)
-    if not ok then
+    local renamed = os.rename(tmp, cp)
+    if not renamed then
         os.remove(tmp)
         return nil, "cannot rename " .. tmp
     end
@@ -306,13 +366,9 @@ local function plain_reader(path)
     }
 end
 
-function Dict:ensure_index()
-    if self.ready then
-        return true
-    end
-    if not self.supported then
-        return nil, "unsupported dictionary: " .. tostring(self.unsupported_reason)
-    end
+--- Open the .dict/.idx/.syn handles; the sidecar cache must already be
+-- loaded. Marks the dictionary ready.
+function Dict:_open_index_files()
     if not self.dict_f then
         local dz = self.base .. ".dict.dz"
         local r, err
@@ -322,6 +378,7 @@ function Dict:ensure_index()
             r, err = plain_reader(self.base .. ".dict")
         end
         if not r then
+            self:close()
             return nil, err
         end
         self.dict_f = r
@@ -338,25 +395,79 @@ function Dict:ensure_index()
             return nil, "cannot open " .. self.base .. ".syn"
         end
     end
+    self.ready = true
+    return true
+end
+
+--- Whether the index is small enough to build its sidecar cache inline
+-- during a lookup without a perceptible stall.
+function Dict:_inline_build_ok()
+    local total = (file_stat(self.base .. ".idx")) or 0
+    if self.synwordcount > 0 then
+        total = total + ((file_stat(self.base .. ".syn")) or 0)
+    end
+    return total <= M.INLINE_BUILD_MAX_INDEX_BYTES
+end
+
+function Dict:_prepare(allow_large)
+    if self.ready then
+        return true
+    end
+    if not self.supported then
+        return nil, "unsupported dictionary: " .. tostring(self.unsupported_reason)
+    end
     if not self:_load_cache() then
+        if not allow_large and not self:_inline_build_ok() then
+            -- never scan a big index on the lookup path: the caller defers
+            -- to sdcv and queues a background build (engine.lua)
+            self.cache_missing = true
+            return nil, "sidecar cache missing (index too large to build inline): " .. self:cache_path()
+        end
         local ok, err = self:_build_cache()
         if not ok then
-            self:close()
             return nil, err
         end
         if not self:_load_cache() then
-            self:close()
             return nil, "sidecar cache unreadable after build: " .. self:cache_path()
         end
     end
-    self.ready = true
-    return true
+    self.cache_missing = false
+    return self:_open_index_files()
+end
+
+--- Lookup-path preparation: loads the sidecar cache, building it inline only
+-- for small indexes. Sets `cache_missing` when a large cache is absent.
+function Dict:ensure_index()
+    return self:_prepare(false)
+end
+
+--- Explicit preparation (menu "Build index caches", tests): builds the
+-- cache regardless of size. Blocks for the length of the scan.
+function Dict:prepare_index()
+    return self:_prepare(true)
+end
+
+--- Pick up a cache that another process just built (background subprocess).
+-- Never builds; returns nil, reason when the cache is absent or invalid.
+function Dict:attach_built_cache()
+    if self.ready then
+        return true
+    end
+    if not self:_load_cache() then
+        return nil, "sidecar cache missing or invalid after background build: " .. self:cache_path()
+    end
+    self.cache_missing = false
+    return self:_open_index_files()
 end
 
 function Dict:close()
     if self.dict_f then self.dict_f:close() self.dict_f = nil end
     if self.idx_f then self.idx_f:close() self.idx_f = nil end
     if self.syn_f then self.syn_f:close() self.syn_f = nil end
+    -- the FFI offset views point into the cache blob: drop them first
+    self.idx_off, self.syn_off = nil, nil
+    self._cache_blob = nil
+    self.n_idx, self.n_syn = nil, nil
     self.ready = false
 end
 

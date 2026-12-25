@@ -146,4 +146,83 @@ T.case("engine: neighbors and lookup_in_dict", function()
     T.eq(#miss, 0)
 end)
 
+local stardict_tests_helper = dofile(T.dir .. "/make_big_dict.lua")
+
+-- Fake runner: "spawn" runs the child body inline, polling reports done at once.
+local function sync_runner(log)
+    return {
+        spawn = function(fn) log[#log + 1] = "spawn"; fn(); return 1 end,
+        done = function() return true end,
+        schedule = function(fn) fn() end,
+    }
+end
+
+T.case("engine: cold large dictionary defers to sdcv, queues, builds in background", function()
+    local dir = stardict_tests_helper(300000, "bigdict")
+    local e = engine_mod.new{ dict_dirs = { dir }, cache_dir = dir }
+    local res, why = e:lookup_words({ "w0000007" })
+    T.eq(res, nil, "cold large cache must defer to sdcv")
+    assert(why and why:find("cache not ready"), why)
+    assert(e:has_pending_builds(), "dictionary must be queued")
+    -- a second lookup must not queue it twice
+    e:lookup_words({ "w0000007" })
+    T.eq(#e.build_queue, 1)
+    T.eq(e:neighbors("bigdict", "w0000007", 1), nil, "neighbors defer too")
+    local log = {}
+    e:pump_builds(sync_runner(log))
+    T.eq(#log, 1, "one subprocess for one dictionary")
+    T.eq(e:has_pending_builds(), false)
+    T.eq(e.build_running, false)
+    local ok = assert(e:lookup_words({ "w0000007" }))
+    T.eq(ok[1][1].definition, "\ndef7")
+    local nb = assert(e:neighbors("bigdict", "w0000007", 1))
+    T.eq(nb.prev[1], "w0000006")
+    os.execute(string.format("rm -rf %q", dir))
+end)
+
+T.case("engine: failed background build quarantines the dictionary, no retry loop", function()
+    local dir = stardict_tests_helper(300000, "baddict")
+    local e = engine_mod.new{ dict_dirs = { dir }, cache_dir = dir }
+    e:lookup_words({ "w0000001" })
+    local spawned = 0
+    -- child "crashes": writes nothing
+    e:pump_builds({
+        spawn = function() spawned = spawned + 1; return 1 end,
+        done = function() return true end,
+        schedule = function(fn) fn() end,
+    })
+    T.eq(spawned, 1)
+    T.eq(e.dicts[1].supported, false)
+    assert(e.dicts[1].unsupported_reason:find("missing or invalid"), e.dicts[1].unsupported_reason)
+    local res, why = e:lookup_words({ "w0000001" })
+    T.eq(res, nil)
+    assert(why:find("unsupported"), why)
+    T.eq(e:has_pending_builds(), false, "quarantined dictionary is not requeued")
+    -- spawn failure is also quarantined
+    local e2 = engine_mod.new{ dict_dirs = { dir }, cache_dir = dir }
+    e2:lookup_words({ "w0000001" })
+    e2:pump_builds({ spawn = function() return false, "fork failed" end })
+    T.eq(e2.dicts[1].supported, false)
+    T.eq(e2.build_running, false)
+    os.execute(string.format("rm -rf %q", dir))
+end)
+
+T.case("engine: poll waits while the child is running", function()
+    local dir = stardict_tests_helper(300000, "slowdict")
+    local e = engine_mod.new{ dict_dirs = { dir }, cache_dir = dir }
+    e:lookup_words({ "w0000001" })
+    local pending, polls = nil, 0
+    e:pump_builds({
+        spawn = function(fn) fn(); return 1 end,
+        done = function() polls = polls + 1; return polls >= 3 end,
+        schedule = function(fn) pending = fn end,
+    })
+    T.eq(e.build_running, true)
+    pending(); pending() -- still running twice, then done
+    pending()
+    T.eq(e.build_running, false)
+    T.eq(e.dicts[1].ready, true)
+    os.execute(string.format("rm -rf %q", dir))
+end)
+
 T.finish("test_engine")

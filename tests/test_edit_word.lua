@@ -145,4 +145,49 @@ T.check(action_menu_closed == 1, "runSmallMenuAction closes the small menu")
 T.check(last_dialog ~= nil and last_dialog.input == "\xCF\x80\xCE\xB1\xCF\x84\xCE\xAE\xCF\x81",
     "runSmallMenuAction opens InputDialog with original word")
 
+-- 5. Search dictionary: empty bare dialog, keyboard ready, no extra rows
+for _, id in ipairs({ C.ACTION_SEARCH_DICT, C.ACTION_LOOKUP_HISTORY, C.ACTION_OPEN_VOCAB }) do
+    local sp = C.ACTION_BY_ID[id]
+    T.check(sp and sp.default_hidden == true, id .. " is hidden by default")
+    T.check(newPlugin():isActionVisible(id) == false, id .. " not visible by default")
+end
+close_all_calls = 0
+shown_widgets, closed_widgets, last_dialog = {}, {}, nil
+plugin.current_popup = { searchInDefinition = function() return true end }
+plugin:runAction(C.ACTION_SEARCH_DICT, fake_dict, "caf\xC3\xA9", noop)
+T.check(last_dialog and last_dialog.input == "", "Search dictionary opens empty input")
+T.check(last_dialog and last_dialog.keyboard_shown, "Search dictionary shows keyboard")
+T.check(last_dialog and #last_dialog.buttons == 1, "Search dictionary adds no extra button rows")
+T.check(close_all_calls == 0, "Search dictionary keeps card open")
+plugin.current_popup = nil
+
+-- 6. Lookup history: opens KeyValuePage, newest first; empty history notifies
+local kv_shown
+package.loaded["ui/widget/keyvaluepage"] = { new = function(_, o) kv_shown = o return o end }
+package.loaded["datastorage"] = { getSettingsDir = function() return "/tmp" end }
+local history
+package.loaded["luadata"] = { open = function()
+    return { readSetting = function() return history end }
+end }
+history = {}
+kv_shown = nil
+plugin:runAction(C.ACTION_LOOKUP_HISTORY, fake_dict, "x", noop)
+T.check(kv_shown == nil, "empty history opens no page")
+history = { { word = "old", time = 1, book_title = "B" }, { word = "new", time = 2, book_title = "B" } }
+lookup_calls = {}
+plugin:runAction(C.ACTION_LOOKUP_HISTORY, fake_dict, "x", noop)
+T.check(kv_shown and kv_shown.kv_pairs[2][2] == "new" and kv_shown.kv_pairs[3][2] == "old",
+    "history lists newest first")
+kv_shown.kv_pairs[2].callback()
+T.check(lookup_calls[1] and lookup_calls[1].text == "new", "history entry runs lookup")
+
+-- 7. Vocabulary Builder: event only when plugin present
+local events = 0
+plugin.ui = { handleEvent = function() events = events + 1 end }
+plugin:runAction(C.ACTION_OPEN_VOCAB, fake_dict, "x", noop)
+T.check(events == 0, "Vocab action is safe when plugin is unavailable")
+plugin.ui.vocabbuilder = {}
+plugin:runAction(C.ACTION_OPEN_VOCAB, fake_dict, "x", noop)
+T.check(events == 1, "Vocab action fires ShowVocabBuilder when available")
+
 T.finish("test_edit_word")

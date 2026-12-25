@@ -241,6 +241,9 @@ msgstr "Floating Dictionary è aggiornato (%1)."
 msgid "Floating Dictionary settings"
 msgstr "Impostazioni di Floating Dictionary"
 
+msgid "Floating Dictionary updated to %1.\nClose and reopen KOReader to finish."
+msgstr "Floating Dictionary aggiornato alla versione %1.\nChiudi e riapri KOReader per completare."
+
 msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 msgstr "Floating Dictionary aggiornato alla versione %1.\nRiavvia KOReader per completare."
 
@@ -825,3 +828,42 @@ msgstr "Icona pulsante chiudi: %1"
 
 msgid "default (×)"
 msgstr "predefinita (×)"
+
+msgid "About & Updates"
+msgstr "Info e aggiornamenti"
+
+msgid "Check for beta updates"
+msgstr "Controlla aggiornamenti beta"
+
+msgid "Developer updates"
+msgstr "Aggiornamenti sviluppatore"
+
+msgid "Developer updates: %1"
+msgstr "Aggiornamenti sviluppatore: %1"
+
+msgid "Development branch"
+msgstr "Branch di sviluppo"
+
+msgid "Development branch: %1"
+msgstr "Branch di sviluppo: %1"
+
+msgid "Branch name (leave empty for stable)"
+msgstr "Nome branch (vuoto per stabile)"
+
+msgid "Install branch: %1"
+msgstr "Installa branch: %1"
+
+msgid "Reset to latest stable release"
+msgstr "Ripristina ultima release stabile"
+
+msgid "Installed: %1 (release)"
+msgstr "Installata: %1 (release)"
+
+msgid "Installed: %1 (branch: %2)"
+msgstr "Installata: %1 (branch: %2)"
+
+msgid "Invalid branch name: %1"
+msgstr "Nome branch non valido: %1"
+
+msgid "Install branch"
+msgstr "Installa branch"

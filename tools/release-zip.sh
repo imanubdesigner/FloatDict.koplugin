@@ -47,7 +47,7 @@ if [ -z "$version" ]; then
 fi
 
 # the complete allowlist: anything else, even a new module at the root,
-# has to be added here on purpose
+# has to be added here on purpose (keep in sync with _isRuntimeFile in updater.lua)
 mapfile -t files < <(
     git ls-tree -r --name-only "$ref" | awk '
         $0 == "LICENSE" || $0 == "_meta.lua" || $0 == "main.lua" \

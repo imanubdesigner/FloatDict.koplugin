@@ -361,6 +361,12 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		return self:addSelectionToWordReview(review_word or word, review_definition)
 	elseif action_id == C.ACTION_EDIT_WORD then
 		return self:showEditWordDialog(dict_self, word)
+	elseif action_id == C.ACTION_SEARCH_DICT then
+		return self:showEditWordDialog(dict_self, "", true)
+	elseif action_id == C.ACTION_LOOKUP_HISTORY then
+		return self:showLookupHistory(dict_self)
+	elseif action_id == C.ACTION_OPEN_VOCAB then
+		return self:openVocabBuilder()
 	elseif action_id == C.ACTION_SEARCH_BOOK then
 		self.selection_snapshot = nil
 		self:clearOriginalHighlight(dict_self)
@@ -437,7 +443,7 @@ function FloatingDictionary:getSelectionContext(word)
 	end
 
 	if #context > C.WORD_REVIEW_CONTEXT_MAX_CHARS then
-		context = context:sub(1, C.WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
+		context = U.truncateUtf8(context, C.WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
 	end
 
 	return context
@@ -1054,7 +1060,9 @@ end
 -- "Search with preset" (when KOReader dictionary presets are configured),
 -- matching the conveniences in KOReader's default dictionary dialog.
 -- Leaving the dialog via Cancel keeps the current floating card open.
-function FloatingDictionary:showEditWordDialog(dict_self, word)
+-- plain = true: bare "Search dictionary" box (no Find in definition / preset
+-- rows), opened empty with the keyboard ready.
+function FloatingDictionary:showEditWordDialog(dict_self, word, plain)
 	local initial_word = type(word) == "string" and U.trim(word) or ""
 	local dialog
 	local buttons = {
@@ -1082,7 +1090,7 @@ function FloatingDictionary:showEditWordDialog(dict_self, word)
 	}
 
 	local extra_row = {}
-	local active_popup = self.current_popup
+	local active_popup = not plain and self.current_popup or nil
 	if active_popup and type(active_popup.searchInDefinition) == "function" then
 		table.insert(extra_row, {
 			text = _("Find in definition"),
@@ -1118,7 +1126,7 @@ function FloatingDictionary:showEditWordDialog(dict_self, word)
 		end
 	end
 
-	if preset_names then
+	if preset_names and not plain then
 		table.insert(extra_row, {
 			text = _("Search with preset"),
 			callback = function()
@@ -1177,7 +1185,7 @@ function FloatingDictionary:showEditWordDialog(dict_self, word)
 	end
 
 	dialog = InputDialog:new({
-		title = _("Edit word"),
+		title = plain and _("Search dictionary") or _("Edit word"),
 		input = initial_word,
 		input_hint = _("Enter word to look up"),
 		buttons = buttons,
@@ -1189,12 +1197,59 @@ function FloatingDictionary:showEditWordDialog(dict_self, word)
 	return true
 end
 
+-- Opens KOReader's dictionary lookup history (same data and page as
+-- Menu > Dictionary lookup history) without touching the keyboard.
+function FloatingDictionary:showLookupHistory(dict_self)
+	local ok, history = pcall(function()
+		local DataStorage = require("datastorage")
+		local LuaData = require("luadata")
+		return LuaData:open(DataStorage:getSettingsDir() .. "/lookup_history.lua", "LookupHistory")
+	end)
+	local entries = ok and history and history:readSetting("lookup_history")
+	if type(entries) ~= "table" or #entries == 0 then
+		return self:notify(_("No lookup history yet."))
+	end
+	local KeyValuePage = require("ui/widget/keyvaluepage")
+	local kv_pairs, previous_title = {}, nil
+	for i = #entries, 1, -1 do
+		local value = entries[i]
+		if value.book_title ~= previous_title then
+			table.insert(kv_pairs, { (value.book_title or "") .. ":", "" })
+		end
+		previous_title = value.book_title
+		table.insert(kv_pairs, {
+			os.date("%Y-%m-%d %H:%M:%S", value.time or 0),
+			value.word,
+			callback = function()
+				self:lookupSelectedWord(dict_self, value.word)
+			end,
+		})
+	end
+	UIManager:show(KeyValuePage:new({
+		title = _("Dictionary lookup history"),
+		value_overflow_align = "right",
+		kv_pairs = kv_pairs,
+	}))
+	return true
+end
+
+-- Opens the Vocabulary Builder list. Unlike "Save for review", saves nothing.
+function FloatingDictionary:openVocabBuilder()
+	if not self:hasVocabBuilder() or not (self.ui and self.ui.handleEvent) then
+		return self:notify(_("Vocabulary Builder is not available. Enable the plugin first."))
+	end
+	self.ui:handleEvent(Event:new("ShowVocabBuilder"))
+	return true
+end
+
 function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_close_callback, definition_text)
 	-- Edit word opens an InputDialog on top of the current card without
 	-- ending the lookup session; cancelling leaves the card intact, and
 	-- confirming runs a new lookup through lookupSelectedWord.
 	if action_id == C.ACTION_EDIT_WORD then
 		return self:showEditWordDialog(dict_self, search_text)
+	elseif action_id == C.ACTION_SEARCH_DICT then
+		return self:showEditWordDialog(dict_self, "", true)
 	end
 
 	-- The card that triggered this was already closed by onActionButton;
@@ -1222,6 +1277,10 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			-- saving doesn't consume the selection.
 			local result = self:addSelectionToWordReview(search_text, definition_text)
 			return result
+		elseif action_id == C.ACTION_LOOKUP_HISTORY then
+			return self:showLookupHistory(dict_self)
+		elseif action_id == C.ACTION_OPEN_VOCAB then
+			return self:openVocabBuilder()
 		elseif action_id == C.ACTION_TRANSLATE then
 			-- Keep the selection/highlight state around, same reasoning as
 			-- ACTION_VOCABULARY: translating doesn't consume the selection,
