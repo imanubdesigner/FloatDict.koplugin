@@ -344,9 +344,9 @@ do
         "getExternalActions infers X-Ray from xray_term")
 end
 
--- In bar submenu: Shown, Use icon quick toggle, Icon, Text label (fallback), short Move up/down
+-- In bar submenu: Shown, Use icon quick toggle, Icon, Text label (fallback), live Move up/down, Move to position...
 local hl_sub = found_highlight.sub_item_table_func()
-local saw_shown, saw_use_icon, saw_icon, saw_fallback_label, saw_up, saw_down = false, false, false, false, false, false
+local saw_shown, saw_use_icon, saw_icon, saw_fallback_label, saw_up, saw_down, saw_jump = false, false, false, false, false, false, false
 local use_icon_row
 for _, s in ipairs(hl_sub) do
     local t = s.text or (s.text_func and s.text_func()) or ""
@@ -354,11 +354,12 @@ for _, s in ipairs(hl_sub) do
     if t == "Use icon" then saw_use_icon = true; use_icon_row = s end
     if t:find("^Icon:") then saw_icon = true end
     if t:find("^Text label %(fallback%):") then saw_fallback_label = true end
-    if t == "Move up" then saw_up = true end
-    if t == "Move down" then saw_down = true end
+    if t:find("^Move up %(%d+ of %d+%)$") then saw_up = true end
+    if t:find("^Move down %(%d+ of %d+%)$") then saw_down = true end
+    if t == "Move to position..." then saw_jump = true end
 end
-T.check(saw_shown and saw_use_icon and saw_icon and saw_fallback_label and saw_up and saw_down,
-    "In bar submenu exposes Shown, Use icon, Icon, Text label (fallback), short Move up/down")
+T.check(saw_shown and saw_use_icon and saw_icon and saw_fallback_label and saw_up and saw_down and saw_jump,
+    "In bar submenu exposes Shown, Use icon, Icon, Text label (fallback), live Move up/down, Move to position...")
 T.check(hl_sub[1].text == "Shown" and hl_sub[2].text == "Use icon",
     "Use icon sits immediately below Shown")
 
@@ -414,11 +415,12 @@ T.check(plugin:getActionIconSpec(C.ACTION_HIGHLIGHT).icon_file:find("Anki.svg", 
     "global Icons preserves custom icon file")
 plugin:setActionCustomIcon(C.ACTION_HIGHLIGHT, nil)
 
--- Hidden submenu: omits Move up / Move down
+-- Hidden submenu: omits Move up / Move down / Move to position...
 local ew_sub = found_edit_word.sub_item_table_func()
 for _, s in ipairs(ew_sub) do
     local t = s.text or (s.text_func and s.text_func()) or ""
-    T.check(t ~= "Move up" and t ~= "Move down", "Hidden button submenu omits Move up/down")
+    T.check(not t:find("^Move up") and not t:find("^Move down") and t ~= "Move to position...",
+        "Hidden button submenu omits Move up/down and Move to position...")
 end
 
 -- Text badge check in Text mode
@@ -432,16 +434,81 @@ end
 T.check(saw_txt_badge, "Text mode row displays [Txt: H] badge")
 plugin:setButtonDisplay(C.BUTTON_DISPLAY_ICONS)
 
--- Move down swaps strictly with adjacent shown button
+-- Move down swaps strictly with adjacent shown button and updates live position labels
 local visible_before = plugin:getVisibleActions()
-local first_id, second_id = visible_before[1].id, visible_before[2].id
+local total_before = #visible_before
+local first_id, second_id, last_id = visible_before[1].id, visible_before[2].id, visible_before[total_before].id
 local first_sub = in_bar_rows[1].row.sub_item_table_func()
+local up_row, down_row, jump_row
 for _, s in ipairs(first_sub) do
-    if s.text == "Move down" then s.callback(nil) end
+    local t = s.text or (s.text_func and s.text_func()) or ""
+    if t:find("^Move up") then up_row = s end
+    if t:find("^Move down") then down_row = s end
+    if t == "Move to position..." then jump_row = s end
 end
+T.check(up_row.text_func() == string.format("Move up (1 of %d)", total_before), "Move up shows live (1 of N)")
+T.check(down_row.text_func() == string.format("Move down (1 of %d)", total_before), "Move down shows live (1 of N)")
+local mock_tm = {
+    item_table_stack = {
+        { title = "Dictionary bar buttons" },
+    },
+    updated = 0,
+    updateItems = function(self) self.updated = self.updated + 1 end,
+}
+down_row.callback(mock_tm)
 local visible_after = plugin:getVisibleActions()
 T.check(visible_after[1].id == second_id and visible_after[2].id == first_id,
     "Move down swaps first two In bar buttons directly")
+T.check(up_row.text_func() == string.format("Move up (2 of %d)", total_before) and mock_tm.updated == 1,
+    "Move up updates dynamically to (2 of N) after Move down")
+
+-- Move to position... lists 1..N with (current) marker and shifts button directly in 1 tap
+local jump_items = jump_row.sub_item_table_func()
+T.check(#jump_items == total_before, "Move to position... lists all N visible slots")
+T.check(jump_items[2].text_func():find("^2%. .+ %(current%)$") ~= nil and jump_items[2].checked_func() == true,
+    "Move to position... marks current slot with (current) and checked radio")
+local third_before_id = visible_after[3].id
+local hidden_order_snapshot = {}
+for idx, id in ipairs(plugin:getActionOrderSetting()) do
+    if not plugin:isActionVisible(id) then hidden_order_snapshot[idx] = id end
+end
+local jump_tm = {
+    item_table_stack = {
+        { title = "Dictionary bar buttons" },
+        { title = visible_after[2].label },
+    },
+    updated = 0,
+    updateItems = function(self) self.updated = self.updated + 1 end,
+}
+jump_items[total_before].callback(jump_tm)
+local visible_jumped = plugin:getVisibleActions()
+T.check(visible_jumped[total_before].id == first_id,
+    "Move to position... jumps button straight to last slot")
+T.check(visible_jumped[2].id == third_before_id,
+    "Move to position... shifts intermediate visible buttons up by 1")
+T.check(jump_tm.updated == 1 and jump_tm.item_table_stack[1].title == "Dictionary bar buttons",
+    "Move to position... refreshes both ancestor menu levels and self")
+for idx, id in pairs(hidden_order_snapshot) do
+    T.check(plugin:getActionOrderSetting()[idx] == id,
+        "Move to position... leaves Hidden slot " .. tostring(idx) .. " untouched")
+end
+-- Move button back to original slot 1 using Move to position... so following tests see clean default order
+local back_items = jump_row.sub_item_table_func()
+back_items[1].callback(jump_tm)
+T.check(plugin:getVisibleActions()[1].id == first_id and plugin:getVisibleActions()[total_before].id == last_id,
+    "Move to position... jumps button back to slot 1 cleanly")
+
+-- Move to position... omitted when <= 2 visible buttons
+local saved_vis = {}
+for _, a in ipairs(plugin:getVisibleActions()) do saved_vis[#saved_vis + 1] = a.id end
+for i = 3, #saved_vis do plugin:setActionVisible(saved_vis[i], false) end
+local two_sub = plugin:genSingleButtonSubmenu(saved_vis[1], function() return {} end, "Dictionary bar buttons")
+local saw_jump_two = false
+for _, s in ipairs(two_sub) do
+    if s.text == "Move to position..." then saw_jump_two = true end
+end
+T.check(not saw_jump_two, "Move to position... omitted when <= 2 visible buttons")
+for i = 3, #saved_vis do plugin:setActionVisible(saved_vis[i], true) end
 
 -- 7. Menu reorganization: Buttons & Icons has 4 rows; Kindle & Close icons live inline in Appearance
 local bi_menu = plugin:genButtonsAndIconsMenu()

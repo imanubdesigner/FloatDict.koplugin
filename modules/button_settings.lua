@@ -1430,44 +1430,61 @@ local function isActionShownInBar(self, action)
 	return self:isActionVisible(action.id)
 end
 
--- Swaps action_id with its nearest currently-shown neighbor in the persisted
--- order so Move up / Move down always shifts its visible card position by 1.
-local function moveVisibleAction(self, action_id, direction)
+-- Shifts action_id among currently-shown buttons in the persisted order so
+-- Hidden items stay untouched at their existing slots.
+local function moveVisibleActionTo(self, action_id, target_idx)
 	local order = self:getActionOrderSetting()
 	local visible_positions = {}
-	local target_idx
+	local cur_idx
 	for pos, id in ipairs(order) do
 		local action = self:getActionById(id)
 		if isActionShownInBar(self, action) then
 			table.insert(visible_positions, pos)
 			if id == action_id then
-				target_idx = #visible_positions
+				cur_idx = #visible_positions
 			end
 		end
 	end
-	if not target_idx then
+	if not cur_idx or not target_idx or target_idx < 1 or target_idx > #visible_positions or target_idx == cur_idx then
 		return
 	end
-	local swap_idx = target_idx + direction
-	if swap_idx < 1 or swap_idx > #visible_positions then
-		return
+	local moved_id = order[visible_positions[cur_idx]]
+	if target_idx < cur_idx then
+		for i = cur_idx, target_idx + 1, -1 do
+			order[visible_positions[i]] = order[visible_positions[i - 1]]
+		end
+	else
+		for i = cur_idx, target_idx - 1 do
+			order[visible_positions[i]] = order[visible_positions[i + 1]]
+		end
 	end
-	local p1 = visible_positions[target_idx]
-	local p2 = visible_positions[swap_idx]
-	order[p1], order[p2] = order[p2], order[p1]
+	order[visible_positions[target_idx]] = moved_id
 	self:setActionOrderSetting(order)
 end
 
-local function refreshMenuInStack(touchmenu_instance, rebuild_fn, title_fallback)
+-- Swaps action_id with its nearest currently-shown neighbor in the persisted
+-- order so Move up / Move down always shifts its visible card position by 1.
+local function moveVisibleAction(self, action_id, direction)
+	local visible = self:getVisibleActions()
+	for idx, action in ipairs(visible) do
+		if action.id == action_id then
+			moveVisibleActionTo(self, action_id, idx + direction)
+			return
+		end
+	end
+end
+
+local function refreshMenuInStack(touchmenu_instance, rebuild_fn, title_fallback, offset_from_top)
 	if not touchmenu_instance then
 		return
 	end
 	local stack = touchmenu_instance.item_table_stack
-	if type(stack) == "table" and #stack > 0 then
-		local parent = stack[#stack]
+	local idx = type(stack) == "table" and (#stack - (offset_from_top or 0)) or 0
+	if idx >= 1 then
+		local parent = stack[idx]
 		local updated = rebuild_fn()
 		updated.title = parent and parent.title or title_fallback
-		stack[#stack] = updated
+		stack[idx] = updated
 	end
 end
 
@@ -1658,7 +1675,13 @@ function FloatingDictionary:genSingleButtonSubmenu(action_id, rebuild_parent_fn,
 
 	if in_bar then
 		table.insert(items, {
-			text = _("Move up"),
+			text_func = function()
+				local pos, total = findShownPos()
+				if pos then
+					return T(_("Move up (%1 of %2)"), pos, total)
+				end
+				return _("Move up")
+			end,
 			enabled_func = function()
 				local pos = findShownPos()
 				return pos ~= nil and pos > 1
@@ -1670,7 +1693,13 @@ function FloatingDictionary:genSingleButtonSubmenu(action_id, rebuild_parent_fn,
 			end,
 		})
 		table.insert(items, {
-			text = _("Move down"),
+			text_func = function()
+				local pos, total = findShownPos()
+				if pos then
+					return T(_("Move down (%1 of %2)"), pos, total)
+				end
+				return _("Move down")
+			end,
 			enabled_func = function()
 				local pos, total = findShownPos()
 				return pos ~= nil and pos < total
@@ -1681,6 +1710,48 @@ function FloatingDictionary:genSingleButtonSubmenu(action_id, rebuild_parent_fn,
 				refreshParentAndSelf(touchmenu_instance)
 			end,
 		})
+		local visible_total = #self:getVisibleActions()
+		if visible_total > 2 then
+			local function buildPositionSubmenu()
+				local visible = self:getVisibleActions()
+				local pos_items = {}
+				for slot_idx, slot_action in ipairs(visible) do
+					local slot_id = slot_action.id
+					local is_current = (slot_id == action_id)
+					table.insert(pos_items, {
+						text_func = function()
+							local name = formatActionDisplayName(slot_action)
+							if is_current then
+								return T(_("%1. %2 (current)"), slot_idx, name)
+							end
+							return T("%1. %2", slot_idx, name)
+						end,
+						radio = true,
+						checked_func = function()
+							local cur_pos = findShownPos()
+							return cur_pos == slot_idx
+						end,
+						keep_menu_open = true,
+						callback = function(touchmenu_instance)
+							moveVisibleActionTo(self, action_id, slot_idx)
+							if touchmenu_instance then
+								refreshMenuInStack(touchmenu_instance, rebuild_parent_fn, parent_title, 1)
+								refreshMenuInStack(touchmenu_instance, function()
+									return self:genSingleButtonSubmenu(action_id, rebuild_parent_fn, parent_title)
+								end, action and action.label or "", 0)
+								touchmenu_instance.item_table = buildPositionSubmenu()
+								touchmenu_instance:updateItems()
+							end
+						end,
+					})
+				end
+				return pos_items
+			end
+			table.insert(items, {
+				text = _("Move to position..."),
+				sub_item_table_func = buildPositionSubmenu,
+			})
+		end
 	end
 
 	return items

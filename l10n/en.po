@@ -13,6 +13,9 @@ msgstr "%1 (thickness: %2)"
 msgid "%1 - %2"
 msgstr "%1 - %2"
 
+msgid "%1. %2 (current)"
+msgstr "%1. %2 (current)"
+
 msgid "%1 thickness"
 msgstr "%1 thickness"
 
@@ -319,14 +322,23 @@ msgstr "Minimal"
 msgid "Move down"
 msgstr "Move down"
 
+msgid "Move down (%1 of %2)"
+msgstr "Move down (%1 of %2)"
+
 msgid "Move down: %1"
 msgstr "Move down: %1"
 
 msgid "Move to Review"
 msgstr "Move to Review"
 
+msgid "Move to position..."
+msgstr "Move to position..."
+
 msgid "Move up"
 msgstr "Move up"
+
+msgid "Move up (%1 of %2)"
+msgstr "Move up (%1 of %2)"
 
 msgid "Move up: %1"
 msgstr "Move up: %1"

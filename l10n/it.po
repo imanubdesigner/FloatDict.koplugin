@@ -13,6 +13,9 @@ msgstr "%1 (spessore: %2)"
 msgid "%1 - %2"
 msgstr "%1 - %2"
 
+msgid "%1. %2 (current)"
+msgstr "%1. %2 (attuale)"
+
 msgid "%1 thickness"
 msgstr "%1: spessore"
 
@@ -319,14 +322,23 @@ msgstr "Minimalista"
 msgid "Move down"
 msgstr "Sposta giù"
 
+msgid "Move down (%1 of %2)"
+msgstr "Sposta giù (%1 di %2)"
+
 msgid "Move down: %1"
 msgstr "Sposta giù: %1"
 
 msgid "Move to Review"
 msgstr "Rimetti nel ripasso"
 
+msgid "Move to position..."
+msgstr "Sposta alla posizione..."
+
 msgid "Move up"
 msgstr "Sposta su"
+
+msgid "Move up (%1 of %2)"
+msgstr "Sposta su (%1 di %2)"
 
 msgid "Move up: %1"
 msgstr "Sposta su: %1"
