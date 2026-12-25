@@ -139,9 +139,11 @@ function FloatingDictionary:closeStackTop(invoke_callback)
 	end
 
 	local popup = table.remove(stack)
-	pcall(function()
-		FloatingDictAnim.animateClose(popup, true)
-	end)
+	if not (popup and popup._closed_by_action) then
+		pcall(function()
+			FloatingDictAnim.animateClose(popup, true)
+		end)
+	end
 	self.current_popup = stack[#stack]
 
 	local frame = table.remove(self.cascade_history)
@@ -191,6 +193,43 @@ function FloatingDictionary:closeAllCards(invoke_callbacks)
 	end
 end
 
+-- Snapshots the active cascade state so a transient screen (e.g. Lookup
+-- history) can reopen the previous card if dismissed without a selection.
+function FloatingDictionary:captureCascadeContext()
+	if not self.cascade_history or #self.cascade_history == 0 then
+		return nil
+	end
+	local history = {}
+	for i, frame in ipairs(self.cascade_history) do
+		history[i] = frame
+	end
+	return {
+		cascade_history = history,
+		cascade_dict_self = self.cascade_dict_self,
+		cascade_anchor_top = self.cascade_anchor_top,
+		selection_snapshot = self.selection_snapshot,
+	}
+end
+
+function FloatingDictionary:restoreCascadeContext(ctx, animate)
+	if not ctx or type(ctx.cascade_history) ~= "table" or #ctx.cascade_history == 0 then
+		return false
+	end
+	if (self.popup_stack and #self.popup_stack > 0)
+		or (self.cascade_history and #self.cascade_history > 0) then
+		return false
+	end
+	local history = {}
+	for i, frame in ipairs(ctx.cascade_history) do
+		history[i] = frame
+	end
+	self.cascade_history = history
+	self.cascade_dict_self = ctx.cascade_dict_self
+	self.cascade_anchor_top = ctx.cascade_anchor_top
+	self.selection_snapshot = ctx.selection_snapshot
+	return self:renderCascadeFrame(false, animate)
+end
+
 -- Dismisses the whole cascade (tap-outside/swipe/Back on the topmost card):
 -- closes every card in the stack and ends the lookup session, clearing the
 -- book highlight/selection tied to the root lookup.
@@ -232,6 +271,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 
 
 	local style_id = self:getPopupStyle()
+	local minimal = self:isMinimalModeEnabled()
 	local is_kobo_family = (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KOBO_COMPACT)
 	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 
@@ -258,7 +298,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	-- Classic keeps its previous behavior (counter appended to dict_name)
 	-- unchanged.
 	local word_counter_suffix = ""
-	if not result.no_result and result_count and result_count > 1 then
+	if not minimal and not result.no_result and result_count and result_count > 1 then
 		if is_kobo_family or style_id == C.POPUP_STYLE_KINDLE then
 			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
 		else
@@ -345,7 +385,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	if has_multi_results then
 		meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
 	end
-	local meta_html = '<div class="floatingdictionary-meta">' .. meta_inner .. "</div>"
+	local meta_html = minimal and "" or ('<div class="floatingdictionary-meta">' .. meta_inner .. "</div>")
 	local separator_html = '<div class="floatingdictionary-separator"></div>'
 	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
 	-- definition markup in a class the header CSS above can target, so the
@@ -408,6 +448,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		button_icon_size = button_icon_size,
 		button_row_height = button_row_height,
 		style_id = style_id,
+		minimal = minimal,
 		header_word = header_word,
 		header_counter = header_counter,
 		header_pron = header_pron,
@@ -586,7 +627,7 @@ end
 -- the tail of) self.cascade_history, stacking it on top of any earlier
 -- cascade cards -- which stay open underneath, untouched. Pure rendering
 -- for that one new card: does not itself touch earlier stack entries.
-function FloatingDictionary:renderCascadeFrame(open_forward)
+function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 	if open_forward == nil then
 		open_forward = false
 	end
@@ -820,7 +861,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		-- "Dictionary" -- also while the cascade breadcrumb is showing
 		-- (the popup draws the breadcrumb above it), so the buttons never
 		-- fall back to the bottom section.
-		local kindle_tabs_shown = kindle_style
+		local kindle_tabs_shown = kindle_style and not preview_payload.minimal
 		local kindle_tabs = nil
 		if kindle_tabs_shown then
 			local dict_tab = {
@@ -872,7 +913,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			end
 		end
 
-		local visible_actions = self:getVisibleActions()
+		local visible_actions = preview_payload.minimal and {} or self:getVisibleActions()
 		local needs_nearby = false
 		for _, action in ipairs(visible_actions) do
 			if action.kind == "word_prev" or action.kind == "word_next" then
@@ -1001,6 +1042,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			minimal = preview_payload.minimal,
 			header_word = preview_payload.header_word,
 			header_counter = preview_payload.header_counter,
 			header_pron = preview_payload.header_pron,
@@ -1064,7 +1106,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 
 		table.insert(self.popup_stack, popup)
 		self.current_popup = popup
-		if is_new_card then
+		if is_new_card and animate ~= false then
 			-- Brand new card for this cascade frame: left-to-right when it's
 			-- a fresh cascade step (root lookup or selecting a word), or
 			-- right-to-left when it's re-rendered after going back via the
@@ -1072,7 +1114,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			FloatingDictAnim.animateShow(popup, open_forward)
 		else
 			-- Same cascade level being redrawn in place (paging results,
-			-- font size change, etc.): no transition, just show.
+			-- font size change, etc.), or restoring after a full-screen
+			-- modal: no transition, just show.
 			UIManager:show(popup)
 		end
 
@@ -1243,6 +1286,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			button_icon_size = preview_payload.button_icon_size,
 			button_row_height = preview_payload.button_row_height,
 			style_id = preview_payload.style_id,
+			minimal = preview_payload.minimal,
 			header_word = preview_payload.header_word,
 			header_counter = preview_payload.header_counter,
 			header_pron = preview_payload.header_pron,

@@ -52,7 +52,11 @@ function M.attach(FloatingDictionary)
 -- Popup style now governs Kindle layout (Dictionary-first tab row) and
 -- visibility continues to be driven solely by "Buttons shown in preview".
 function FloatingDictionary:genAppearanceMenu()
+	local is_minimal = function()
+		return not self:isMinimalModeEnabled()
+	end
 	local items = {
+		-- Section 1: Identity & style (rows 1-4, fixed on page 1)
 		{
 			text_func = function()
 				for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
@@ -65,7 +69,6 @@ function FloatingDictionary:genAppearanceMenu()
 			sub_item_table_func = function()
 				return self:genLanguageMenu()
 			end,
-			separator = true,
 		},
 		{
 			text_func = function()
@@ -92,18 +95,23 @@ function FloatingDictionary:genAppearanceMenu()
 				return self:genPopupStyleMenu()
 			end,
 		},
-	}
-
-	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
-		table.insert(items, {
-			text = _("Kindle options"),
-			sub_item_table_func = function()
-				return self:genKindleOptionsMenu()
+		{
+			text = _("Minimal mode"),
+			help_text = _("Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."),
+			checked_func = function()
+				return self:isMinimalModeEnabled()
 			end,
-		})
-	end
-
-	local remaining = {
+			keep_menu_open = true,
+			separator = true,
+			callback = function(touchmenu_instance)
+				self:setMinimalModeEnabled(not self:isMinimalModeEnabled())
+				if touchmenu_instance then
+					touchmenu_instance.item_table = self:genAppearanceMenu()
+					touchmenu_instance:updateItems()
+				end
+			end,
+		},
+		-- Section 2: Card layout & typography (rows 5-7, fixed on page 1)
 		{
 			text_func = function()
 				local label = self:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
@@ -132,7 +140,6 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 				},
 			},
-			separator = true,
 		},
 		{
 			text_func = function()
@@ -144,32 +151,17 @@ function FloatingDictionary:genAppearanceMenu()
 				self:showCardHeightDialog(touchmenu_instance)
 			end,
 		},
-	}
-
-	if self:getCardHeightRatio() >= C.CARD_FULLSCREEN_CLOSE_RATIO then
-		table.insert(remaining, {
-			text_func = function()
-				local icon_path = self:getActionCustomIcon(C.ACTION_CLOSE)
-				local current = icon_path and icon_path:match("([^/]+)$") or _("default (×)")
-				return T(_("Close button icon: %1"), current)
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self:showActionCustomIconPicker(C.ACTION_CLOSE, touchmenu_instance, self.genAppearanceMenu)
-			end,
-		})
-	end
-
-	local tail = {
 		{
 			text_func = function()
 				return T(_("Popup font size: %1"), self:getPopupFontSize())
 			end,
 			keep_menu_open = true,
+			separator = true,
 			callback = function(touchmenu_instance)
 				self:showPopupFontSizeDialog(touchmenu_instance)
 			end,
 		},
+		-- Section 3: Visual borders & transitions (rows 8-10)
 		{
 			text_func = function()
 				return T(_("Popup border thickness: %1"), self:getPopupBorderThickness())
@@ -188,22 +180,6 @@ function FloatingDictionary:genAppearanceMenu()
 			callback = function(touchmenu_instance)
 				self:showPopupBorderDarknessDialog(touchmenu_instance)
 			end,
-			separator = true,
-		},
-		{
-			-- Absorbs KOReader's own "Highlights" menu (style, color,
-			-- gray opacity, line height, note marker, "apply to all",
-			-- and the PDF write-in toggle) so it lives inside Floating
-			-- Dictionary instead of appearing as its own top-level menu.
-			-- self.native_highlight_sub_items (captured elsewhere, see
-			-- genMergedHighlightStylesMenu below) holds the actual
-			-- sub_item_table that ReaderHighlight:addToMainMenu() built,
-			-- so this still works correctly regardless of where in this
-			-- plugin's own menu the entry itself lives.
-			text = _("Highlight styles"),
-			sub_item_table_func = function()
-				return self:genMergedHighlightStylesMenu()
-			end,
 		},
 		{
 			text = _("Enable card transition animations"),
@@ -216,12 +192,91 @@ function FloatingDictionary:genAppearanceMenu()
 		},
 	}
 
-	for _, item in ipairs(remaining) do
-		table.insert(items, item)
+	-- Section 4: Conditional options (always at the end, never pushing page 1)
+	local has_close_icon = self:getCardHeightRatio() >= C.CARD_FULLSCREEN_CLOSE_RATIO
+	local is_kindle = self:getPopupStyle() == C.POPUP_STYLE_KINDLE
+	if has_close_icon or is_kindle then
+		items[#items].separator = true
 	end
-	for _, item in ipairs(tail) do
-		table.insert(items, item)
+
+	if has_close_icon then
+		table.insert(items, {
+			text_func = function()
+				local icon_path = self:getActionCustomIcon(C.ACTION_CLOSE)
+				local current = icon_path and icon_path:match("([^/]+)$") or _("default (×)")
+				return T(_("Close button icon: %1"), current)
+			end,
+			enabled_func = is_minimal,
+			keep_menu_open = true,
+			separator = is_kindle or nil,
+			callback = function(touchmenu_instance)
+				self:showActionCustomIconPicker(C.ACTION_CLOSE, touchmenu_instance, self.genAppearanceMenu)
+			end,
+		})
 	end
+
+	if is_kindle then
+		local kindle_items = {
+			{
+				text = _("Kindle layout"),
+				enabled = false,
+			},
+			{
+				text = _("Use icons for Kindle tabs"),
+				help_text = _("Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."),
+				checked_func = function()
+					return self:isKindleTabIconsEnabled()
+				end,
+				enabled_func = is_minimal,
+				keep_menu_open = true,
+				callback = function(touchmenu_instance)
+					self:setKindleTabIconsEnabled(not self:isKindleTabIconsEnabled())
+					if touchmenu_instance then
+						touchmenu_instance.item_table = self:genAppearanceMenu()
+						touchmenu_instance:updateItems()
+					end
+				end,
+			},
+			{
+				text_func = function()
+					local icon_path = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
+					local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
+					return T(_("Dictionary tab icon: %1"), current)
+				end,
+				enabled_func = function()
+					return not self:isMinimalModeEnabled() and self:isKindleTabIconsEnabled()
+				end,
+				keep_menu_open = true,
+				callback = function(touchmenu_instance)
+					self:showActionCustomIconPicker(C.ACTION_KINDLE_DICTIONARY, touchmenu_instance, self.genAppearanceMenu)
+				end,
+			},
+			{
+				text_func = function()
+					return T(_("Top bar height: %1"), self:getKindleTopBarHeight())
+				end,
+				enabled_func = is_minimal,
+				keep_menu_open = true,
+				callback = function(touchmenu_instance)
+					self:showKindleTopBarHeightDialog(touchmenu_instance)
+				end,
+			},
+			{
+				text_func = function()
+					return T(_("Bottom bar height: %1"), self:getKindleBottomBarHeight())
+				end,
+				enabled_func = is_minimal,
+				keep_menu_open = true,
+				callback = function(touchmenu_instance)
+					self:showKindleBottomBarHeightDialog(touchmenu_instance)
+				end,
+			},
+		}
+		for _, item in ipairs(kindle_items) do
+			table.insert(items, item)
+		end
+	end
+
 	return items
 end
 
@@ -250,21 +305,17 @@ function FloatingDictionary:genDictionaryMenu()
 	}
 end
 
--- Context menu: the small action menu shown on text selection -- which
--- buttons it offers, which of those show in the floating preview footer,
--- and whether other installed dictionary plugins may also add their own
--- buttons there.
+-- Selection & Small menu: controls scoped to text selection (independent from
+-- the dictionary popup card's own Buttons & Icons menu).
 function FloatingDictionary:genContextMenuSettingsMenu()
 	return {
 		{
-			text = _("Buttons shown in preview"),
-			sub_item_table_func = function()
-				self._ext_actions = nil
-				return self:genVisibleActionsMenu()
+			text_func = function()
+				if self:getCardHeightRatio() >= C.SMALL_MENU_MAX_CARD_RATIO then
+					return _("Enable small menu (card <60% height)")
+				end
+				return _("Enable small menu")
 			end,
-		},
-		{
-			text = _("Enable small menu"),
 			enabled_func = function()
 				return self:getCardHeightRatio() < C.SMALL_MENU_MAX_CARD_RATIO
 			end,
@@ -274,20 +325,12 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 			callback = function()
 				self:setSmallMenuEnabled(not self:isSmallMenuEnabled())
 			end,
-			help_text = _("Show the small Highlight / Add Note / Save for review menu next to a selection. This is independent from the floating dictionary card above: you can turn either one off on its own."),
+			help_text = _("Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."),
 		},
 		{
-			text = _("Small menu buttons"),
+			text = _("Small menu buttons (text only)"),
 			sub_item_table_func = function()
 				return self:genSmallMenuButtonsMenu()
-			end,
-			separator = true,
-		},
-		{
-			text = _("Other plugins"),
-			sub_item_table_func = function()
-				self._ext_actions = nil
-				return self:genOtherPluginsMenu()
 			end,
 			separator = true,
 		},
@@ -391,51 +434,6 @@ function FloatingDictionary:setKindleBottomBarHeight(height)
 	) + 0.5)
 	G_reader_settings:saveSetting(C.SETTING_KINDLE_BOTTOM_BAR_HEIGHT, height)
 	return height
-end
-
-function FloatingDictionary:genKindleOptionsMenu()
-	return {
-		{
-			text = _("Use icons for Kindle tabs"),
-			help_text = _("Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."),
-			checked_func = function()
-				return self:isKindleTabIconsEnabled()
-			end,
-			callback = function()
-				self:setKindleTabIconsEnabled(not self:isKindleTabIconsEnabled())
-			end,
-		},
-		{
-			text_func = function()
-				local icon_path = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
-				local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
-				return T(_("Dictionary tab icon: %1"), current)
-			end,
-			keep_menu_open = true,
-			separator = true,
-			callback = function(touchmenu_instance)
-				self:showActionCustomIconPicker(C.ACTION_KINDLE_DICTIONARY, touchmenu_instance, self.genKindleOptionsMenu)
-			end,
-		},
-		{
-			text_func = function()
-				return T(_("Top bar height: %1"), self:getKindleTopBarHeight())
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self:showKindleTopBarHeightDialog(touchmenu_instance)
-			end,
-		},
-		{
-			text_func = function()
-				return T(_("Bottom bar height: %1"), self:getKindleBottomBarHeight())
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self:showKindleBottomBarHeightDialog(touchmenu_instance)
-			end,
-		},
-	}
 end
 
 function FloatingDictionary:showKindleTopBarHeightDialog(touchmenu_instance)
@@ -625,6 +623,16 @@ function FloatingDictionary:setPopupStyle(style_id)
 	G_reader_settings:saveSetting(C.SETTING_POPUP_STYLE, style_id)
 end
 
+-- Minimal mode (off by default): works on top of whichever popup style is
+-- selected, leaving only the word and its definition on the card.
+function FloatingDictionary:isMinimalModeEnabled()
+	return G_reader_settings:isTrue(C.SETTING_MINIMAL_MODE)
+end
+
+function FloatingDictionary:setMinimalModeEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_MINIMAL_MODE, enabled and true or false)
+end
+
 -- Radio-button submenu listing the available popup presentation styles.
 -- Selecting one immediately persists it and every render path re-reads
 -- getPopupStyle() live (via buildPreviewPayload), so the effect is applied
@@ -644,7 +652,7 @@ function FloatingDictionary:genPopupStyleMenu()
 			callback = function(touchmenu_instance)
 				self:setPopupStyle(style.id)
 				-- Refresh the parent Appearance menu in TouchMenu's stack so
-				-- "Kindle options" appears/disappears immediately on going back.
+				-- inline Kindle options appear/disappear immediately on going back.
 				local stack = touchmenu_instance and touchmenu_instance.item_table_stack
 				if type(stack) == "table" and #stack > 0 then
 					local parent = stack[#stack]

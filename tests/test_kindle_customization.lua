@@ -186,16 +186,25 @@ do
 
     local default_prev = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
     local default_next = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
-    T.check(default_prev.text == "P" and default_next.text == "N",
-        "P and N default to single-letter initials before custom icon is set")
+    T.check(default_prev.icon_file ~= nil and default_prev.icon_file:find("Arrow Left.svg", 1, true) ~= nil,
+        "Previous result defaults to bundled Editorial Line SVG icon")
+    T.check(default_next.icon_file ~= nil and default_next.icon_file:find("Arrow Right.svg", 1, true) ~= nil,
+        "Next result defaults to bundled Editorial Line SVG icon")
 
-    plugin:setActionCustomIcon(C.ACTION_NAV_PREV, "FLECHA IZQUIERDA.svg")
-    plugin:setActionCustomIcon(C.ACTION_NAV_NEXT, "FLECHA DERECHA.svg")
+    plugin:setButtonDisplay(C.BUTTON_DISPLAY_TEXT)
+    local text_prev = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
+    local text_next = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
+    T.check(text_prev.text == "P" and text_next.text == "N",
+        "P and N show single-letter initials in Text button display mode")
+    plugin:setButtonDisplay(C.BUTTON_DISPLAY_ICONS)
+
+    plugin:setActionCustomIcon(C.ACTION_NAV_PREV, "Arrow Left.svg")
+    plugin:setActionCustomIcon(C.ACTION_NAV_NEXT, "Arrow Right.svg")
     local custom_prev = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
     local custom_next = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
-    T.check(custom_prev.icon_file ~= nil and custom_prev.icon_file:find("FLECHA IZQUIERDA.svg", 1, true) ~= nil,
+    T.check(custom_prev.icon_file ~= nil and custom_prev.icon_file:find("Arrow Left.svg", 1, true) ~= nil,
         "Previous result resolves assigned custom SVG icon")
-    T.check(custom_next.icon_file ~= nil and custom_next.icon_file:find("FLECHA DERECHA.svg", 1, true) ~= nil,
+    T.check(custom_next.icon_file ~= nil and custom_next.icon_file:find("Arrow Right.svg", 1, true) ~= nil,
         "Next result resolves assigned custom SVG icon")
 end
 
@@ -226,6 +235,9 @@ do
     local dict_action = plugin:getActionById(C.ACTION_KINDLE_DICTIONARY)
     T.check(dict_action ~= nil and dict_action.id == C.ACTION_KINDLE_DICTIONARY,
         "ACTION_KINDLE_DICTIONARY resolves via getActionById")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_KINDLE_DICTIONARY] == nil
+        and plugin:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY) == nil,
+        "Dictionary tab stays text by default (no bundled icon)")
     local leaked = false
     for _, a in ipairs(plugin:getVisibleActions()) do
         if a.id == C.ACTION_KINDLE_DICTIONARY then
@@ -233,28 +245,83 @@ do
         end
     end
     T.check(not leaked, "ACTION_KINDLE_DICTIONARY never leaks into footer visible actions")
+    T.check(plugin.genKindleOptionsMenu == nil, "genKindleOptionsMenu submenu removed")
 
-    local kindle_menu = plugin:genKindleOptionsMenu()
-    T.check(#kindle_menu == 4, "genKindleOptionsMenu exposes all 4 Kindle customization rows")
-
-    -- Kindle options entry appears in Appearance ONLY when Kindle style is active
-    local function hasKindleOptionsEntry(menu_items)
-        for _, item in ipairs(menu_items) do
-            if item.text == "Kindle options" then
-                return true
+    -- Kindle options render inline in Appearance ONLY when Kindle style is active
+    local function findAppearanceRow(menu_items, needle)
+        for idx, item in ipairs(menu_items) do
+            local txt = item.text or (item.text_func and item.text_func()) or ""
+            if txt:find(needle, 1, true) then
+                return item, idx
             end
         end
-        return false
+        return nil, nil
     end
+
     plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
-    T.check(not hasKindleOptionsEntry(plugin:genAppearanceMenu()),
-        "Kindle options is hidden in Appearance when Classic style is active")
+    local classic_menu = plugin:genAppearanceMenu()
+    T.check(findAppearanceRow(classic_menu, "Use icons for Kindle tabs") == nil
+        and findAppearanceRow(classic_menu, "Dictionary tab icon") == nil
+        and findAppearanceRow(classic_menu, "Top bar height") == nil
+        and findAppearanceRow(classic_menu, "Bottom bar height") == nil
+        and findAppearanceRow(classic_menu, "Kindle options") == nil,
+        "No Kindle rows appear in Appearance when Classic style is active")
+
     plugin:setPopupStyle(C.POPUP_STYLE_KOBO)
-    T.check(not hasKindleOptionsEntry(plugin:genAppearanceMenu()),
-        "Kindle options is hidden in Appearance when Kobo style is active")
-    plugin:setPopupStyle(C.POPUP_STYLE_KINDLE)
-    T.check(hasKindleOptionsEntry(plugin:genAppearanceMenu()),
-        "Kindle options is visible in Appearance when Kindle style is active")
+    T.check(findAppearanceRow(plugin:genAppearanceMenu(), "Use icons for Kindle tabs") == nil,
+        "No Kindle rows appear in Appearance when Kobo style is active")
+
+    -- Switching Popup style updates Appearance in TouchMenu item_table_stack live
+    local fake_touchmenu = {
+        item_table_stack = { { title = "Appearance" } },
+    }
+    for _, style_item in ipairs(plugin:genPopupStyleMenu()) do
+        if style_item.text == "Kindle" then
+            style_item.callback(fake_touchmenu)
+        end
+    end
+    local live_menu = fake_touchmenu.item_table_stack[1]
+    local header_row, header_idx = findAppearanceRow(live_menu, "Kindle layout")
+    local toggle_row, toggle_idx = findAppearanceRow(live_menu, "Use icons for Kindle tabs")
+    local dict_row, dict_idx = findAppearanceRow(live_menu, "Dictionary tab icon")
+    local top_row, top_idx = findAppearanceRow(live_menu, "Top bar height")
+    local bottom_row, bottom_idx = findAppearanceRow(live_menu, "Bottom bar height")
+    local _, pos_idx = findAppearanceRow(live_menu, "Popup position")
+    local _, card_idx = findAppearanceRow(live_menu, "Card height")
+    local _, font_idx = findAppearanceRow(live_menu, "Popup font size")
+    local _, thick_idx = findAppearanceRow(live_menu, "Popup border thickness")
+    local _, dark_idx = findAppearanceRow(live_menu, "Popup border darkness")
+    local _, anim_idx = findAppearanceRow(live_menu, "Enable card transition animations")
+    T.check(findAppearanceRow(live_menu, "Kindle options") == nil,
+        "No nested Kindle options submenu in Appearance")
+    T.check(pos_idx == 5 and card_idx == 6 and font_idx == 7
+        and thick_idx == 8 and dark_idx == 9 and anim_idx == 10,
+        "Appearance keeps fixed page-1 rows 5-10 across styles")
+    T.check(not live_menu[pos_idx].separator and live_menu[4].separator and live_menu[font_idx].separator
+        and live_menu[anim_idx].separator,
+        "Appearance separates sections 1, 2, 3, and conditional section 4 cleanly")
+    T.check(header_row and header_row.enabled == false
+        and header_idx > anim_idx
+        and toggle_row and dict_row and top_row and bottom_row
+        and toggle_idx == header_idx + 1 and dict_idx == toggle_idx + 1
+        and top_idx == dict_idx + 1 and bottom_idx == top_idx + 1,
+        "Kindle layout section appends non-clickable header + 4 rows after section 3 via item_table_stack")
+
+    -- Dictionary tab icon is disabled while Use icons for Kindle tabs is off
+    plugin:setKindleTabIconsEnabled(false)
+    T.check(dict_row.enabled_func() == false,
+        "Dictionary tab icon disabled when Use icons for Kindle tabs is OFF")
+    T.check(toggle_row.keep_menu_open == true,
+        "Use icons for Kindle tabs keeps menu open for live refresh")
+    local tm_updates = 0
+    local tm_mock = { updateItems = function() tm_updates = tm_updates + 1 end }
+    toggle_row.callback(tm_mock)
+    T.check(plugin:isKindleTabIconsEnabled() == true and tm_updates == 1 and tm_mock.item_table ~= nil,
+        "Use icons for Kindle tabs rebuilds menu and calls updateItems")
+    T.check(dict_row.enabled_func() == true,
+        "Dictionary tab icon enabled when Use icons for Kindle tabs is ON")
+    T.check(dict_row.text_func():find("none, using text", 1, true) ~= nil,
+        "Dictionary tab icon shows 'none, using text' by default")
 
     shown_widgets = {}
     plugin:showKindleTopBarHeightDialog(nil)
@@ -290,8 +357,8 @@ do
         kindle_top_bar_height = 52,
         _kindle_tab_icon_size = 24,
         kindle_tabs = {
-            { label = "Dictionary", icon_file = "/icons/LUPA.svg", active = true },
-            { label = "Highlight", icon_file = "/icons/RESALTADOR.svg", active = false, callback = function() clicked = "h" end },
+            { label = "Dictionary", icon_file = "/icons/Search.svg", active = true },
+            { label = "Highlight", icon_file = "/icons/Highlight.svg", active = false, callback = function() clicked = "h" end },
             { label = "Translate", active = false, callback = function() clicked = "t" end },
         },
     }, { __index = Popup })
@@ -301,8 +368,8 @@ do
         "makeKindleTabsRow builds 2 IconWidgets and keeps text fallback for tab without icon")
     T.check(created_icon_widgets[1].dim == false and created_icon_widgets[2].dim == true,
         "active icon tab is full black (dim=false) and inactive icon tab is dimmed (dim=true)")
-    T.check(created_icon_widgets[1].file == "/icons/LUPA.svg"
-        and created_icon_widgets[2].file == "/icons/RESALTADOR.svg",
+    T.check(created_icon_widgets[1].file == "/icons/Search.svg"
+        and created_icon_widgets[2].file == "/icons/Highlight.svg",
         "makeKindleTabsRow passes exact icon_file paths to IconWidget")
     -- Trigger inactive icon tab callback through row structure
     row[3]:onTapBreadcrumbIcon()

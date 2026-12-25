@@ -330,8 +330,10 @@ local ok_all, run_err = pcall(function()
     T.check(found_star_preview ~= nil and found_moon_preview ~= nil,
         "picker renders previews for .svg and .png icons in hidden folder")
     T.check(default_reset_chip ~= nil, "picker shows Default reset chip when viewing custom folder")
-    T.check(plugin:getCustomIconsDirOverride() == hidden_icons_dir,
-        "chosen folder is persisted as custom icons dir")
+    T.check(plugin:getLastBrowsedIconsDir() == hidden_icons_dir,
+        "chosen folder is persisted as last browsed picker dir")
+    T.check(plugin:getCustomIconsDirOverride() == nil,
+        "browsing in single-button picker does not mutate global Custom folder pack")
 
     -- Select Moon.PNG from hidden folder
     found_moon_preview.callback()
@@ -359,8 +361,10 @@ local ok_all, run_err = pcall(function()
             saw_search_preview = true
         end
     end
-    T.check(saw_search_preview and plugin:getCustomIconsDirOverride() == nil,
-        "tapping Default switches back to plugin icons folder and clears override")
+    T.check(saw_search_preview and plugin:getLastBrowsedIconsDir() == nil,
+        "tapping Default switches back to plugin icons folder and clears last browsed dir")
+    T.check(plugin:getCustomIconsDirOverride() == nil,
+        "tapping Default in single-button picker leaves global Custom folder pack untouched")
     T.check(plugin:getActionCustomIcon(C.ACTION_HIGHLIGHT) == hidden_icons_dir .. "/Moon.PNG",
         "switching folder back to Default preserves already-selected external icon")
 
@@ -380,8 +384,10 @@ local ok_all, run_err = pcall(function()
     package.loaded["ui/uimanager"]:close(last_pathchooser)
     T.check(plugin:getActionCustomIcon(C.ACTION_TRANSLATE) == hidden_icons_dir .. "/star.svg",
         "picking an icon file directly in PathChooser saves it immediately")
-    T.check(plugin:getCustomIconsDirOverride() == hidden_icons_dir,
-        "picking an icon file directly also remembers its parent folder")
+    T.check(plugin:getLastBrowsedIconsDir() == hidden_icons_dir,
+        "picking an icon file directly remembers its parent folder in last browsed dir")
+    T.check(plugin:getCustomIconsDirOverride() == nil,
+        "picking an icon file directly does not mutate global Custom folder pack")
 
     -- 7c. Multi-token plain substring filtering (handles large icon packs and pattern chars)
     local sample_pack = { "A+.svg", "arrow-left.svg", "arrow-right.svg", "book-open.svg", "left_arrow_2.svg" }
@@ -401,7 +407,7 @@ local ok_all, run_err = pcall(function()
         writeStubFile(string.format("%s/icon-%02d.svg", pack_dir, i))
     end
     writeStubFile(pack_dir .. "/translate-badge.svg")
-    plugin:setCustomIconsDirOverride(pack_dir)
+    plugin:setLastBrowsedIconsDir(pack_dir)
 
     created_chips = {}
     plugin:showActionCustomIconPicker(C.ACTION_VOCABULARY, fake_touchmenu)

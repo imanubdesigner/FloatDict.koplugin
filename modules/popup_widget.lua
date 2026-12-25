@@ -132,6 +132,9 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                -- POPUP_STYLE_DEFAULT. Only ever affects layout constants
 	                -- and header CSS (see getPopupStyleLayout/
 	                -- getPopupStyleHeaderCss) -- never plugin logic or data.
+	minimal = false, -- true to show only the word and its definition: drops
+	                -- every button, tab, title and breadcrumb, whatever the
+	                -- style (see FloatingDictionary:isMinimalModeEnabled).
 	header_word = nil, -- Kobo Compact: native headword text rendered beside buttons
 	header_counter = nil, -- Kobo Compact: optional " · n/m" counter beside headword
 	header_pron = nil, -- Kobo Compact: optional pronunciation text beside headword
@@ -154,6 +157,13 @@ function FloatingDictionaryPopup:init()
 	-- valid a reference as dict_self.dialog is for the normal popup -- fixes
 	-- this at the source, for every construction site, current and future.
 	self.dialog = self.dialog or self
+
+	if self.minimal then
+		self.actions = nil
+		self.kindle_tabs = nil
+		self.breadcrumb_labels = nil
+		self.custom_title = nil
+	end
 
 	-- Resolve this popup's presentation style once, up front: every layout
 	-- constant below reads from this table instead of a fixed module-level
@@ -192,6 +202,9 @@ function FloatingDictionaryPopup:init()
 		and math.max(edge_margin, C.CARD_FULLSCREEN_TOP_CLEARANCE)
 		or edge_margin
 	local bottom_margin = edge_margin
+	-- Minimal mode keeps the tall card's top clearance above, but not its
+	-- Close button: tapping outside, swiping or Back still dismiss it.
+	local has_close_button = show_close_button and not self.minimal
 	local max_available_height = math.max(1, screen_height - top_margin - bottom_margin)
 	local max_popup_height = math.min(
 		math.max(1, math.floor(screen_height * height_ratio) - bottom_margin),
@@ -272,10 +285,10 @@ function FloatingDictionaryPopup:init()
 	local top_close_btn = nil
 	local top_close_w = 0
 	local top_close_h = 0
-	local defer_kindle_close = show_close_button
+	local defer_kindle_close = has_close_button
 		and has_kindle_tabs and not has_breadcrumb
 		and self.style_id == C.POPUP_STYLE_KINDLE
-	if show_close_button and (has_top_bar or not buttons_in_header) then
+	if has_close_button and (has_top_bar or not buttons_in_header) then
 		if defer_kindle_close then
 			local base_close_icon = self._kindle_tab_icon_size or self.button_icon_size or C.KOREADER_ICON_SIZE
 			local close_icon_size = math.min(base_close_icon, Screen:scaleBySize(24))
@@ -320,7 +333,7 @@ function FloatingDictionaryPopup:init()
 	end
 
 	if buttons_in_header then
-		local header_widget = self:makeHeaderWithButtons(content_width, show_close_button and not has_top_bar)
+		local header_widget = self:makeHeaderWithButtons(content_width, has_close_button and not has_top_bar)
 		local header_h = self:getWidgetHeight(header_widget, self.button_row_height or C.BUTTON_HEIGHT)
 		local sep_top = layout.header_separator_gap_top or Screen:scaleBySize(4)
 		local sep_h = layout.button_row_separator_width
@@ -444,7 +457,8 @@ function FloatingDictionaryPopup:init()
 	local body_sep_h = layout.button_row_separator_width
 	local body_sep_color = layout.body_separator_color
 	local kindle_end_line_h = 0
-	if layout.top_border_only or buttons_in_header then
+	if layout.top_border_only or buttons_in_header or self.minimal then
+		-- Minimal mode: no footer buttons, so nothing to separate.
 		-- Kindle: the gray hairline above the footer is not drawn at all.
 		-- Kobo Compact: buttons live in the header, so there is no footer bar.
 		body_sep_h = 0
@@ -1687,6 +1701,7 @@ function FloatingDictionaryPopup:onActionButton(action_index)
 		-- the selected word with no dictionary popup to show for it.
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
+			self._closed_by_action = true
 			UIManager:close(self)
 			if entry.callback then
 				entry.callback()
@@ -1702,6 +1717,7 @@ function FloatingDictionaryPopup:onActionButton(action_index)
 		return true
 	end
 
+	self._closed_by_action = true
 	UIManager:close(self)
 	if entry.callback then
 		return entry.callback()
@@ -1717,6 +1733,7 @@ function FloatingDictionaryPopup:onHoldActionButton(action_index)
 	if entry.keep_open then
 		return entry.hold_callback()
 	end
+	self._closed_by_action = true
 	UIManager:close(self)
 	return entry.hold_callback()
 end

@@ -102,11 +102,27 @@ Constants.SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
 Constants.SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
 -- Per-action custom SVG/PNG icon, chosen from floatingdictionary-images/ or
 -- any user-selected folder. When set for an action, it takes priority over
--- that action's custom text label (see getActionIconSpec/getActionCustomIcon);
--- when the referenced file is missing (e.g. deleted after being selected),
--- the button falls back to the text label, then to the default initial letter,
--- exactly as if no icon had ever been chosen.
+-- the bundled default icon and that action's custom text label (see
+-- getActionIconSpec/getActionCustomIcon); DEFAULT_ICON_NONE_SENTINEL forces
+-- text for that button even while Button display is set to "icons".
 Constants.SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
+Constants.DEFAULT_ICON_NONE_SENTINEL = "__none__"
+Constants.DEFAULT_ICON_USE_BUNDLE_SENTINEL = "__icon__"
+-- Global button display mode ("icons" | "text" | "mixed") and default icon
+-- family ("line" | "duotone") for bundled SVGs in floatingdictionary-images/.
+-- SETTING_BUTTON_DISPLAY_BASE remembers whether un-overridden buttons default
+-- to "icons" or "text" while in "mixed" mode.
+Constants.SETTING_BUTTON_DISPLAY = "floatingdictionary_button_display"
+Constants.SETTING_BUTTON_DISPLAY_BASE = "floatingdictionary_button_display_base"
+Constants.BUTTON_DISPLAY_ICONS = "icons"
+Constants.BUTTON_DISPLAY_TEXT = "text"
+Constants.BUTTON_DISPLAY_MIXED = "mixed"
+Constants.BUTTON_DISPLAY_DEFAULT = Constants.BUTTON_DISPLAY_ICONS
+Constants.SETTING_ICON_SET = "floatingdictionary_icon_set"
+Constants.ICON_SET_LINE = "line"
+Constants.ICON_SET_DUOTONE = "duotone"
+Constants.ICON_SET_CUSTOM = "custom"
+Constants.ICON_SET_DEFAULT = Constants.ICON_SET_LINE
 -- Optional user-chosen directory for browsing/previewing custom button icons
 -- (persisted so picking icons across multiple buttons stays in that folder).
 Constants.SETTING_CUSTOM_ICONS_DIR = "floatingdictionary_custom_icons_dir"
@@ -168,6 +184,9 @@ Constants.POPUP_STYLE_KOBO_COMPACT = "kobo_compact"
 -- (italic, flush left, hairline rule above it).
 Constants.POPUP_STYLE_KINDLE = "kindle"
 Constants.POPUP_STYLE_DEFAULT = Constants.POPUP_STYLE_CLASSIC
+
+-- Minimal mode: any popup style, reduced to just the word and its definition.
+Constants.SETTING_MINIMAL_MODE = "floatingdictionary_minimal_mode"
 
 -- Kindle style customization settings ----------------------------------------
 Constants.SETTING_KINDLE_TAB_ICONS = "floatingdictionary_kindle_tab_icons"
@@ -252,12 +271,24 @@ Constants.SMALL_MENU_DEFAULT_BUTTONS = {
 	Constants.ACTION_VOCABULARY,
 }
 
-Constants.PLUGIN_ICON_EXTENSIONS = { ".svg", ".png" }
-Constants.PLUGIN_ICON_CANDIDATES = {
-	[Constants.ACTION_HIGHLIGHT] = { "highlight", "floatingdictionary.highlight" },
-	[Constants.ACTION_WIKIPEDIA] = { "wikipedia", "floatingdictionary.wikipedia" },
-	[Constants.ACTION_VOCABULARY] = { "vocabulary", "floatingdictionary.vocabulary" },
-	[Constants.ACTION_TRANSLATE] = { "translate", "floatingdictionary.translate" },
+-- Default bundled icon basenames inside floatingdictionary-images/.
+-- Resolved to "<basename>.svg" (Editorial Line) or "<basename> (Duotone).svg"
+-- (Bold Duotone) according to SETTING_ICON_SET.
+Constants.DEFAULT_BUNDLE_ICONS = {
+	[Constants.ACTION_HIGHLIGHT] = "Highlight",
+	[Constants.ACTION_SEARCH_BOOK] = "Fulltext Search",
+	[Constants.ACTION_WIKIPEDIA] = "Wikipedia",
+	[Constants.ACTION_VOCABULARY] = "Bookmark",
+	[Constants.ACTION_TRANSLATE] = "Translate",
+	[Constants.ACTION_EDIT_WORD] = "Edit",
+	[Constants.ACTION_SEARCH_DICT] = "Dictionary",
+	[Constants.ACTION_LOOKUP_HISTORY] = "History",
+	[Constants.ACTION_OPEN_VOCAB] = "Vocabulary",
+	[Constants.ACTION_NAV_PREV] = "Arrow Left",
+	[Constants.ACTION_NAV_NEXT] = "Arrow Right",
+	[Constants.ACTION_WORD_PREV] = "Arrow Up",
+	[Constants.ACTION_WORD_NEXT] = "Arrow Down",
+	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = "Note",
 }
 
 -- Where a "Save for review" action stores the word: this plugin's own Word

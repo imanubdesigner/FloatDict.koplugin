@@ -37,6 +37,100 @@ local Screen = Device.screen
 
 local M = {}
 
+-- Exact 44 bundled SVG filenames shipped in v6.4.0/v6.4.1 mapped to their
+-- standardized English names in v6.5.0.
+local LEGACY_BUNDLE_ICON_ALIASES = {
+	["A.svg"] = "Font.svg",
+	["A (Duotone).svg"] = "Font (Duotone).svg",
+	["A+.svg"] = "Font Plus.svg",
+	["A+ (Duotone).svg"] = "Font Plus (Duotone).svg",
+	["AI.svg"] = "AI.svg",
+	["AI (Duotone).svg"] = "AI (Duotone).svg",
+	["ANKI.svg"] = "Anki.svg",
+	["ANKI (Duotone).svg"] = "Anki (Duotone).svg",
+	["CAJA.svg"] = "Box.svg",
+	["CAJA (Duotone).svg"] = "Box (Duotone).svg",
+	["DICCIONARIO.svg"] = "Dictionary.svg",
+	["DICCIONARIO (Duotone).svg"] = "Dictionary (Duotone).svg",
+	["FLECHA ABAJO.svg"] = "Arrow Down.svg",
+	["FLECHA ABAJO (Duotone).svg"] = "Arrow Down (Duotone).svg",
+	["FLECHA ARRIBA.svg"] = "Arrow Up.svg",
+	["FLECHA ARRIBA (Duotone).svg"] = "Arrow Up (Duotone).svg",
+	["FLECHA DERECHA.svg"] = "Arrow Right.svg",
+	["FLECHA DERECHA (Duotone).svg"] = "Arrow Right (Duotone).svg",
+	["FLECHA IZQUIERDA.svg"] = "Arrow Left.svg",
+	["FLECHA IZQUIERDA (Duotone).svg"] = "Arrow Left (Duotone).svg",
+	["FULLTEXT.svg"] = "Fulltext Search.svg",
+	["FULLTEXT (Duotone).svg"] = "Fulltext Search (Duotone).svg",
+	["HISTORIAL.svg"] = "History.svg",
+	["HISTORIAL (Duotone).svg"] = "History (Duotone).svg",
+	["LAPIZ.svg"] = "Edit.svg",
+	["LAPIZ (Duotone).svg"] = "Edit (Duotone).svg",
+	["LUPA.svg"] = "Search.svg",
+	["LUPA (Duotone).svg"] = "Search (Duotone).svg",
+	["MARCADOR.svg"] = "Bookmark.svg",
+	["MARCADOR (Duotone).svg"] = "Bookmark (Duotone).svg",
+	["NOTA.svg"] = "Note.svg",
+	["NOTA (Duotone).svg"] = "Note (Duotone).svg",
+	["RESALTADOR.svg"] = "Highlight.svg",
+	["RESALTADOR (Duotone).svg"] = "Highlight (Duotone).svg",
+	["TRADUCIR.svg"] = "Translate.svg",
+	["TRADUCIR (Duotone).svg"] = "Translate (Duotone).svg",
+	["TRADUCTOR.svg"] = "Translator.svg",
+	["TRADUCTOR (Duotone).svg"] = "Translator (Duotone).svg",
+	["VOCABULARIO.svg"] = "Vocabulary.svg",
+	["VOCABULARIO (Duotone).svg"] = "Vocabulary (Duotone).svg",
+	["WIKIPEDIA.svg"] = "Wikipedia.svg",
+	["WIKIPEDIA (Duotone).svg"] = "Wikipedia (Duotone).svg",
+	["XRAY.svg"] = "X-Ray.svg",
+	["XRAY (Duotone).svg"] = "X-Ray (Duotone).svg",
+}
+M.LEGACY_BUNDLE_ICON_ALIASES = LEGACY_BUNDLE_ICON_ALIASES
+
+-- Extracts the bare filename when `entry` is a bare name or sits directly
+-- inside floatingdictionary-images/. Returns nil for external user paths.
+local function extractBundledIconFilename(entry)
+	if type(entry) ~= "string" or entry == "" then
+		return nil, nil, nil
+	end
+	if not entry:find("[/\\]") then
+		return entry, "", nil
+	end
+	local dir_name = C.CUSTOM_ICONS_DIR_NAME
+	local marker = "/" .. dir_name .. "/"
+	local idx = entry:find(marker, 1, true)
+	local prefix, filename
+	if idx then
+		prefix = entry:sub(1, idx + #marker - 1)
+		filename = entry:sub(idx + #marker)
+	elseif entry:sub(1, #dir_name + 1) == dir_name .. "/" then
+		prefix = dir_name .. "/"
+		filename = entry:sub(#dir_name + 2)
+	else
+		return nil, nil, nil
+	end
+	if filename:find("[/\\]") then
+		return nil, nil, nil
+	end
+	return filename, prefix, prefix
+end
+
+local function resolveLegacyBundledIcon(entry, default_dir)
+	if not default_dir then
+		return nil, nil
+	end
+	local filename = extractBundledIconFilename(entry)
+	local new_name = filename and LEGACY_BUNDLE_ICON_ALIASES[filename] or nil
+	if not new_name then
+		return nil, nil
+	end
+	local candidate = default_dir .. "/" .. new_name
+	if U.fileExists(candidate) then
+		return candidate, new_name
+	end
+	return nil, nil
+end
+
 function M.attach(FloatingDictionary)
 
 function FloatingDictionary:getVisibleActionsSetting()
@@ -691,10 +785,36 @@ function FloatingDictionary:setCustomIconsDirOverride(dir)
 	else
 		G_reader_settings:saveSetting(C.SETTING_CUSTOM_ICONS_DIR, normalized)
 	end
+	self.plugin_icon_cache = {}
+	self._custom_folder_index = nil
 end
 
 function FloatingDictionary:getCustomIconsDir()
 	return self:getCustomIconsDirOverride() or self:getDefaultCustomIconsDir()
+end
+
+-- Separate browse memory for the single-button icon picker so navigating to a
+-- folder for one button never mutates the global Custom folder pack setting.
+function FloatingDictionary:getLastBrowsedIconsDir()
+	local saved = normalizeDirPath(G_reader_settings:readSetting("floatingdictionary_last_browsed_icons_dir"))
+	if not saved then
+		return nil
+	end
+	local attr = lfs.attributes(saved)
+	if not attr or attr.mode ~= "directory" then
+		return nil
+	end
+	return saved
+end
+
+function FloatingDictionary:setLastBrowsedIconsDir(dir)
+	local normalized = normalizeDirPath(dir)
+	local default_dir = self:getDefaultCustomIconsDir()
+	if not normalized or (default_dir and normalized == default_dir) then
+		G_reader_settings:saveSetting("floatingdictionary_last_browsed_icons_dir", nil)
+	else
+		G_reader_settings:saveSetting("floatingdictionary_last_browsed_icons_dir", normalized)
+	end
 end
 
 -- Scans `dir` (defaulting to the currently selected custom icons folder) for
@@ -778,6 +898,132 @@ function FloatingDictionary:filterCustomIconNames(icons, query)
 	return matched
 end
 
+-- Global button display mode ("icons" | "text" | "mixed") and bundled icon set
+-- ("line" | "duotone"). Default is "icons" + Editorial Line for all installs
+-- so buttons show icons instead of single letters out of the box; existing
+-- per-button custom icons remain intact.
+function FloatingDictionary:getButtonDisplay()
+	local saved = G_reader_settings:readSetting(C.SETTING_BUTTON_DISPLAY)
+	if saved == C.BUTTON_DISPLAY_TEXT
+		or saved == C.BUTTON_DISPLAY_ICONS
+		or saved == C.BUTTON_DISPLAY_MIXED then
+		return saved
+	end
+	return C.BUTTON_DISPLAY_DEFAULT
+end
+
+function FloatingDictionary:getButtonDisplayBase()
+	local saved = G_reader_settings:readSetting(C.SETTING_BUTTON_DISPLAY_BASE)
+	if saved == C.BUTTON_DISPLAY_TEXT or saved == C.BUTTON_DISPLAY_ICONS then
+		return saved
+	end
+	return C.BUTTON_DISPLAY_ICONS
+end
+
+function FloatingDictionary:setButtonDisplay(mode)
+	if mode ~= C.BUTTON_DISPLAY_TEXT
+		and mode ~= C.BUTTON_DISPLAY_ICONS
+		and mode ~= C.BUTTON_DISPLAY_MIXED then
+		mode = C.BUTTON_DISPLAY_DEFAULT
+	end
+	G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, mode)
+	if mode == C.BUTTON_DISPLAY_ICONS then
+		G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_ICONS)
+		-- Clear sentinel overrides so selecting global Icons really restores
+		-- bundled defaults everywhere, while keeping custom SVG/PNG choices.
+		local saved = self:getActionCustomIconsSetting()
+		local changed = false
+		for id, entry in pairs(saved) do
+			if entry == C.DEFAULT_ICON_NONE_SENTINEL or entry == C.DEFAULT_ICON_USE_BUNDLE_SENTINEL then
+				saved[id] = nil
+				changed = true
+			end
+		end
+		if changed then
+			G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+		end
+	elseif mode == C.BUTTON_DISPLAY_TEXT then
+		G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_TEXT)
+	end
+	self.plugin_icon_cache = {}
+	return mode
+end
+
+function FloatingDictionary:getIconSet()
+	local saved = G_reader_settings:readSetting(C.SETTING_ICON_SET)
+	if saved == C.ICON_SET_DUOTONE or saved == C.ICON_SET_LINE or saved == C.ICON_SET_CUSTOM then
+		return saved
+	end
+	return C.ICON_SET_DEFAULT
+end
+
+-- Adapts a bundled icon (bare filename or path inside floatingdictionary-images/)
+-- to the matching Editorial Line / Bold Duotone SVG on disk. Leaves external
+-- user folder paths, sentinels, and non-SVG files untouched.
+local function adaptBundledIconToSet(value, icon_set, default_dir)
+	if type(value) ~= "string"
+		or value == ""
+		or value == C.DEFAULT_ICON_NONE_SENTINEL
+		or value == C.DEFAULT_ICON_USE_BUNDLE_SENTINEL then
+		return value
+	end
+
+	local filename, prefix, check_dir = extractBundledIconFilename(value)
+	if not filename then
+		return value
+	end
+	if not check_dir then
+		if not default_dir then
+			return value
+		end
+		check_dir = default_dir .. "/"
+	end
+	filename = LEGACY_BUNDLE_ICON_ALIASES[filename] or filename
+
+	local stem, ext = filename:match("^(.*)(%.[sS][vV][gG])$")
+	if not stem then
+		return value
+	end
+
+	local base = stem:gsub(" %(Duotone%)$", "")
+	local target_name = icon_set == C.ICON_SET_DUOTONE
+		and (base .. " (Duotone)" .. ext)
+		or (base .. ext)
+	if target_name == filename then
+		return value
+	end
+
+	if U.fileExists(check_dir .. target_name) then
+		return prefix .. target_name
+	end
+	return value
+end
+
+function FloatingDictionary:setIconSet(icon_set)
+	if icon_set ~= C.ICON_SET_DUOTONE and icon_set ~= C.ICON_SET_LINE and icon_set ~= C.ICON_SET_CUSTOM then
+		icon_set = C.ICON_SET_DEFAULT
+	end
+	G_reader_settings:saveSetting(C.SETTING_ICON_SET, icon_set)
+	if icon_set == C.ICON_SET_LINE or icon_set == C.ICON_SET_DUOTONE then
+		local saved = self:getActionCustomIconsSetting()
+		local default_dir = self:getDefaultCustomIconsDir()
+		local changed = false
+		for id, entry in pairs(saved) do
+			local adapted = adaptBundledIconToSet(entry, icon_set, default_dir)
+			if adapted ~= entry then
+				saved[id] = adapted
+				changed = true
+			end
+		end
+		if changed then
+			G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+		end
+	end
+	self.plugin_icon_cache = {}
+	self._custom_folder_index = nil
+	return icon_set
+end
+
 function FloatingDictionary:getActionCustomIconsSetting()
 	local saved = G_reader_settings:readSetting(C.SETTING_ACTION_CUSTOM_ICONS)
 	if type(saved) ~= "table" then
@@ -786,24 +1032,43 @@ function FloatingDictionary:getActionCustomIconsSetting()
 	return saved
 end
 
+function FloatingDictionary:hasActionIconOverride(action_id)
+	local entry = self:getActionCustomIconsSetting()[action_id]
+	return type(entry) == "string" and entry ~= ""
+end
+
+function FloatingDictionary:isActionIconForcedText(action_id)
+	return self:getActionCustomIconsSetting()[action_id] == C.DEFAULT_ICON_NONE_SENTINEL
+end
+
+function FloatingDictionary:isActionIconForcedBundle(action_id)
+	return self:getActionCustomIconsSetting()[action_id] == C.DEFAULT_ICON_USE_BUNDLE_SENTINEL
+end
+
 -- Returns the full path to action_id's chosen icon file, or nil if none is
--- set *or* the previously chosen file no longer exists on disk. Supports both
--- bare filenames (resolved inside the plugin's default floatingdictionary-images/
--- folder, backwards-compatible with existing configs) and absolute paths from
--- user-chosen folders (including hidden /.*** directories). Deliberately does
--- not delete dangling entries so restored files start working again.
+-- set, a sentinel override (__none__/__icon__) is active, *or* the previously
+-- chosen file no longer exists on disk. Supports both bare filenames (resolved
+-- inside floatingdictionary-images/) and absolute paths from user-chosen
+-- folders (including hidden /.*** directories). Deliberately does not delete
+-- dangling entries so restored files start working again.
 function FloatingDictionary:getActionCustomIcon(action_id)
 	local saved = self:getActionCustomIconsSetting()
 	local entry = saved[action_id]
-	if type(entry) ~= "string" or entry == "" then
+	if type(entry) ~= "string"
+		or entry == ""
+		or entry == C.DEFAULT_ICON_NONE_SENTINEL
+		or entry == C.DEFAULT_ICON_USE_BUNDLE_SENTINEL then
 		return nil
 	end
 
+	local default_dir = self:getDefaultCustomIconsDir()
 	local fullpath
 	if isAbsolutePath(entry) then
 		fullpath = entry
+		if U.fileExists(fullpath) then
+			return fullpath
+		end
 	else
-		local default_dir = self:getDefaultCustomIconsDir()
 		if default_dir then
 			local candidate = default_dir .. "/" .. entry
 			if U.fileExists(candidate) then
@@ -815,13 +1080,17 @@ function FloatingDictionary:getActionCustomIcon(action_id)
 		if U.fileExists(entry) then
 			return entry
 		end
-		return nil
 	end
 
-	if not U.fileExists(fullpath) then
-		return nil
+	-- Silently migrate legacy v6.4.0/v6.4.1 bundled icon names to their new
+	-- English filenames while leaving external user folder paths untouched.
+	local migrated_path, new_name = resolveLegacyBundledIcon(entry, default_dir)
+	if migrated_path then
+		saved[action_id] = new_name
+		G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+		return migrated_path
 	end
-	return fullpath
+	return nil
 end
 
 -- Saves (or clears, when value is empty/nil) the chosen icon for action_id.
@@ -854,6 +1123,21 @@ function FloatingDictionary:setActionCustomIcon(action_id, value)
 		saved[action_id] = nil
 	end
 	G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+	-- Auto-switch to Mixed when a single button override contradicts the
+	-- active global display mode (e.g. forcing text in Icons mode, or picking
+	-- an icon while in Text mode).
+	if type(value) == "string" and value ~= "" then
+		local display = self:getButtonDisplay()
+		if value == C.DEFAULT_ICON_NONE_SENTINEL and display == C.BUTTON_DISPLAY_ICONS then
+			G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_ICONS)
+			G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, C.BUTTON_DISPLAY_MIXED)
+			self.plugin_icon_cache = {}
+		elseif value ~= C.DEFAULT_ICON_NONE_SENTINEL and display == C.BUTTON_DISPLAY_TEXT then
+			G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_TEXT)
+			G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, C.BUTTON_DISPLAY_MIXED)
+			self.plugin_icon_cache = {}
+		end
+	end
 end
 
 -- Opens KOReader's native PathChooser to pick an icons directory. Temporarily
@@ -977,53 +1261,155 @@ function FloatingDictionary:getVisibleActions()
 	return visible
 end
 
-function FloatingDictionary:getPluginIconFile(action_id)
-	self.plugin_icon_cache = self.plugin_icon_cache or {}
-	if self.plugin_icon_cache[action_id] ~= nil then
-		return self.plugin_icon_cache[action_id] or nil
-	end
-
-	local candidates = C.PLUGIN_ICON_CANDIDATES[action_id]
-	if not candidates or not self.path or self.path == "" then
-		self.plugin_icon_cache[action_id] = false
+local function getExternalBundleBasename(action_id, label)
+	if type(action_id) ~= "string" or action_id:sub(1, 4) ~= "ext:" then
 		return nil
 	end
+	local key = (action_id:sub(5) .. " " .. tostring(label or "")):lower()
+	-- Check "xray" before "assistant" so assistant_term_xray gets X-Ray.svg.
+	if key:find("xray", 1, true) then
+		return "X-Ray"
+	elseif key:find("assistant", 1, true) then
+		return "AI"
+	elseif key:find("anki", 1, true) then
+		return "Anki"
+	elseif key:find("wordreference", 1, true) or key:find("translator", 1, true) then
+		return "Translator"
+	elseif key:find("save_with_meaning", 1, true) or key:find("save with meaning", 1, true) then
+		return "Bookmark"
+	elseif key:find("forgot", 1, true) then
+		return "Forgot"
+	elseif key:find("got_it", 1, true) or key:find("got it", 1, true) then
+		return "Got It"
+	end
+	return nil
+end
 
-	local icons_dir = self.path .. "/icons"
-	for _, basename in ipairs(candidates) do
-		for _, ext in ipairs(C.PLUGIN_ICON_EXTENSIONS) do
-			local path = icons_dir .. "/" .. basename .. ext
-			if U.fileExists(path) then
-				self.plugin_icon_cache[action_id] = path
-				return path
+function FloatingDictionary:getDefaultBundleIconBasename(action_id)
+	if C.DEFAULT_BUNDLE_ICONS[action_id] then
+		return C.DEFAULT_BUNDLE_ICONS[action_id]
+	end
+	local action = type(action_id) == "string" and action_id:sub(1, 4) == "ext:"
+		and self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil
+	return getExternalBundleBasename(action_id, action and action.label)
+end
+
+local function normalizeIconMatchKey(name)
+	return tostring(name or ""):lower():gsub("[%s_%-]+", "")
+end
+
+-- Auto-matches an action's English bundle icon name against .svg/.png files in
+-- the user's configured custom icons folder (case-insensitive, ignoring spaces,
+-- hyphens, and underscores; prefers .svg over .png on collision).
+function FloatingDictionary:getCustomFolderIconFile(action_id)
+	local basename = self:getDefaultBundleIconBasename(action_id)
+	local custom_dir = self:getCustomIconsDirOverride()
+	if not basename or not custom_dir then
+		return nil
+	end
+	if not self._custom_folder_index or self._custom_folder_index.dir ~= custom_dir then
+		local map = {}
+		for _, filename in ipairs(self:getAvailableCustomIcons(custom_dir)) do
+			local stem = filename:match("^(.*)%.([sS][vV][gG])$")
+			local is_svg = true
+			if not stem then
+				stem = filename:match("^(.*)%.([pP][nN][gG])$")
+				is_svg = false
 			end
+			if stem then
+				local key = normalizeIconMatchKey(stem)
+				if key ~= "" and (not map[key] or (is_svg and not map[key].is_svg)) then
+					map[key] = { path = custom_dir .. "/" .. filename, is_svg = is_svg }
+				end
+			end
+		end
+		self._custom_folder_index = { dir = custom_dir, map = map }
+	end
+	local hit = self._custom_folder_index.map[normalizeIconMatchKey(basename)]
+	return hit and hit.path or nil
+end
+
+function FloatingDictionary:getPluginIconFile(action_id)
+	local icon_set = self:getIconSet()
+	self.plugin_icon_cache = self.plugin_icon_cache or {}
+	local cache_key = icon_set .. ":" .. tostring(action_id)
+	if self.plugin_icon_cache[cache_key] ~= nil then
+		return self.plugin_icon_cache[cache_key] or nil
+	end
+
+	if icon_set == C.ICON_SET_CUSTOM then
+		local custom_match = self:getCustomFolderIconFile(action_id)
+		if custom_match then
+			self.plugin_icon_cache[cache_key] = custom_match
+			return custom_match
 		end
 	end
 
-	self.plugin_icon_cache[action_id] = false
+	local basename = self:getDefaultBundleIconBasename(action_id)
+	local default_dir = self:getDefaultCustomIconsDir()
+	if not basename or not default_dir then
+		self.plugin_icon_cache[cache_key] = false
+		return nil
+	end
+
+	local candidates = icon_set == C.ICON_SET_DUOTONE
+		and { basename .. " (Duotone).svg", basename .. ".svg" }
+		or { basename .. ".svg" }
+	for _, filename in ipairs(candidates) do
+		local path = default_dir .. "/" .. filename
+		if U.fileExists(path) then
+			self.plugin_icon_cache[cache_key] = path
+			return path
+		end
+	end
+
+	self.plugin_icon_cache[cache_key] = false
 	return nil
 end
 
 -- Icon (or text-fallback) spec for a single footer button. Priority order:
--- 1. User-chosen custom SVG icon (floatingdictionary-images/), if set and
---    the file still exists.
--- 2. This plugin's own bundled icon (icons/), if present for this action.
--- 3. Text label -- the user's custom text if set, otherwise the default
---    single-letter initial.
--- A custom icon whose file has since been deleted is treated as "not set"
--- by getActionCustomIcon, so step 3 (not a blank/broken button) is what the
--- user sees in that case. Every action in ACTIONS goes through this same
--- three-step chain -- none is hardcoded to a fixed icon/text anymore, so
--- every button is equally customizable via "Buttons shown in preview".
+-- 1. Global "text" mode: always return the text label (saved custom icons
+--    stay intact so switching back to "icons" or "mixed" restores them).
+-- 2. Explicit per-button text override (DEFAULT_ICON_NONE_SENTINEL).
+-- 3. User-chosen custom SVG/PNG icon, if set and the file still exists.
+-- 4. In "mixed" mode with base "text": un-overridden buttons stay text.
+-- 5. Default bundled SVG icon from floatingdictionary-images/ for the active
+--    icon set (Editorial Line or Bold Duotone).
+-- 6. Text label -- custom text if set, otherwise the single-letter initial.
 function FloatingDictionary:getActionIconSpec(action_id)
 	local action = self:getActionById(action_id)
 	if not action then
 		return { icon = C.ICON_SEARCH }
 	end
 
+	local display = self:getButtonDisplay()
+	if display == C.BUTTON_DISPLAY_TEXT then
+		return { text = self:getActionButtonLabel(action) }
+	end
+
+	if self:isActionIconForcedText(action_id) then
+		return { text = self:getActionButtonLabel(action) }
+	end
+
 	local custom_icon = self:getActionCustomIcon(action_id)
 	if custom_icon then
+		local icon_set = self:getIconSet()
+		if icon_set == C.ICON_SET_LINE or icon_set == C.ICON_SET_DUOTONE then
+			custom_icon = adaptBundledIconToSet(custom_icon, icon_set, self:getDefaultCustomIconsDir())
+		end
 		return { icon_file = custom_icon }
+	end
+
+	if self:isActionIconForcedBundle(action_id) then
+		local plugin_icon = self:getPluginIconFile(action_id)
+		if plugin_icon then
+			return { icon_file = plugin_icon }
+		end
+		return { text = self:getActionButtonLabel(action) }
+	end
+
+	if display == C.BUTTON_DISPLAY_MIXED and self:getButtonDisplayBase() == C.BUTTON_DISPLAY_TEXT then
+		return { text = self:getActionButtonLabel(action) }
 	end
 
 	local plugin_icon = self:getPluginIconFile(action_id)
@@ -1031,47 +1417,281 @@ function FloatingDictionary:getActionIconSpec(action_id)
 		return { icon_file = plugin_icon }
 	end
 
-	-- Fallback intentionally uses gettext labels from KOReader's catalog,
-	-- unless the user has set their own custom text for this button (see
-	-- getActionButtonLabel). Reduced to a single capitalized initial by
-	-- default so it always fits the button instead of being cut off; a
-	-- custom label is shown as-is, and makeButtons() sizes the button to
-	-- the label's own natural width so even a long custom label renders
-	-- in full instead of being truncated.
 	return { text = self:getActionButtonLabel(action) }
 end
 
--- Same pattern as genDictionaryOrderMenu: tap a row (radio) to select a
--- button, then "Move up"/"Move down" reorders it. Visibility keeps its own
--- explicit checkbox-style row (independent of selection) so hiding/showing
--- a button doesn't require selecting it first. Every callback rebuilds
--- touchmenu_instance.item_table from a fresh call to this function before
--- calling updateItems() -- calling updateItems() alone would repaint the
--- same stale closures (captured over the old order) without moving
--- anything, exactly like the earlier dictionary-order bug.
-function FloatingDictionary:genVisibleActionsMenu()
-	local orderable = {}
-	for _, action in ipairs(self:getOrderedActions()) do
-		-- "Buttons shown in preview" governs *text* buttons only (Highlight,
-		-- Wikipedia, Translate, Search, Save for review, ...). Anything with
-		-- a "kind" is an icon-type entry -- the nav arrows, the
-		-- external-plugins group marker, or an individual other-plugin
-		-- button -- and belongs to its own dedicated control instead (nav
-		-- arrows are not user-toggled here; other-plugin buttons live in
-		-- "Other plugins", see genOtherPluginsMenu).
-		--
-		-- This is a deliberate guarantee of issue #3: the "Buttons shown in
-		-- preview" list must never include button icons.
-		if not action.kind
-			or action.kind == "word_prev"
-			or action.kind == "word_next"
-			or action.kind == "nav_prev"
-			or action.kind == "nav_next" then
-			table.insert(orderable, action)
+local function isActionShownInBar(self, action)
+	if not action then
+		return false
+	end
+	if action.kind == "external_button" then
+		return self:isShowExternalButtonsEnabled() and self:isActionVisible(action.id)
+	end
+	return self:isActionVisible(action.id)
+end
+
+-- Swaps action_id with its nearest currently-shown neighbor in the persisted
+-- order so Move up / Move down always shifts its visible card position by 1.
+local function moveVisibleAction(self, action_id, direction)
+	local order = self:getActionOrderSetting()
+	local visible_positions = {}
+	local target_idx
+	for pos, id in ipairs(order) do
+		local action = self:getActionById(id)
+		if isActionShownInBar(self, action) then
+			table.insert(visible_positions, pos)
+			if id == action_id then
+				target_idx = #visible_positions
+			end
 		end
 	end
+	if not target_idx then
+		return
+	end
+	local swap_idx = target_idx + direction
+	if swap_idx < 1 or swap_idx > #visible_positions then
+		return
+	end
+	local p1 = visible_positions[target_idx]
+	local p2 = visible_positions[swap_idx]
+	order[p1], order[p2] = order[p2], order[p1]
+	self:setActionOrderSetting(order)
+end
 
-	if #orderable == 0 then
+local function refreshMenuInStack(touchmenu_instance, rebuild_fn, title_fallback)
+	if not touchmenu_instance then
+		return
+	end
+	local stack = touchmenu_instance.item_table_stack
+	if type(stack) == "table" and #stack > 0 then
+		local parent = stack[#stack]
+		local updated = rebuild_fn()
+		updated.title = parent and parent.title or title_fallback
+		stack[#stack] = updated
+	end
+end
+
+local function formatButtonBadge(self, action)
+	local spec = self:getActionIconSpec(action.id)
+	if spec and spec.icon_file then
+		return _("[Ico]")
+	end
+	return T(_("[Txt: %1]"), self:getActionButtonLabel(action))
+end
+
+local function formatActionDisplayName(action)
+	if not action then
+		return ""
+	end
+	local label = action.label or action.id or ""
+	if action.kind == "external_button"
+		and type(action.source_plugin) == "string"
+		and action.source_plugin ~= ""
+		and action.source_plugin:lower() ~= label:lower() then
+		return T("%1 (%2)", label, action.source_plugin)
+	end
+	return label
+end
+
+local function formatIconStatusLabel(self, action_id)
+	local spec = self:getActionIconSpec(action_id)
+	if not (spec and spec.icon_file) then
+		return _("none")
+	end
+	local custom = self:getActionCustomIcon(action_id)
+	if custom then
+		return T(_("%1 (custom)"), custom:match("([^/]+)$") or custom)
+	end
+	local bundled = self:getPluginIconFile(action_id)
+	if bundled then
+		return T(_("default (%1)"), bundled:match("([^/]+)$") or bundled)
+	end
+	return _("none")
+end
+
+local function formatIconSetLabel(icon_set)
+	if icon_set == C.ICON_SET_DUOTONE then
+		return _("Bold Duotone")
+	elseif icon_set == C.ICON_SET_CUSTOM then
+		return _("Custom folder")
+	end
+	return _("Editorial Line")
+end
+
+local function formatDisplaySummary(self)
+	local display = self:getButtonDisplay()
+	if display == C.BUTTON_DISPLAY_TEXT then
+		return _("Text")
+	elseif display == C.BUTTON_DISPLAY_MIXED then
+		return _("Mixed")
+	end
+	return _("Icons")
+end
+
+-- Helper submenu for one button (used by both genVisibleActionsMenu and
+-- genOtherPluginsMenu): Shown toggle, Icon picker, optional Reset icon to
+-- default, Text label editor, and Move up / Move down (shown only when the
+-- button is currently In bar).
+function FloatingDictionary:genSingleButtonSubmenu(action_id, rebuild_parent_fn, parent_title)
+	local action = self:getActionById(action_id)
+
+	local function refreshParentAndSelf(touchmenu_instance)
+		if not touchmenu_instance then
+			return
+		end
+		refreshMenuInStack(touchmenu_instance, rebuild_parent_fn, parent_title)
+		touchmenu_instance.item_table = self:genSingleButtonSubmenu(action_id, rebuild_parent_fn, parent_title)
+		touchmenu_instance:updateItems()
+	end
+
+	local function findShownPos()
+		local visible = self:getVisibleActions()
+		for i, a in ipairs(visible) do
+			if a.id == action_id then
+				return i, #visible
+			end
+		end
+		return nil, #visible
+	end
+
+	local in_bar = isActionShownInBar(self, action)
+
+	local function openIconPicker(touchmenu_instance)
+		self:showActionCustomIconPicker(action_id, touchmenu_instance, function(owner)
+			refreshMenuInStack(touchmenu_instance, rebuild_parent_fn, parent_title)
+			return owner:genSingleButtonSubmenu(action_id, rebuild_parent_fn, parent_title)
+		end)
+	end
+
+	local items = {
+		{
+			text = _("Shown"),
+			checked_func = function()
+				return self:isActionVisible(action_id)
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:setActionVisible(action_id, not self:isActionVisible(action_id))
+				refreshParentAndSelf(touchmenu_instance)
+			end,
+		},
+		{
+			text = _("Use icon"),
+			checked_func = function()
+				local spec = self:getActionIconSpec(action_id)
+				return spec ~= nil and spec.icon_file ~= nil
+			end,
+			keep_menu_open = true,
+			separator = true,
+			callback = function(touchmenu_instance)
+				local spec = self:getActionIconSpec(action_id)
+				if spec and spec.icon_file then
+					self:setActionCustomIcon(action_id, C.DEFAULT_ICON_NONE_SENTINEL)
+				else
+					local existing = self:getActionCustomIcon(action_id)
+					local bundled = self:getPluginIconFile(action_id)
+					if not existing and not bundled then
+						openIconPicker(touchmenu_instance)
+						return
+					end
+					local display = self:getButtonDisplay()
+					if display == C.BUTTON_DISPLAY_TEXT and existing then
+						G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_TEXT)
+						G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, C.BUTTON_DISPLAY_MIXED)
+						self.plugin_icon_cache = {}
+					elseif (display == C.BUTTON_DISPLAY_TEXT
+						or (display == C.BUTTON_DISPLAY_MIXED and self:getButtonDisplayBase() == C.BUTTON_DISPLAY_TEXT))
+						and not existing then
+						self:setActionCustomIcon(action_id, C.DEFAULT_ICON_USE_BUNDLE_SENTINEL)
+					else
+						self:setActionCustomIcon(action_id, nil)
+					end
+				end
+				refreshParentAndSelf(touchmenu_instance)
+			end,
+		},
+		{
+			text_func = function()
+				local status = formatIconStatusLabel(self, action_id)
+				if self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT then
+					return T(_("Icon: %1 (switches to Mixed)"), status)
+				end
+				return T(_("Icon: %1"), status)
+			end,
+			keep_menu_open = true,
+			callback = openIconPicker,
+		},
+	}
+
+	local active_spec = self:getActionIconSpec(action_id)
+	if active_spec and active_spec.icon_file and self:getActionCustomIcon(action_id) ~= nil then
+		table.insert(items, {
+			text = self:getIconSet() == C.ICON_SET_CUSTOM
+				and _("Use set default") or _("Reset icon to default"),
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:setActionCustomIcon(action_id, nil)
+				refreshParentAndSelf(touchmenu_instance)
+			end,
+		})
+	end
+
+	table.insert(items, {
+		text_func = function()
+			local custom = self:getActionCustomLabel(action_id)
+			local current = custom or (action and U.getButtonInitial(action.short_label or action.label)) or "?"
+			local spec = self:getActionIconSpec(action_id)
+			if spec and spec.icon_file then
+				return T(_("Text label (fallback): %1"), current)
+			end
+			return T(_("Text label: %1"), current)
+		end,
+		keep_menu_open = true,
+		separator = in_bar,
+		callback = function(touchmenu_instance)
+			self:showActionCustomLabelDialog(action_id, touchmenu_instance, function(owner)
+				refreshMenuInStack(touchmenu_instance, rebuild_parent_fn, parent_title)
+				return owner:genSingleButtonSubmenu(action_id, rebuild_parent_fn, parent_title)
+			end)
+		end,
+	})
+
+	if in_bar then
+		table.insert(items, {
+			text = _("Move up"),
+			enabled_func = function()
+				local pos = findShownPos()
+				return pos ~= nil and pos > 1
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				moveVisibleAction(self, action_id, -1)
+				refreshParentAndSelf(touchmenu_instance)
+			end,
+		})
+		table.insert(items, {
+			text = _("Move down"),
+			enabled_func = function()
+				local pos, total = findShownPos()
+				return pos ~= nil and pos < total
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				moveVisibleAction(self, action_id, 1)
+				refreshParentAndSelf(touchmenu_instance)
+			end,
+		})
+	end
+
+	return items
+end
+
+-- Two-level unified list of all popup card buttons split into two sections:
+--   1. In bar (numbered 1..N in the exact real card order)
+--   2. Hidden (unnumbered), preceded by the contextual external plugins switch.
+function FloatingDictionary:genVisibleActionsMenu()
+	local ordered = self:getOrderedActions()
+	if #ordered == 0 then
 		return {
 			{
 				text = _("No buttons available."),
@@ -1080,114 +1700,238 @@ function FloatingDictionary:genVisibleActionsMenu()
 		}
 	end
 
-	self._action_order_selected = self._action_order_selected or orderable[1].id
-	local selected_still_present = false
-	for _, action in ipairs(orderable) do
-		if action.id == self._action_order_selected then
-			selected_still_present = true
-			break
+	local function rebuildList()
+		return self:genVisibleActionsMenu()
+	end
+
+	local shown_list = {}
+	local hidden_list = {}
+	for _, action in ipairs(ordered) do
+		if isActionShownInBar(self, action) then
+			table.insert(shown_list, action)
+		else
+			table.insert(hidden_list, action)
 		end
 	end
-	if not selected_still_present then
-		self._action_order_selected = orderable[1].id
-	end
 
-	local function refresh(touchmenu_instance)
-		if not touchmenu_instance then
-			return
-		end
-		touchmenu_instance.item_table = self:genVisibleActionsMenu()
-		touchmenu_instance:updateItems()
-	end
+	local items = {
+		{
+			text = _("Show buttons from other plugins"),
+			checked_func = function()
+				return self:isShowExternalButtonsEnabled()
+			end,
+			keep_menu_open = true,
+			separator = true,
+			callback = function(touchmenu_instance)
+				self:setShowExternalButtonsEnabled(not self:isShowExternalButtonsEnabled())
+				if touchmenu_instance then
+					touchmenu_instance.item_table = self:genVisibleActionsMenu()
+					touchmenu_instance:updateItems()
+				end
+			end,
+		},
+	}
 
-	local items = {}
-
-	table.insert(items, {
-		text = _("Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."),
-		enabled = false,
-		separator = true,
-	})
-
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			return T(_("Move up: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, -1)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			return T(_("Move down: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, 1)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local visible = self:isActionVisible(self._action_order_selected)
-			return T(visible and _("Hide: %1") or _("Show: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:setActionVisible(self._action_order_selected, not self:isActionVisible(self._action_order_selected))
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local custom = self:getActionCustomLabel(self._action_order_selected)
-			local current = custom or (action and U.getButtonInitial(action.short_label or action.label)) or "?"
-			return T(_("Button text: %1 (currently \"%2\")"),
-				action and action.label or self._action_order_selected, current)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomLabelDialog(self._action_order_selected, touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local icon_path = self:getActionCustomIcon(self._action_order_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
-			return T(_("Button icon: %1 (currently: %2)"),
-				action and action.label or self._action_order_selected, current)
-		end,
-		separator = true,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomIconPicker(self._action_order_selected, touchmenu_instance)
-		end,
-	})
-
-	for pos, action in ipairs(orderable) do
+	for pos, action in ipairs(shown_list) do
 		local action_id = action.id
 		table.insert(items, {
 			text_func = function()
-				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
-				return T("%1. %2 (%3)", pos, action.label, visibility)
+				return T("%1. %2 %3", pos, formatButtonBadge(self, action), formatActionDisplayName(action))
 			end,
-			radio = true,
-			checked_func = function()
-				return self._action_order_selected == action_id
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self._action_order_selected = action_id
-				refresh(touchmenu_instance)
+			sub_item_table_func = function()
+				return self:genSingleButtonSubmenu(action_id, rebuildList, _("Dictionary bar buttons"))
 			end,
 		})
 	end
+
+	if #hidden_list > 0 then
+		if #shown_list > 0 then
+			items[#items].separator = true
+		end
+		table.insert(items, {
+			text = _("Hidden"),
+			enabled = false,
+		})
+		for __, action in ipairs(hidden_list) do
+			local action_id = action.id
+			table.insert(items, {
+				text_func = function()
+					local suffix = ""
+					if action.kind == "external_button" and not self:isShowExternalButtonsEnabled() then
+						suffix = " " .. _("(plugins off)")
+					end
+					return T("%1 %2%3", formatButtonBadge(self, action), formatActionDisplayName(action), suffix)
+				end,
+				sub_item_table_func = function()
+					return self:genSingleButtonSubmenu(action_id, rebuildList, _("Dictionary bar buttons"))
+				end,
+			})
+		end
+	end
+
+	return items
+end
+
+-- Unified "Buttons & Icons" top-level menu:
+--   - Button display: Icons | Text | Mixed
+--   - Icon set: Editorial Line | Bold Duotone | Custom folder (+ path picker)
+--   - Dictionary bar buttons (external switch + 1..N + Hidden)
+function FloatingDictionary:genButtonsAndIconsMenu()
+	local function rebuildSelf()
+		return self:genButtonsAndIconsMenu()
+	end
+
+	local function pickCustomFolder(touchmenu_instance, activate_custom)
+		self:showCustomIconsFolderChooser(
+			self:getCustomIconsDir(),
+			function(chosen_path)
+				local mode = chosen_path and lfs.attributes(chosen_path, "mode") or nil
+				local target = chosen_path
+				if mode == "file" then
+					target = chosen_path:match("^(.*)/[^/]+$")
+				end
+				local default_dir = self:getDefaultCustomIconsDir()
+				local resolved_target = resolveRealDir(target)
+				if default_dir and resolved_target and resolved_target == default_dir then
+					local ok_im, InfoMessage = pcall(require, "ui/widget/infomessage")
+					if ok_im and InfoMessage then
+						UIManager:show(InfoMessage:new({
+							text = _("Use Editorial Line or Bold Duotone for built-in icons."),
+						}))
+					end
+					refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					return
+				end
+				self:setCustomIconsDirOverride(target)
+				if activate_custom and self:getCustomIconsDirOverride() then
+					self:setIconSet(C.ICON_SET_CUSTOM)
+				end
+				refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+				if touchmenu_instance and touchmenu_instance.updateItems then
+					touchmenu_instance:updateItems()
+				end
+			end,
+			function()
+				refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+			end
+		)
+	end
+
+	local items = {
+		{
+			text_func = function()
+				return T(_("Button display: %1"), formatDisplaySummary(self))
+			end,
+			sub_item_table = {
+				{
+					text = _("Icons"),
+					radio = true,
+					checked_func = function()
+						return self:getButtonDisplay() == C.BUTTON_DISPLAY_ICONS
+					end,
+					callback = function(touchmenu_instance)
+						self:setButtonDisplay(C.BUTTON_DISPLAY_ICONS)
+						refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					end,
+				},
+				{
+					text = _("Text"),
+					radio = true,
+					checked_func = function()
+						return self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT
+					end,
+					callback = function(touchmenu_instance)
+						self:setButtonDisplay(C.BUTTON_DISPLAY_TEXT)
+						refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					end,
+				},
+				{
+					text = _("Mixed"),
+					help_text = _("Set individual buttons to icon or text inside Dictionary bar buttons."),
+					radio = true,
+					checked_func = function()
+						return self:getButtonDisplay() == C.BUTTON_DISPLAY_MIXED
+					end,
+					callback = function(touchmenu_instance)
+						self:setButtonDisplay(C.BUTTON_DISPLAY_MIXED)
+						refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					end,
+				},
+			},
+		},
+		{
+			text_func = function()
+				return T(_("Icon set: %1"), formatIconSetLabel(self:getIconSet()))
+			end,
+			enabled_func = function()
+				return self:getButtonDisplay() ~= C.BUTTON_DISPLAY_TEXT
+			end,
+			separator = true,
+			sub_item_table = {
+				{
+					text = _("Editorial Line"),
+					radio = true,
+					checked_func = function()
+						return self:getIconSet() == C.ICON_SET_LINE
+					end,
+					callback = function(touchmenu_instance)
+						self:setIconSet(C.ICON_SET_LINE)
+						refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					end,
+				},
+				{
+					text = _("Bold Duotone"),
+					radio = true,
+					checked_func = function()
+						return self:getIconSet() == C.ICON_SET_DUOTONE
+					end,
+					callback = function(touchmenu_instance)
+						self:setIconSet(C.ICON_SET_DUOTONE)
+						refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+					end,
+				},
+				{
+					text = _("Custom folder"),
+					radio = true,
+					separator = true,
+					checked_func = function()
+						return self:getIconSet() == C.ICON_SET_CUSTOM
+					end,
+					callback = function(touchmenu_instance)
+						if not self:getCustomIconsDirOverride() then
+							pickCustomFolder(touchmenu_instance, true)
+						else
+							self:setIconSet(C.ICON_SET_CUSTOM)
+							refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+						end
+					end,
+				},
+				{
+					text_func = function()
+						local override = self:getCustomIconsDirOverride()
+						if not override then
+							return T(_("Custom folder path: %1"), _("not set"))
+						end
+						return T(_("Custom folder path: %1"), formatFolderLabel(override, self:getDefaultCustomIconsDir()))
+					end,
+					enabled_func = function()
+						return self:getIconSet() == C.ICON_SET_CUSTOM
+					end,
+					keep_menu_open = true,
+					callback = function(touchmenu_instance)
+						pickCustomFolder(touchmenu_instance, false)
+					end,
+				},
+			},
+		},
+		{
+			text = _("Dictionary bar buttons"),
+			sub_item_table_func = function()
+				self._ext_actions = nil
+				return self:genVisibleActionsMenu()
+			end,
+		},
+	}
 
 	return items
 end
@@ -1260,59 +2004,6 @@ function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_ins
 	dialog:onShowKeyboard()
 end
 
--- Radio-button submenu for picking a button's icon: "None (use text)" at
--- the top, then one entry per .svg file found in floatingdictionary-images/
--- (scanned fresh every time the submenu opens, so a file dropped in or
--- removed since the menu was last opened is picked up immediately, no
--- restart needed). The user never types a filename or path -- they just tap
--- the icon they want from the list, exactly like picking a font from
--- "Preview font" (genFontFamilyMenu) above.
-function FloatingDictionary:genActionCustomIconMenu(action_id)
-	local items = {}
-
-	table.insert(items, {
-		text = _("None (use text)"),
-		radio = true,
-		checked_func = function()
-			return self:getActionCustomIcon(action_id) == nil
-		end,
-		callback = function()
-			self:setActionCustomIcon(action_id, nil)
-		end,
-	})
-
-	local dir = self:getCustomIconsDir()
-	local default_dir = self:getDefaultCustomIconsDir()
-	local icons = self:getAvailableCustomIcons(dir)
-
-	if #icons == 0 then
-		table.insert(items, {
-			text = dir
-				and T(_("No icon files found in %1"), formatFolderLabel(dir, default_dir))
-				or _("Plugin folder not found."),
-			enabled = false,
-		})
-		return items
-	end
-
-	for _, filename in ipairs(icons) do
-		local fullpath = dir .. "/" .. filename
-		table.insert(items, {
-			text = filename,
-			radio = true,
-			checked_func = function()
-				return self:getActionCustomIcon(action_id) == fullpath
-			end,
-			callback = function()
-				self:setActionCustomIcon(action_id, fullpath)
-			end,
-		})
-	end
-
-	items.max_per_page = 8
-	return items
-end
-
 -- Visual icon picker modal styled like showButtonSettingsMenu: shows a folder
 -- switcher row (using KOReader's PathChooser so users can browse any folder,
 -- including hidden /.*** folders), a pinned "None (use text)" row with the
@@ -1341,7 +2032,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 
 	local default_dir = self:getDefaultCustomIconsDir()
 	local current_icon = self:getActionCustomIcon(action_id)
-	local active_dir = self:getCustomIconsDir()
+	local active_dir = self:getLastBrowsedIconsDir() or self:getCustomIconsDir()
 	if current_icon then
 		local icon_dir = resolveRealDir(current_icon:match("^(.*)/[^/]+$"))
 		if icon_dir then
@@ -1548,14 +2239,14 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 				if mode == "file" and isSupportedIconFilename(chosen_path) then
 					local parent_dir = normalizeDirPath(chosen_path:match("^(.*)/[^/]+$"))
 					if parent_dir then
-						self:setCustomIconsDirOverride(parent_dir)
+						self:setLastBrowsedIconsDir(parent_dir)
 					end
 					selectAndClose(chosen_path)
 					return
 				end
 				local normalized = normalizeDirPath(chosen_path)
 				if normalized then
-					self:setCustomIconsDirOverride(normalized)
+					self:setLastBrowsedIconsDir(normalized)
 					active_dir = normalized
 					search_query = ""
 					reloadIcons(true)
@@ -1592,7 +2283,7 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 			makeChip(T(_("Folder: %1"), folder_display), folder_label_width, openFolderChooser, "left", false),
 			is_custom_dir
 				and makeChip(_("Default"), folder_btn_width, function()
-					self:setCustomIconsDirOverride(nil)
+					self:setLastBrowsedIconsDir(nil)
 					active_dir = default_dir
 					search_query = ""
 					reloadIcons(true)
@@ -1621,8 +2312,18 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 		end
 
 		local none_selected = selected_path == nil
+			and (self:isActionIconForcedText(action_id)
+				or self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT
+				or (self:getButtonDisplay() == C.BUTTON_DISPLAY_MIXED and self:getButtonDisplayBase() == C.BUTTON_DISPLAY_TEXT)
+				or not self:getPluginIconFile(action_id))
 		local on_select_none = function()
-			selectAndClose(nil)
+			if self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT then
+				selectAndClose(nil)
+			elseif self:getDefaultBundleIconBasename(action_id) then
+				selectAndClose(C.DEFAULT_ICON_NONE_SENTINEL)
+			else
+				selectAndClose(nil)
+			end
 		end
 		table.insert(rows, HorizontalGroup:new({
 			makeChip(none_selected and RADIO_ON or RADIO_OFF, RADIO_WIDTH, on_select_none, "center", false),

@@ -793,9 +793,6 @@ msgstr "Pesquisar com predefinição"
 msgid "No matches for '%1' were found."
 msgstr "Não foram encontradas correspondências para '%1'."
 
-msgid "Kindle options"
-msgstr "Opções Kindle"
-
 msgid "Use icons for Kindle tabs"
 msgstr "Usar ícones nos separadores Kindle"
 
@@ -867,3 +864,141 @@ msgstr "Nome de ramo inválido: %1"
 
 msgid "Install branch"
 msgstr "Instalar ramo"
+
+msgid "Bold Duotone"
+msgstr "Bold Duotone"
+
+msgid "Button display: %1"
+msgstr "Exibição dos botões: %1"
+
+msgid "Buttons & Icons"
+msgstr "Botões e ícones"
+
+msgid "Editorial Line"
+msgstr "Editorial Line"
+
+msgid "Enable small menu (card <60% height)"
+msgstr "Ativar menu pequeno (cartão <60% altura)"
+
+msgid "Icon set: %1"
+msgstr "Conjunto de ícones: %1"
+
+msgid "Custom folder"
+msgstr "Pasta personalizada"
+
+msgid "Icon: %1"
+msgstr "Ícone: %1"
+
+msgid "Icons"
+msgstr "Ícones"
+
+msgid "Custom folder path: %1"
+msgstr "Caminho da pasta personalizada: %1"
+
+msgid "Kindle Dictionary tab: %1"
+msgstr "Aba Dicionário Kindle: %1"
+
+msgid "Kindle Dictionary tab: %1 (tab icons off)"
+msgstr "Aba Dicionário Kindle: %1 (ícones das abas desativados)"
+
+msgid "Minimal mode"
+msgstr "Modo minimalista"
+
+msgid "Popup buttons"
+msgstr "Botões do popup"
+
+msgid "Reset icon to set default"
+msgstr "Repor ícone padrão do conjunto"
+
+msgid "Selection & Small menu"
+msgstr "Seleção e menu pequeno"
+
+msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+msgstr "Mostra apenas a palavra e a sua definição: sem botões, abas, nome do dicionário nem contador de resultados. Deslize para a esquerda/direita para mudar de dicionário; toque fora do cartão para fechá-lo."
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+msgstr "Mostra o menu pequeno Destacar / Adicionar nota / Guardar para revisão junto à seleção (desativado quando o cartão tem 60% ou mais de altura). É independente do cartão do dicionário: pode desativar cada um separadamente."
+
+msgid "Shown"
+msgstr "Visível"
+
+msgid "Small menu buttons (text only)"
+msgstr "Botões do menu pequeno (apenas texto)"
+
+msgid "Special icons"
+msgstr "Ícones especiais"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Text label: %1"
+msgstr "Rótulo de texto: %1"
+
+msgid "default (%1)"
+msgstr "padrão (%1)"
+
+msgid "text (override)"
+msgstr "texto (substituído)"
+
+msgid "(plugins off)"
+msgstr "(plugins desativados)"
+
+msgid "Hidden"
+msgstr "Ocultos"
+
+msgid "Icon: %1 (switches to Mixed)"
+msgstr "Ícone: %1 (muda para Misto)"
+
+msgid "Icons (%1)"
+msgstr "Ícones (%1)"
+
+msgid "In bar"
+msgstr "Na barra"
+
+msgid "Mixed"
+msgstr "Misto"
+
+msgid "Mixed (%1)"
+msgstr "Misto (%1)"
+
+msgid "Reset icon to default"
+msgstr "Repor ícone padrão"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set). Customize individual icons in Buttons & Icons > Special icons."
+msgstr "Mostra o ícone de cada ação em vez de texto na barra superior Kindle (volta ao texto se não houver ícone). Personalize ícones especiais em Botões e ícones > Ícones especiais."
+
+msgid "Text label (fallback): %1"
+msgstr "Rótulo de texto (alternativo): %1"
+
+msgid "[Ico]"
+msgstr "[Ico]"
+
+msgid "[Txt: %1]"
+msgstr "[Txt: %1]"
+
+msgid "Use icon"
+msgstr "Usar ícone"
+
+msgid "none"
+msgstr "nenhum"
+
+msgid "Dictionary bar buttons"
+msgstr "Botões da barra do dicionário"
+
+msgid "Kindle layout"
+msgstr "Layout Kindle"
+
+msgid "Set individual buttons to icon or text inside Dictionary bar buttons."
+msgstr "Defina botões individuais como ícone ou texto dentro de Botões da barra do dicionário."
+
+msgid "not set"
+msgstr "não definida"
+
+msgid "Use Editorial Line or Bold Duotone for built-in icons."
+msgstr "Use Editorial Line ou Bold Duotone para os ícones integrados."
+
+msgid "%1 (custom)"
+msgstr "%1 (personalizado)"
+
+msgid "Use set default"
+msgstr "Usar padrão do conjunto"

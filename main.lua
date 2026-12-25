@@ -453,15 +453,28 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				end,
 			},
 			{
-				text_func = function() return _("Dictionary") end,
+				text_func = function() return _("Buttons & Icons") end,
 				sub_item_table_func = function()
-					return self:genDictionaryMenu()
+					self._ext_actions = nil
+					return self:genButtonsAndIconsMenu()
 				end,
 			},
 			{
-				text_func = function() return _("Context menu") end,
+				text_func = function() return _("Selection & Small menu") end,
 				sub_item_table_func = function()
 					return self:genContextMenuSettingsMenu()
+				end,
+			},
+			{
+				text_func = function() return _("Highlight styles") end,
+				sub_item_table_func = function()
+					return self:genMergedHighlightStylesMenu()
+				end,
+			},
+			{
+				text_func = function() return _("Dictionary") end,
+				sub_item_table_func = function()
+					return self:genDictionaryMenu()
 				end,
 			},
 			{

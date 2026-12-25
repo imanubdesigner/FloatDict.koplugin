@@ -793,9 +793,6 @@ msgstr "Search with preset"
 msgid "No matches for '%1' were found."
 msgstr "No matches for '%1' were found."
 
-msgid "Kindle options"
-msgstr "Kindle options"
-
 msgid "Use icons for Kindle tabs"
 msgstr "Use icons for Kindle tabs"
 
@@ -867,3 +864,141 @@ msgstr "Invalid branch name: %1"
 
 msgid "Install branch"
 msgstr "Install branch"
+
+msgid "Bold Duotone"
+msgstr "Bold Duotone"
+
+msgid "Button display: %1"
+msgstr "Button display: %1"
+
+msgid "Buttons & Icons"
+msgstr "Buttons & Icons"
+
+msgid "Editorial Line"
+msgstr "Editorial Line"
+
+msgid "Enable small menu (card <60% height)"
+msgstr "Enable small menu (card <60% height)"
+
+msgid "Icon set: %1"
+msgstr "Icon set: %1"
+
+msgid "Custom folder"
+msgstr "Custom folder"
+
+msgid "Icon: %1"
+msgstr "Icon: %1"
+
+msgid "Icons"
+msgstr "Icons"
+
+msgid "Custom folder path: %1"
+msgstr "Custom folder path: %1"
+
+msgid "Kindle Dictionary tab: %1"
+msgstr "Kindle Dictionary tab: %1"
+
+msgid "Kindle Dictionary tab: %1 (tab icons off)"
+msgstr "Kindle Dictionary tab: %1 (tab icons off)"
+
+msgid "Minimal mode"
+msgstr "Minimal mode"
+
+msgid "Popup buttons"
+msgstr "Popup buttons"
+
+msgid "Reset icon to set default"
+msgstr "Reset icon to set default"
+
+msgid "Selection & Small menu"
+msgstr "Selection & Small menu"
+
+msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+msgstr "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+msgstr "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+
+msgid "Shown"
+msgstr "Shown"
+
+msgid "Small menu buttons (text only)"
+msgstr "Small menu buttons (text only)"
+
+msgid "Special icons"
+msgstr "Special icons"
+
+msgid "Text"
+msgstr "Text"
+
+msgid "Text label: %1"
+msgstr "Text label: %1"
+
+msgid "default (%1)"
+msgstr "default (%1)"
+
+msgid "text (override)"
+msgstr "text (override)"
+
+msgid "(plugins off)"
+msgstr "(plugins off)"
+
+msgid "Hidden"
+msgstr "Hidden"
+
+msgid "Icon: %1 (switches to Mixed)"
+msgstr "Icon: %1 (switches to Mixed)"
+
+msgid "Icons (%1)"
+msgstr "Icons (%1)"
+
+msgid "In bar"
+msgstr "In bar"
+
+msgid "Mixed"
+msgstr "Mixed"
+
+msgid "Mixed (%1)"
+msgstr "Mixed (%1)"
+
+msgid "Reset icon to default"
+msgstr "Reset icon to default"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set). Customize individual icons in Buttons & Icons > Special icons."
+msgstr "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set). Customize individual icons in Buttons & Icons > Special icons."
+
+msgid "Text label (fallback): %1"
+msgstr "Text label (fallback): %1"
+
+msgid "[Ico]"
+msgstr "[Ico]"
+
+msgid "[Txt: %1]"
+msgstr "[Txt: %1]"
+
+msgid "Use icon"
+msgstr "Use icon"
+
+msgid "none"
+msgstr "none"
+
+msgid "Dictionary bar buttons"
+msgstr "Dictionary bar buttons"
+
+msgid "Kindle layout"
+msgstr "Kindle layout"
+
+msgid "Set individual buttons to icon or text inside Dictionary bar buttons."
+msgstr "Set individual buttons to icon or text inside Dictionary bar buttons."
+
+msgid "not set"
+msgstr "not set"
+
+msgid "Use Editorial Line or Bold Duotone for built-in icons."
+msgstr "Use Editorial Line or Bold Duotone for built-in icons."
+
+msgid "%1 (custom)"
+msgstr "%1 (custom)"
+
+msgid "Use set default"
+msgstr "Use set default"

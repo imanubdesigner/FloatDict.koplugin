@@ -793,9 +793,6 @@ msgstr "Cerca con preset"
 msgid "No matches for '%1' were found."
 msgstr "Nessuna corrispondenza trovata per '%1'."
 
-msgid "Kindle options"
-msgstr "Opzioni Kindle"
-
 msgid "Use icons for Kindle tabs"
 msgstr "Usa icone per le schede Kindle"
 
@@ -867,3 +864,141 @@ msgstr "Nome branch non valido: %1"
 
 msgid "Install branch"
 msgstr "Installa branch"
+
+msgid "Bold Duotone"
+msgstr "Bold Duotone"
+
+msgid "Button display: %1"
+msgstr "Visualizzazione pulsanti: %1"
+
+msgid "Buttons & Icons"
+msgstr "Pulsanti e icone"
+
+msgid "Editorial Line"
+msgstr "Editorial Line"
+
+msgid "Enable small menu (card <60% height)"
+msgstr "Abilita menu rapido (scheda <60% altezza)"
+
+msgid "Icon set: %1"
+msgstr "Set icone: %1"
+
+msgid "Custom folder"
+msgstr "Cartella personalizzata"
+
+msgid "Icon: %1"
+msgstr "Icona: %1"
+
+msgid "Icons"
+msgstr "Icone"
+
+msgid "Custom folder path: %1"
+msgstr "Percorso cartella personalizzata: %1"
+
+msgid "Kindle Dictionary tab: %1"
+msgstr "Scheda Dizionario Kindle: %1"
+
+msgid "Kindle Dictionary tab: %1 (tab icons off)"
+msgstr "Scheda Dizionario Kindle: %1 (icone schede disattive)"
+
+msgid "Minimal mode"
+msgstr "Modalità minimale"
+
+msgid "Popup buttons"
+msgstr "Pulsanti popup"
+
+msgid "Reset icon to set default"
+msgstr "Ripristina icona predefinita del set"
+
+msgid "Selection & Small menu"
+msgstr "Selezione e menu rapido"
+
+msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+msgstr "Mostra solo la parola e la sua definizione: senza pulsanti, schede, nome del dizionario o contatore dei risultati. Scorri a sinistra/destra per cambiare dizionario; tocca fuori dalla scheda per chiuderla."
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+msgstr "Mostra il menu rapido Evidenzia / Aggiungi nota / Salva per ripasso accanto alla selezione (disattivato se la scheda è alta almeno il 60%). È indipendente dalla scheda del dizionario: puoi disattivare ciascuno separatamente."
+
+msgid "Shown"
+msgstr "Visibile"
+
+msgid "Small menu buttons (text only)"
+msgstr "Pulsanti menu rapido (solo testo)"
+
+msgid "Special icons"
+msgstr "Icone speciali"
+
+msgid "Text"
+msgstr "Testo"
+
+msgid "Text label: %1"
+msgstr "Etichetta testo: %1"
+
+msgid "default (%1)"
+msgstr "predefinita (%1)"
+
+msgid "text (override)"
+msgstr "testo (override)"
+
+msgid "(plugins off)"
+msgstr "(plugin disattivi)"
+
+msgid "Hidden"
+msgstr "Nascosti"
+
+msgid "Icon: %1 (switches to Mixed)"
+msgstr "Icona: %1 (passa a Misto)"
+
+msgid "Icons (%1)"
+msgstr "Icone (%1)"
+
+msgid "In bar"
+msgstr "Nella barra"
+
+msgid "Mixed"
+msgstr "Misto"
+
+msgid "Mixed (%1)"
+msgstr "Misto (%1)"
+
+msgid "Reset icon to default"
+msgstr "Ripristina icona predefinita"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set). Customize individual icons in Buttons & Icons > Special icons."
+msgstr "Mostra l'icona di ogni azione al posto del testo nella barra superiore Kindle (torna al testo se non c'è icona). Personalizza le icone speciali in Pulsanti e icone > Icone speciali."
+
+msgid "Text label (fallback): %1"
+msgstr "Etichetta testo (fallback): %1"
+
+msgid "[Ico]"
+msgstr "[Ico]"
+
+msgid "[Txt: %1]"
+msgstr "[Txt: %1]"
+
+msgid "Use icon"
+msgstr "Usa icona"
+
+msgid "none"
+msgstr "nessuna"
+
+msgid "Dictionary bar buttons"
+msgstr "Pulsanti barra dizionario"
+
+msgid "Kindle layout"
+msgstr "Layout Kindle"
+
+msgid "Set individual buttons to icon or text inside Dictionary bar buttons."
+msgstr "Imposta singoli pulsanti come icona o testo dentro Pulsanti barra dizionario."
+
+msgid "not set"
+msgstr "non impostata"
+
+msgid "Use Editorial Line or Bold Duotone for built-in icons."
+msgstr "Usa Editorial Line o Bold Duotone per le icone integrate."
+
+msgid "%1 (custom)"
+msgstr "%1 (custom)"
+
+msgid "Use set default"
+msgstr "Usa predefinita del set"

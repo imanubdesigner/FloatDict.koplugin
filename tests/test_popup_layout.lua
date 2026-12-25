@@ -698,8 +698,15 @@ do
         T.check(hasCloseIconMenuItem(FD:genAppearanceMenu()),
             "Appearance menu shows Close button icon when card height >= 85%")
         FD:setCardHeightRatio(1.00)
-        T.check(hasCloseIconMenuItem(FD:genAppearanceMenu()),
-            "Appearance menu shows Close button icon when card height == 100%")
+        local app_menu_100 = FD:genAppearanceMenu()
+        local anim_idx, close_idx
+        for idx, it in ipairs(app_menu_100) do
+            local txt = it.text or (it.text_func and it.text_func()) or ""
+            if txt == "Enable card transition animations" then anim_idx = idx end
+            if txt:find("Close button icon:", 1, true) then close_idx = idx end
+        end
+        T.check(close_idx ~= nil and anim_idx ~= nil and close_idx == anim_idx + 1,
+            "Appearance menu places Close button icon in section 4 after Enable card transition animations when card height == 100%")
         G_reader_settings = prev_settings
 
         local p_custom_x = Popup:new({
@@ -720,6 +727,270 @@ do
         T.check(p_custom_x._close_button.align == "right" and p_custom_x._close_button.padding_right == 0,
             "Custom Close button keeps flush-right margin alignment")
     end
+end
+
+-- Minimal mode: no button, tab, breadcrumb or title in any style, at any
+-- height, and the card still closes and still fits its frame.
+do
+    local function countTappable(node, seen)
+        seen = seen or {}
+        if type(node) ~= "table" or seen[node] then
+            return 0
+        end
+        seen[node] = true
+        local n = node.callback and 1 or 0
+        for _, child in ipairs(node) do
+            n = n + countTappable(child, seen)
+        end
+        return n
+    end
+
+    for _, style in ipairs(Styles.POPUP_STYLES) do
+        for _, ratio in ipairs({ 0.38, 1.00 }) do
+            local closed = 0
+            local function build(minimal)
+                return Popup:new({
+                    style_id = style.id,
+                    minimal = minimal,
+                    border_thickness = 2,
+                    card_height_ratio = ratio,
+                    html_body = "<p>Short definition.</p>",
+                    header_word = "ephemeral",
+                    actions = { { spec = { text = "W" }, callback = noop } },
+                    kindle_tabs = { { label = "Dictionary", active = true }, { label = "Wiki", callback = noop } },
+                    breadcrumb_labels = { "one", "two" },
+                    breadcrumb_callback = noop,
+                    close_preview_callback = function()
+                        closed = closed + 1
+                        return true
+                    end,
+                })
+            end
+            local name = string.format("minimal %s %d%%", style.id, ratio * 100)
+            local full, p = build(false), build(true)
+            T.check(countTappable(full.container) > 0, name .. ": normal card has buttons")
+            T.check(countTappable(p.container) == 0, name .. ": nothing tappable on the card")
+            T.check(p._close_button == nil, name .. ": no Close button")
+            T.check(p.height < full.height, name .. ": card is shorter without the bars")
+            T.check(p.container:getSize().h == p.height,
+                string.format("%s: container height %d == %d", name, p.container:getSize().h, p.height))
+            T.check(p:onSwipeFollow(nil, { direction = "south" }) == true and closed == 1,
+                name .. ": swipe still closes the card")
+        end
+    end
+
+    local review = Popup:new({ minimal = true, custom_title = "Word to review", html_body = "<p>x</p>" })
+    T.check(review.custom_title == nil, "minimal: review card has no title")
+end
+
+-- Regression: card_height_ratio = 1.0 stays 100% across open -> Lookup history
+-- -> close -> new word, and onActionButton does not double-close / re-arm animation.
+do
+    local prev_settings = G_reader_settings
+    local prev_anim = package.loaded["floatingdictionary.modules/animation"]
+    local prev_ui = package.loaded["ui/uimanager"]
+    local prev_kvp = package.loaded["ui/widget/keyvaluepage"]
+    local prev_ds = package.loaded["datastorage"]
+    local prev_ld = package.loaded["luadata"]
+    local store = {}
+    G_reader_settings = {
+        readSetting = function(_, k) return store[k] end,
+        saveSetting = function(_, k, v) store[k] = v end,
+        isTrue = function(_, k) return store[k] == true end,
+        nilOrTrue = function(_, k) return store[k] ~= false end,
+    }
+    local animate_close_calls = 0
+    local animate_show_calls = 0
+    local close_calls = {}
+    local shown_kvp = 0
+    local last_kvp = nil
+    local kvp_entries = { { word = "alpha", time = 1, book_title = "Test Book" } }
+    local lookup_calls = {}
+    local next_ticks = {}
+    local event_order = {}
+    local function flushNextTicks()
+        while #next_ticks > 0 do
+            local fn = table.remove(next_ticks, 1)
+            fn()
+        end
+    end
+    package.loaded["ui/uimanager"] = {
+        show = function(_, w)
+            if w and w.title == "Dictionary lookup history" then
+                shown_kvp = shown_kvp + 1
+                last_kvp = w
+            else
+                table.insert(event_order, { kind = "show", widget = w })
+            end
+        end,
+        close = function(_, w) table.insert(close_calls, w) end,
+        setDirty = function(_, widget, mode)
+            table.insert(event_order, { kind = "dirty", widget = widget, mode = mode })
+        end,
+        nextTick = function(_, fn) table.insert(next_ticks, fn) end,
+        scheduleIn = noop,
+    }
+    package.loaded["ui/widget/keyvaluepage"] = { new = function(_, o) return o end }
+    package.loaded["datastorage"] = { getSettingsDir = function() return "/tmp" end }
+    package.loaded["luadata"] = {
+        open = function()
+            return {
+                readSetting = function()
+                    return kvp_entries
+                end,
+            }
+        end,
+    }
+
+    local Actions = dofile(T.plugin .. "/modules/actions.lua")
+    local Anim = package.loaded["floatingdictionary.modules/animation"]
+    local orig_anim_close = Anim and Anim.animateClose
+    local orig_anim_show = Anim and Anim.animateShow
+    if Anim then
+        Anim.animateClose = function()
+            animate_close_calls = animate_close_calls + 1
+        end
+        Anim.animateShow = function()
+            animate_show_calls = animate_show_calls + 1
+        end
+    end
+
+    local owner = {
+        path = T.plugin,
+        popup_stack = {},
+        cascade_history = {},
+        getExternalActions = function() return {} end,
+        getDictionaryRankMap = function() return {} end,
+        getInterfaceFontSize = function() return 20 end,
+        getVisibleActions = function() return {} end,
+        getActionCustomIcon = function() return nil end,
+    }
+    local req = package.loaded["floatingdictionary._require"]
+    req("modules/appearance_settings").attach(owner)
+    Actions.attach(owner)
+    req("modules/preview").attach(owner)
+    owner.lookupSelectedWord = function(_, _, text)
+        table.insert(lookup_calls, text)
+        return true
+    end
+
+    -- Refresh UIManager upvalue used inside preview/popup_widget by invoking
+    -- the real onActionButton + closeAllCards + Popup:new sequence directly.
+    local history_lines = {}
+    for i = 1, 80 do
+        history_lines[i] = "<p>Definition sense " .. i .. ": a detailed multi-line learner dictionary entry with examples.</p>"
+    end
+    local long_html = table.concat(history_lines)
+    owner:setCardHeightRatio(1.0)
+    owner:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
+    local edge = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_bottom_margin
+    local expected_h = SCREEN_H - math.max(edge, C.CARD_FULLSCREEN_TOP_CLEARANCE) - edge
+    local function openFull(word)
+        local p = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = owner:getCardHeightRatio(),
+            html_body = long_html,
+            header_word = word,
+            actions = {
+                {
+                    spec = { text = "H" },
+                    callback = function()
+                        return owner:runAction(C.ACTION_LOOKUP_HISTORY, {}, word, noop)
+                    end,
+                },
+            },
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        owner.popup_stack = { p }
+        owner.cascade_history = { { word = word, results = { { word = word, dict = "D", definition = long_html } } } }
+        owner.current_popup = p
+        return p
+    end
+
+    local p1 = openFull("first")
+    T.check(p1.height == expected_h, string.format("100%% before Lookup history: %d == %d", p1.height, expected_h))
+
+    p1:onActionButton(1)
+    T.check(p1._closed_by_action == true, "onActionButton marks popup _closed_by_action")
+    T.check(animate_close_calls == 0, "closeStackTop skips duplicate animateClose after onActionButton")
+    T.check(#owner.popup_stack == 0 and #owner.cascade_history == 0, "Lookup history empties stack and cascade history")
+    T.check(owner:getCardHeightRatio() == 1.0, "Lookup history leaves card_height_ratio at 1.0")
+    T.check(shown_kvp == 1 and last_kvp and type(last_kvp.close_callback) == "function",
+        "Lookup history opens KeyValuePage with close_callback")
+
+    -- Closing KeyValuePage with X (no entry selected) defers restore via nextTick,
+    -- marks the full screen dirty first, and skips partial wipe animation.
+    event_order = {}
+    animate_show_calls = 0
+    last_kvp.close_callback()
+    T.check(#owner.popup_stack == 0 and #next_ticks == 1,
+        "Lookup history close_callback defers card restore via nextTick")
+    flushNextTicks()
+    T.check(#owner.popup_stack == 1 and #owner.cascade_history == 1,
+        "Lookup history close_callback reopens previous card when no entry selected")
+    T.check(event_order[1] and event_order[1].kind == "dirty"
+        and event_order[1].widget == "all" and event_order[1].mode == "ui",
+        "nextTick calls UIManager:setDirty('all', 'ui') before restoring card")
+    T.check(event_order[2] and event_order[2].kind == "show"
+        and event_order[2].widget == owner.current_popup,
+        "restored card is shown right after full-screen setDirty")
+    T.check(animate_show_calls == 0,
+        "restoring card after Lookup history skips wipe animation")
+    T.check(owner.cascade_history[1].word == "first",
+        "reopened card preserves previous headword")
+    T.check(owner.current_popup and owner.current_popup.height == expected_h,
+        string.format("reopened card preserves 100%% height (%s == %d, ratio=%s, html_len=%s, style=%s)",
+            tostring(owner.current_popup and owner.current_popup.height),
+            expected_h,
+            tostring(owner.current_popup and owner.current_popup.card_height_ratio),
+            tostring(owner.current_popup and #(owner.current_popup.html_body or "")),
+            tostring(owner.current_popup and owner.current_popup.style_id)))
+
+    -- Duplicate close_callback does not reopen a second card
+    local restored_popup = owner.current_popup
+    last_kvp.close_callback()
+    flushNextTicks()
+    T.check(#owner.popup_stack == 1 and owner.current_popup == restored_popup,
+        "repeated close_callback does not reopen card twice")
+
+    -- Selecting an entry prevents close_callback from reopening the old card
+    local p_sel = openFull("before_pick")
+    last_kvp = nil
+    p_sel:onActionButton(1)
+    T.check(#owner.popup_stack == 0 and last_kvp ~= nil, "second Lookup history opens cleanly")
+    last_kvp.kv_pairs[2].callback()
+    T.check(#lookup_calls == 1 and lookup_calls[1] == "alpha", "selecting history entry runs lookup")
+    last_kvp.close_callback()
+    flushNextTicks()
+    T.check(#owner.popup_stack == 0 and #owner.cascade_history == 0,
+        "close_callback does not reopen old card after selecting a history entry")
+
+    -- Empty history restores card instead of leaving user on book without card
+    local p_empty = openFull("empty_case")
+    kvp_entries = {}
+    last_kvp = nil
+    animate_show_calls = 0
+    p_empty:onActionButton(1)
+    T.check(#owner.popup_stack == 1 and owner.cascade_history[1].word == "empty_case",
+        "empty Lookup history restores active card")
+    T.check(animate_show_calls == 0,
+        "empty Lookup history restore skips wipe animation")
+
+    local p2 = openFull("second")
+    T.check(p2.card_height_ratio == 1.0, "reopened card receives card_height_ratio = 1.0")
+    T.check(p2.height == expected_h, string.format("100%% after Lookup history: %d == %d", p2.height, expected_h))
+
+    if Anim then
+        Anim.animateClose = orig_anim_close
+        Anim.animateShow = orig_anim_show
+    end
+    package.loaded["floatingdictionary.modules/animation"] = prev_anim
+    package.loaded["ui/uimanager"] = prev_ui
+    package.loaded["ui/widget/keyvaluepage"] = prev_kvp
+    package.loaded["datastorage"] = prev_ds
+    package.loaded["luadata"] = prev_ld
+    G_reader_settings = prev_settings
 end
 
 T.finish("test_popup_layout")

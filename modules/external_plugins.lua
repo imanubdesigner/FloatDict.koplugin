@@ -19,7 +19,6 @@ end
 local L10n = requireLocal("l10n")
 local _ = L10n.gettext
 local C = requireLocal("modules/constants")
-local U = requireLocal("modules/utils")
 
 -- Buttons registered by other plugins (e.g. X-Ray) via the modern
 -- ReaderDictionary:addToDictButtons API, keyed by spec.id. Shared at
@@ -28,6 +27,65 @@ local U = requireLocal("modules/utils")
 -- reasoning as fastdict_shared further down this file. Read by
 -- discoverExternalButtons(), written by the addToDictButtons patch.
 local modern_plugin_buttons_shared = {}
+
+local KNOWN_EXTERNAL_PLUGIN_NAMES = {
+	vocabbuilder = "Vocabulary Builder",
+	ankiconnect = "Anki",
+	anki = "Anki",
+	wordreference = "WordReference",
+	assistant = "AI Assistant",
+	xray = "X-Ray",
+}
+
+local function prettifyPluginId(raw)
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local key = raw:lower():gsub("%.koplugin$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if key == "" then
+		return nil
+	end
+	if KNOWN_EXTERNAL_PLUGIN_NAMES[key] then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES[key]
+	end
+	local cleaned = key:gsub("[_%-%./]+", " "):gsub("%s+", " ")
+	local titled = cleaned:gsub("(%a)([%w']*)", function(first, rest)
+		return first:upper() .. rest
+	end)
+	return titled ~= "" and titled or nil
+end
+
+local function resolveExternalPluginName(spec, key)
+	if type(spec) == "table" and type(spec.source_plugin) == "string" and spec.source_plugin ~= "" then
+		return spec.source_plugin
+	end
+	if type(spec) == "table" and type(spec.callback) == "function" then
+		local ok, info = pcall(debug.getinfo, spec.callback, "S")
+		local src = ok and info and info.source or nil
+		if type(src) == "string" then
+			local dir_name = src:match("([^/\\]+)%.koplugin[/\\]")
+			if dir_name and dir_name:lower() ~= "floatdict" then
+				return prettifyPluginId(dir_name)
+			end
+		end
+	end
+	local lower_key = type(key) == "string" and key:lower() or ""
+	if lower_key:find("vocab", 1, true)
+		or lower_key:find("save_with_meaning", 1, true)
+		or lower_key:find("forgot", 1, true)
+		or lower_key:find("got_it", 1, true) then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES.vocabbuilder
+	elseif lower_key:find("assistant", 1, true) then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES.assistant
+	elseif lower_key:find("xray", 1, true) then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES.xray
+	elseif lower_key:find("anki", 1, true) then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES.anki
+	elseif lower_key:find("wordreference", 1, true) then
+		return KNOWN_EXTERNAL_PLUGIN_NAMES.wordreference
+	end
+	return nil
+end
 
 local M = {}
 
@@ -65,6 +123,7 @@ function FloatingDictionary:getExternalActions()
 					short_label = label,
 					kind = "external_button",
 					ext_key = key,
+					source_plugin = resolveExternalPluginName(spec, key),
 				}
 				by_id[action.id] = action
 				table.insert(list, action)
@@ -81,26 +140,22 @@ function FloatingDictionary:getExternalActions()
 end
 
 -- "Other plugins" submenu -----------------------------------------------------
--- Buttons registered by other installed dictionary plugins (e.g. Wikipedia,
--- Assistant), listed by name with a master on/off switch above them. Styled
--- like "Small menu buttons" above: each entry shows its position and current
--- shown/hidden state, and tapping it opens a small sub-menu with Move up /
--- Move down / Show-Hide. Reuses the same moveAction / isActionVisible /
--- setActionVisible plumbing as the main "Buttons shown in preview" menu, just
--- filtered down to only the "ext:" (other-plugin) action ids.
+-- Kept for backwards compatibility: external buttons now live directly inside
+-- Buttons & Icons > Popup buttons in real bar order, using the same 2-level
+-- per-button submenu (Shown / Icon / Text label / Move up / Move down).
 function FloatingDictionary:genOtherPluginsMenu()
-	local items = {}
-
-	table.insert(items, {
-		text = _("Show buttons from other plugins"),
-		checked_func = function()
-			return self:isShowExternalButtonsEnabled()
-		end,
-		callback = function()
-			self:setShowExternalButtonsEnabled(not self:isShowExternalButtonsEnabled())
-		end,
-		separator = true,
-	})
+	local items = {
+		{
+			text = _("Show buttons from other plugins"),
+			checked_func = function()
+				return self:isShowExternalButtonsEnabled()
+			end,
+			callback = function()
+				self:setShowExternalButtonsEnabled(not self:isShowExternalButtonsEnabled())
+			end,
+			separator = true,
+		},
+	}
 
 	self:getExternalActions()
 	local orderable = {}
@@ -118,93 +173,9 @@ function FloatingDictionary:genOtherPluginsMenu()
 		return items
 	end
 
-	self._other_plugin_selected = self._other_plugin_selected or orderable[1].id
-	local selected_still_present = false
-	for _, action in ipairs(orderable) do
-		if action.id == self._other_plugin_selected then
-			selected_still_present = true
-			break
-		end
+	local function rebuildSelf()
+		return self:genOtherPluginsMenu()
 	end
-	if not selected_still_present then
-		self._other_plugin_selected = orderable[1].id
-	end
-
-	local function refresh(touchmenu_instance)
-		if not touchmenu_instance then
-			return
-		end
-		touchmenu_instance.item_table = self:genOtherPluginsMenu()
-		touchmenu_instance:updateItems()
-	end
-
-	table.insert(items, {
-		text = _("Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."),
-		enabled = false,
-		separator = true,
-	})
-
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			return T(_("Move up: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, -1)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			return T(_("Move down: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, 1)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local visible = self:isActionVisible(self._other_plugin_selected)
-			return T(visible and _("Hide: %1") or _("Show: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:setActionVisible(self._other_plugin_selected, not self:isActionVisible(self._other_plugin_selected))
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local custom = self:getActionCustomLabel(self._other_plugin_selected)
-			local current = custom or (action and U.getButtonInitial(action.short_label or action.label)) or "?"
-			return T(_("Button text: %1 (currently \"%2\")"),
-				action and action.label or self._other_plugin_selected, current)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomLabelDialog(self._other_plugin_selected, touchmenu_instance, self.genOtherPluginsMenu)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local icon_path = self:getActionCustomIcon(self._other_plugin_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
-			return T(_("Button icon: %1 (currently: %2)"),
-				action and action.label or self._other_plugin_selected, current)
-		end,
-		separator = true,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomIconPicker(self._other_plugin_selected, touchmenu_instance, self.genOtherPluginsMenu)
-		end,
-	})
 
 	for pos, action in ipairs(orderable) do
 		local action_id = action.id
@@ -213,14 +184,8 @@ function FloatingDictionary:genOtherPluginsMenu()
 				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
 				return T("%1. %2 (%3)", pos, action.label, visibility)
 			end,
-			radio = true,
-			checked_func = function()
-				return self._other_plugin_selected == action_id
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self._other_plugin_selected = action_id
-				refresh(touchmenu_instance)
+			sub_item_table_func = function()
+				return self:genSingleButtonSubmenu(action_id, rebuildSelf, _("Other plugins"))
 			end,
 		})
 	end
@@ -236,11 +201,12 @@ function FloatingDictionary:setShowExternalButtonsEnabled(enabled)
 	G_reader_settings:saveSetting(C.SETTING_SHOW_EXTERNAL_BUTTONS, enabled and true or false)
 end
 
--- Per-button visibility for buttons harvested from other plugins. Setting
--- key is inline (not a top-level local) because main.lua is at LuaJIT's
--- 200-locals limit. Explicit user choice always wins; with no choice saved,
--- every button is shown except the extra Assistant buttons (Wikipedia (AI),
--- Term X-Ray (AI), custom prompts): only Dictionary (AI) is on by default.
+-- Per-button visibility for buttons harvested from other plugins. Explicit
+-- user choice always wins (reading floatingdictionary_external_buttons_visibility,
+-- with fallback to SETTING_VISIBLE_ACTIONS["ext:<key>"] for compatibility).
+-- Newly discovered external buttons default to hidden (false) so enabling
+-- "Show buttons from other plugins" lists them under Hidden without cluttering
+-- the card bar automatically.
 function FloatingDictionary:isAssistantButtonId(id)
 	return type(id) == "string" and id:sub(1, 10) == "assistant_"
 end
@@ -254,13 +220,17 @@ end
 
 function FloatingDictionary:isExternalButtonVisible(key)
 	if not key then
-		return true
+		return false
 	end
 	local saved = G_reader_settings:readSetting("floatingdictionary_external_buttons_visibility")
 	if type(saved) == "table" and type(saved[key]) == "boolean" then
 		return saved[key]
 	end
-	return not (self:isAssistantButtonId(key) and key ~= "assistant_dictionary")
+	local visible_saved = G_reader_settings:readSetting(C.SETTING_VISIBLE_ACTIONS)
+	if type(visible_saved) == "table" and type(visible_saved["ext:" .. key]) == "boolean" then
+		return visible_saved["ext:" .. key]
+	end
+	return false
 end
 
 function FloatingDictionary:setExternalButtonVisible(key, visible)
@@ -594,6 +564,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 				text = btn_text,
 				icon = spec.icon,
 				disabled = not enabled,
+				source_plugin = resolveExternalPluginName(spec, spec.id),
 				callback = function()
 					return spec.callback(fake_popup)
 				end,
@@ -631,7 +602,12 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 					and spec.id ~= C.ACTION_VOCABULARY
 					and type(spec.callback) == "function"
 					and not (spec.id and seen_ids[spec.id]) then
-					table.insert(discovered, spec)
+					local copy = {}
+					for k, v in pairs(spec) do
+						copy[k] = v
+					end
+					copy.source_plugin = resolveExternalPluginName(spec, self:getExternalButtonKey(spec))
+					table.insert(discovered, copy)
 					if spec.id then
 						seen_ids[spec.id] = true
 					end

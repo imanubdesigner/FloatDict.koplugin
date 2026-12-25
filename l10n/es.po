@@ -793,9 +793,6 @@ msgstr "Buscar con preajuste"
 msgid "No matches for '%1' were found."
 msgstr "No se encontraron coincidencias para '%1'."
 
-msgid "Kindle options"
-msgstr "Opciones de Kindle"
-
 msgid "Use icons for Kindle tabs"
 msgstr "Usar iconos en las pestañas Kindle"
 
@@ -867,3 +864,141 @@ msgstr "Nombre de rama no válido: %1"
 
 msgid "Install branch"
 msgstr "Instalar rama"
+
+msgid "Bold Duotone"
+msgstr "Bold Duotone"
+
+msgid "Button display: %1"
+msgstr "Visualización de botones: %1"
+
+msgid "Buttons & Icons"
+msgstr "Botones e iconos"
+
+msgid "Editorial Line"
+msgstr "Editorial Line"
+
+msgid "Enable small menu (card <60% height)"
+msgstr "Activar menú pequeño (tarjeta <60% altura)"
+
+msgid "Icon set: %1"
+msgstr "Conjunto de iconos: %1"
+
+msgid "Custom folder"
+msgstr "Carpeta personalizada"
+
+msgid "Icon: %1"
+msgstr "Icono: %1"
+
+msgid "Icons"
+msgstr "Iconos"
+
+msgid "Custom folder path: %1"
+msgstr "Ruta de carpeta personalizada: %1"
+
+msgid "Kindle Dictionary tab: %1"
+msgstr "Pestaña Diccionario Kindle: %1"
+
+msgid "Kindle Dictionary tab: %1 (tab icons off)"
+msgstr "Pestaña Diccionario Kindle: %1 (iconos de pestaña desactivados)"
+
+msgid "Minimal mode"
+msgstr "Modo minimalista"
+
+msgid "Popup buttons"
+msgstr "Botones del popup"
+
+msgid "Reset icon to set default"
+msgstr "Restablecer icono al predeterminado del conjunto"
+
+msgid "Selection & Small menu"
+msgstr "Selección y menú pequeño"
+
+msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
+msgstr "Muestra solo la palabra y su definición: sin botones, pestañas, nombre del diccionario ni contador de resultados. Desliza a izquierda/derecha para cambiar de diccionario; toca fuera de la tarjeta para cerrarla."
+
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+msgstr "Muestra el menú pequeño Resaltar / Añadir nota / Guardar para repasar junto a la selección (desactivado si la tarjeta mide un 60% o más). Es independiente de la tarjeta del diccionario: puedes desactivar cualquiera por separado."
+
+msgid "Shown"
+msgstr "Visible"
+
+msgid "Small menu buttons (text only)"
+msgstr "Botones del menú pequeño (solo texto)"
+
+msgid "Special icons"
+msgstr "Iconos especiales"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Text label: %1"
+msgstr "Etiqueta de texto: %1"
+
+msgid "default (%1)"
+msgstr "predeterminado (%1)"
+
+msgid "text (override)"
+msgstr "texto (anulación)"
+
+msgid "(plugins off)"
+msgstr "(plugins desactivados)"
+
+msgid "Hidden"
+msgstr "Ocultos"
+
+msgid "Icon: %1 (switches to Mixed)"
+msgstr "Icono: %1 (cambia a Mixto)"
+
+msgid "Icons (%1)"
+msgstr "Iconos (%1)"
+
+msgid "In bar"
+msgstr "En la barra"
+
+msgid "Mixed"
+msgstr "Mixto"
+
+msgid "Mixed (%1)"
+msgstr "Mixto (%1)"
+
+msgid "Reset icon to default"
+msgstr "Restablecer icono predeterminado"
+
+msgid "Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set). Customize individual icons in Buttons & Icons > Special icons."
+msgstr "Muestra el icono de cada acción en lugar del texto en la barra superior de Kindle (vuelve al texto si no hay icono). Personaliza iconos especiales en Botones e iconos > Iconos especiales."
+
+msgid "Text label (fallback): %1"
+msgstr "Etiqueta de texto (respaldo): %1"
+
+msgid "[Ico]"
+msgstr "[Ico]"
+
+msgid "[Txt: %1]"
+msgstr "[Txt: %1]"
+
+msgid "Use icon"
+msgstr "Usar icono"
+
+msgid "none"
+msgstr "ninguno"
+
+msgid "Dictionary bar buttons"
+msgstr "Botones de barra del diccionario"
+
+msgid "Kindle layout"
+msgstr "Diseño Kindle"
+
+msgid "Set individual buttons to icon or text inside Dictionary bar buttons."
+msgstr "Configura botones individuales como icono o texto dentro de Botones de barra del diccionario."
+
+msgid "not set"
+msgstr "sin configurar"
+
+msgid "Use Editorial Line or Bold Duotone for built-in icons."
+msgstr "Usa Editorial Line o Bold Duotone para los iconos integrados."
+
+msgid "%1 (custom)"
+msgstr "%1 (personalizado)"
+
+msgid "Use set default"
+msgstr "Usar predeterminado del conjunto"

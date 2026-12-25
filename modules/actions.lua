@@ -1199,7 +1199,7 @@ end
 
 -- Opens KOReader's dictionary lookup history (same data and page as
 -- Menu > Dictionary lookup history) without touching the keyboard.
-function FloatingDictionary:showLookupHistory(dict_self)
+function FloatingDictionary:showLookupHistory(dict_self, restore_context)
 	local ok, history = pcall(function()
 		local DataStorage = require("datastorage")
 		local LuaData = require("luadata")
@@ -1207,10 +1207,14 @@ function FloatingDictionary:showLookupHistory(dict_self)
 	end)
 	local entries = ok and history and history:readSetting("lookup_history")
 	if type(entries) ~= "table" or #entries == 0 then
+		if restore_context and type(self.restoreCascadeContext) == "function" then
+			self:restoreCascadeContext(restore_context, false)
+		end
 		return self:notify(_("No lookup history yet."))
 	end
 	local KeyValuePage = require("ui/widget/keyvaluepage")
 	local kv_pairs, previous_title = {}, nil
+	local selected_entry = false
 	for i = #entries, 1, -1 do
 		local value = entries[i]
 		if value.book_title ~= previous_title then
@@ -1221,6 +1225,7 @@ function FloatingDictionary:showLookupHistory(dict_self)
 			os.date("%Y-%m-%d %H:%M:%S", value.time or 0),
 			value.word,
 			callback = function()
+				selected_entry = true
 				self:lookupSelectedWord(dict_self, value.word)
 			end,
 		})
@@ -1229,6 +1234,19 @@ function FloatingDictionary:showLookupHistory(dict_self)
 		title = _("Dictionary lookup history"),
 		value_overflow_align = "right",
 		kv_pairs = kv_pairs,
+		close_callback = function()
+			if not selected_entry and restore_context and type(self.restoreCascadeContext) == "function" then
+				UIManager:nextTick(function()
+					if selected_entry then
+						return
+					end
+					-- Mark the whole screen dirty before redrawing the card so
+					-- KeyValuePage's top header does not linger on e-ink.
+					UIManager:setDirty("all", "ui")
+					self:restoreCascadeContext(restore_context, false)
+				end)
+			end
+		end,
 	}))
 	return true
 end
@@ -1258,6 +1276,10 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 	-- whole lookup session. Their own dict_close_callbacks are skipped since
 	-- dict_close_callback (this action's own) is about to run instead.
 	local function proceed()
+		local restore_context
+		if action_id == C.ACTION_LOOKUP_HISTORY and type(self.captureCascadeContext) == "function" then
+			restore_context = self:captureCascadeContext()
+		end
 		self:closeAllCards(false)
 
 		if action_id == C.ACTION_HIGHLIGHT then
@@ -1278,7 +1300,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			local result = self:addSelectionToWordReview(search_text, definition_text)
 			return result
 		elseif action_id == C.ACTION_LOOKUP_HISTORY then
-			return self:showLookupHistory(dict_self)
+			return self:showLookupHistory(dict_self, restore_context)
 		elseif action_id == C.ACTION_OPEN_VOCAB then
 			return self:openVocabBuilder()
 		elseif action_id == C.ACTION_TRANSLATE then
