@@ -593,7 +593,7 @@ function ButtonBarEditor:buildButtonsBody(y)
 		local name_x = tap_x + icon_col_w
 		local name_w = math.max(S(40), self.inner_w - check_col_w - gutter - icon_col_w - chevron_w - right_controls_w - S(2))
 		local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
-		local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, dark_gray) or nil
+		local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, in_bar and dark_gray or disabled_arrow) or nil
 
 		-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter)
 		self:addHitBox(self.pad, row_y, check_col_w, self.row_h, function()
@@ -655,7 +655,14 @@ function ButtonBarEditor:buildButtonsBody(y)
 
 			local ix = ox + tap_x
 			if icon_w then
-				icon_w:paintTo(bb, ix + math.floor((icon_col_w - icon_sz) / 2), ry + math.floor((self.row_h - icon_sz) / 2))
+				local draw_ix = ix + math.floor((icon_col_w - icon_sz) / 2)
+				local draw_iy = ry + math.floor((self.row_h - icon_sz) / 2)
+				icon_w:paintTo(bb, draw_ix, draw_iy)
+				-- Extra wash so thick black SVG strokes match the muted label on e-ink;
+				-- preview strip keeps dim = false and stays solid black.
+				if not in_bar and bb.lightenRect then
+					bb:lightenRect(draw_ix, draw_iy, icon_sz, icon_sz)
+				end
 			elseif badge_tw then
 				local bsz = badge_tw:getSize()
 				local bw = math.min(icon_col_w - S(4), bsz.w + S(8))

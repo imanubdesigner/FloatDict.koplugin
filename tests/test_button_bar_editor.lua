@@ -338,11 +338,36 @@ tapBoxAt(editor, editor.pad + 2 * seg_mid_w + 10, set_y)
 T.check(plugin._folder_chooser_opened == true, "tapping Custom without folder opens folder chooser")
 T.check(plugin:getIconSet() == C.ICON_SET_CUSTOM, "folder chooser confirms and activates Custom icon set")
 
--- Paint smoke check (live preview + rows + StrictColor8/RGB32)
+-- Paint smoke check (live preview keeps solid black icons; inactive row dims icon + chevron)
+local lighten_calls = 0
+fake_bb.lightenRect = function() lighten_calls = lighten_calls + 1 end
 fake_bb.texts = {}
 fake_bb.icons = {}
+local hidden_id = plugin:getVisibleActions()[1].id
+plugin:setActionVisible(hidden_id, false)
+editor:rebuild()
 editor:paintTo(fake_bb, 0, 0)
 T.check(#fake_bb.icons > 0 and #fake_bb.texts > 0, "ButtonBarEditor paints real SVG icons and text labels")
+local preview_y_limit = editor.pad + editor.header_h + 6 + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h
+local preview_has_dim = false
+for _i, ic in ipairs(fake_bb.icons) do
+    if ic.y < preview_y_limit and ic.dim then
+        preview_has_dim = true
+    end
+end
+T.check(not preview_has_dim, "top preview strip keeps all icons undimmed (solid black)")
+local inactive_chev_fg = nil
+for _i, w in ipairs(editor._widgets) do
+    if w.text == "›" and w.fgcolor and w.fgcolor.color8 == bb_mod.COLOR_GRAY.color8 then
+        inactive_chev_fg = w.fgcolor
+        break
+    end
+end
+T.check(inactive_chev_fg and lighten_calls > 0,
+    "inactive row attenuates SVG icon via lightenRect and renders chevron in COLOR_GRAY")
+plugin:setActionVisible(hidden_id, true)
+editor:rebuild()
+fake_bb.lightenRect = nil
 
 -- Direct checkbox toggle hides first visible action in 1 tap
 local first_vis_before = plugin:getVisibleActions()[1].id
