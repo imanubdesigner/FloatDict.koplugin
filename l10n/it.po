@@ -1010,7 +1010,34 @@ msgid "Use Editorial Line or Bold Duotone for built-in icons."
 msgstr "Usa Editorial Line o Bold Duotone per le icone integrate."
 
 msgid "%1 (custom)"
-msgstr "%1 (custom)"
+msgstr "%1 (personalizzata)"
 
 msgid "Use set default"
 msgstr "Usa predefinita del set"
+
+msgid "Dict"
+msgstr "Diz."
+
+msgid "Dictionary lookup history"
+msgstr "Cronologia ricerche del dizionario"
+
+msgid "History"
+msgstr "Cronologia"
+
+msgid "Lookup history"
+msgstr "Cronologia ricerche"
+
+msgid "No lookup history yet."
+msgstr "Nessuna cronologia ricerche al momento."
+
+msgid "Search dictionary"
+msgstr "Cerca nel dizionario"
+
+msgid "Vocab"
+msgstr "Vocab."
+
+msgid "Vocabulary Builder"
+msgstr "Raccolta vocaboli"
+
+msgid "Vocabulary Builder is not available. Enable the plugin first."
+msgstr "Raccolta vocaboli non disponibile. Attiva prima il plugin."

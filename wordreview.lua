@@ -780,6 +780,33 @@ function WordReview:loadHistory(plugin)
 	return data
 end
 
+-- Atomic replace when supported; on FAT/vfat (e.g. Kindle .sdr/) where
+-- os.rename refuses to overwrite an existing destination, move the old file
+-- aside to a backup first and restore it if the second rename fails.
+local function replaceHistoryFile(tmp_path, path)
+	if os.rename(tmp_path, path) then
+		return true
+	end
+	if lfs.attributes(path, "mode") ~= "file" then
+		os.remove(tmp_path)
+		return false
+	end
+	local bak_path = path .. ".bak"
+	os.remove(bak_path)
+	if not os.rename(path, bak_path) then
+		os.remove(tmp_path)
+		return false
+	end
+	if os.rename(tmp_path, path) then
+		os.remove(bak_path)
+		return true
+	end
+	-- Restore the previous history file so a failed replace never loses data.
+	os.rename(bak_path, path)
+	os.remove(tmp_path)
+	return false
+end
+
 function WordReview:saveHistory(plugin, history)
 	local sidecar_dir = self:getSidecarDir(plugin)
 	if not sidecar_dir then
@@ -825,11 +852,9 @@ function WordReview:saveHistory(plugin, history)
 
 	-- Atomic-ish replace: write to a temp file first, then rename over the
 	-- real one, so a crash mid-write never leaves a half-written, unreadable
-	-- history file behind.
-	local ok_rename = os.rename(tmp_path, path)
-	if not ok_rename then
+	-- history file behind (with backup rollback for FAT/vfat targets).
+	if not replaceHistoryFile(tmp_path, path) then
 		logger.warn("WordReview: failed to replace history file:", path)
-		os.remove(tmp_path)
 		return false
 	end
 
@@ -1480,10 +1505,8 @@ function WordReview:saveHistoryToPath(path, history)
 		return false
 	end
 
-	local ok_rename = os.rename(tmp_path, path)
-	if not ok_rename then
+	if not replaceHistoryFile(tmp_path, path) then
 		logger.warn("WordReview: failed to replace history file:", path)
-		os.remove(tmp_path)
 		return false
 	end
 
@@ -2050,7 +2073,11 @@ function WordReview:showManageWordsScreen(plugin)
 		-- GRID_COLS boxes; it never starts a row from the middle column.
 		local grid_inner_w = content_w
 		local box_w = math.floor((grid_inner_w - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS)
-		local box_h = Font:getFace("cfont", UI_FONT_SIZE - 1).orig_size + Screen:scaleBySize(18)
+		local box_label_face = Font:getFace("cfont", UI_FONT_SIZE - 1)
+		local box_h = math.max(
+			Screen:scaleBySize(44),
+			(box_label_face.size or Screen:scaleBySize(UI_FONT_SIZE - 1)) + Screen:scaleBySize(20)
+		)
 
 		local reserved_h = SIDE_MARGIN -- top margin
 			+ TOP_BAR_HEIGHT + SECTION_GAP

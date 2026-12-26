@@ -89,13 +89,17 @@ local function resolveIconFile(path)
 	local fixed = raw:gsub("[cC][uU][rR][rR][eE][nN][tT][cC][oO][lL][oO][rR]", "#000000")
 	local out_path = getSvgCacheDir() .. "/" .. hashString(cache_key) .. ".svg"
 	local out_attr = (ok_lfs and lfs and type(lfs.attributes) == "function") and lfs.attributes(out_path) or nil
-	if not (out_attr and out_attr.mode == "file") then
+	if not (out_attr and out_attr.mode == "file" and (out_attr.size == nil or out_attr.size > 0)) then
 		local out = io.open(out_path, "wb")
 		if not out then
 			return path
 		end
-		out:write(fixed)
-		out:close()
+		local ok_w = out:write(fixed)
+		local ok_c = out:close()
+		if not ok_w or not ok_c then
+			pcall(os.remove, out_path)
+			return path
+		end
 	end
 
 	svg_resolve_cache[cache_key] = out_path

@@ -26,6 +26,14 @@ math.randomseed = function(seed)
     return orig_randomseed(seed)
 end
 
+package.loaded["dump"] = function(t)
+    local parts = {}
+    for k in pairs((t and t.words) or {}) do
+        parts[#parts + 1] = k
+    end
+    return "{ words = { " .. table.concat(parts, ", ") .. " } }"
+end
+
 local WordReview = dofile(T.plugin .. "/wordreview.lua")
 math.randomseed = orig_randomseed
 
@@ -186,5 +194,56 @@ T.check(WordReview:isAutoSaveEnabled() == false and auto_item.checked_func() == 
 
 WordReview.recordLookup = orig_recordLookup
 loaded_wr.recordLookup = orig_loaded_record
+
+-- 6. Safe FAT/vfat replace in saveHistoryToPath (overwrite + rollback)
+do
+    local tmp_dir = "/tmp/floatdict_wr_test_" .. tostring(math.random(100000, 999999))
+    os.execute('mkdir -p "' .. tmp_dir .. '"')
+    local hist_path = tmp_dir .. "/wordreview_history.lua"
+    local orig_rename = os.rename
+    local orig_lfs_attr = package.loaded["libs/libkoreader-lfs"].attributes
+    package.loaded["libs/libkoreader-lfs"].attributes = function(p, field)
+        if field == "mode" then
+            if p == tmp_dir then return "directory" end
+            return T.fileExists(p) and "file" or nil
+        end
+        return orig_lfs_attr and orig_lfs_attr(p, field) or nil
+    end
+
+    T.check(WordReview:saveHistoryToPath(hist_path, { words = { first = { word = "first", count = 1 } } }) == true,
+        "initial saveHistoryToPath succeeds")
+    T.check(T.contains(T.readFile(hist_path), "first"), "initial history file written")
+
+    -- Simulate FAT/vfat refusing to overwrite an existing destination directly.
+    os.rename = function(src, dst)
+        if dst == hist_path and T.fileExists(dst) then
+            return nil, "exists"
+        end
+        return orig_rename(src, dst)
+    end
+    T.check(WordReview:saveHistoryToPath(hist_path, { words = { second = { word = "second", count = 2 } } }) == true,
+        "saveHistoryToPath overwrites existing file on FAT/vfat rename error")
+    T.check(T.contains(T.readFile(hist_path), "second"), "updated history file written via backup swap")
+    T.check(not T.fileExists(hist_path .. ".bak") and not T.fileExists(hist_path .. ".tmp"),
+        "no leftover .bak or .tmp after FAT/vfat swap")
+
+    -- Simulate failure on the second rename (tmp -> path) and verify rollback preserves previous file.
+    os.rename = function(src, dst)
+        if dst == hist_path and src == hist_path .. ".tmp" then
+            return nil, "simulated failure"
+        end
+        return orig_rename(src, dst)
+    end
+    T.check(WordReview:saveHistoryToPath(hist_path, { words = { third = { word = "third", count = 3 } } }) == false,
+        "saveHistoryToPath returns false when second rename fails")
+    T.check(T.contains(T.readFile(hist_path), "second"),
+        "previous history file restored intact after failed replace")
+    T.check(not T.fileExists(hist_path .. ".bak") and not T.fileExists(hist_path .. ".tmp"),
+        "no leftover .bak or .tmp after rollback")
+
+    os.rename = orig_rename
+    package.loaded["libs/libkoreader-lfs"].attributes = orig_lfs_attr
+    T.rmrf(tmp_dir)
+end
 
 T.finish("test_wordreview")

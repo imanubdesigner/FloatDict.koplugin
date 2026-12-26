@@ -1014,3 +1014,30 @@ msgstr "%1 (personalizado)"
 
 msgid "Use set default"
 msgstr "Usar padrão do conjunto"
+
+msgid "Dict"
+msgstr "Dic."
+
+msgid "Dictionary lookup history"
+msgstr "Histórico de consultas do dicionário"
+
+msgid "History"
+msgstr "Histórico"
+
+msgid "Lookup history"
+msgstr "Histórico de consultas"
+
+msgid "No lookup history yet."
+msgstr "Ainda não há histórico de consultas."
+
+msgid "Search dictionary"
+msgstr "Pesquisar no dicionário"
+
+msgid "Vocab"
+msgstr "Vocab."
+
+msgid "Vocabulary Builder"
+msgstr "Vocabulário"
+
+msgid "Vocabulary Builder is not available. Enable the plugin first."
+msgstr "O Vocabulário não está disponível. Ative primeiro o plugin."

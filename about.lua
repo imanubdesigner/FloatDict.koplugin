@@ -89,6 +89,13 @@ local function buildLogo(box_w, box_h)
 	local size = math.min(box_w, box_h)
 	local border = Screen:scaleBySize(4)
 	local inner = size - 2 * border
+	-- Font:getFace applies Screen:scaleBySize internally, so convert the
+	-- already-scaled box size back to logical units first to avoid double scaling.
+	local unit_scale = Screen:scaleBySize(100) / 100
+	if unit_scale <= 0 then
+		unit_scale = 1
+	end
+	local monogram_font_size = math.max(12, math.floor(size * 0.42 / unit_scale + 0.5))
 	return FrameContainer:new({
 		bordersize = border,
 		color = Blitbuffer.COLOR_BLACK,
@@ -100,7 +107,7 @@ local function buildLogo(box_w, box_h)
 			dimen = Geom:new({ w = inner, h = inner }),
 			TextWidget:new({
 				text = "FD",
-				face = Font:getFace("tfont", math.floor(size * 0.42)),
+				face = Font:getFace("tfont", monogram_font_size),
 				bold = true,
 				fgcolor = Blitbuffer.COLOR_BLACK,
 			}),

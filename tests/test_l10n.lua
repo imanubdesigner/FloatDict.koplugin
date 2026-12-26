@@ -19,26 +19,148 @@ local L = dofile(T.plugin .. "/l10n.lua")
 
 local L10N_DIR = T.plugin .. "/l10n"
 
--- msgid -> msgstr, straight from the file (independent of l10n.lua's parser)
+-- msgid -> msgstr, parsed block-by-block (independent of l10n.lua's parser),
+-- tracking duplicates, fuzzy entries, multiline strings, and empty msgstr.
 local function readCatalog(path)
     local data = T.readFile(path)
     assert(data, "cannot read " .. path)
     local cat = {}
-    for id, str in data:gmatch('\nmsgid "([^\n]*)"\nmsgstr "([^\n]*)"') do
-        if id ~= "" then
-            cat[id] = str
+    local dups = {}
+    local empties = {}
+    local fuzzies = {}
+    local state = nil
+    local cur_id, cur_str = nil, nil
+    local cur_fuzzy = false
+
+    local function flush()
+        if cur_id == nil then
+            return
+        end
+        if cur_id ~= "" then
+            if cur_fuzzy then
+                fuzzies[#fuzzies + 1] = cur_id
+            end
+            if cat[cur_id] ~= nil then
+                dups[#dups + 1] = cur_id
+            end
+            if (cur_str or "") == "" then
+                empties[#empties + 1] = cur_id
+            end
+            cat[cur_id] = cur_str or ""
+        end
+        cur_id, cur_str, cur_fuzzy, state = nil, nil, false, nil
+    end
+
+    for raw_line in (data .. "\n"):gmatch("([^\n]*)\n") do
+        local line = raw_line:gsub("\r$", "")
+        if line:match("^%s*$") then
+            flush()
+        elseif line:match("^#,.*fuzzy") then
+            cur_fuzzy = true
+        elseif line:match("^#") then
+            -- comment line
+        else
+            local id = line:match('^msgid%s+"(.*)"%s*$')
+            local str = line:match('^msgstr%s+"(.*)"%s*$')
+            local cont = line:match('^"(.*)"%s*$')
+            if id then
+                flush()
+                cur_id = id
+                state = "id"
+            elseif str and state == "id" then
+                cur_str = str
+                state = "str"
+            elseif cont and state == "id" then
+                cur_id = cur_id .. cont
+            elseif cont and state == "str" then
+                cur_str = cur_str .. cont
+            end
         end
     end
-    return cat
+    flush()
+    return cat, dups, empties, fuzzies
 end
 
 local function placeholders(s)
     local found = {}
-    for n in s:gmatch("%%(%d)") do
+    for n in s:gmatch("%%([1-9ds])") do
         found[#found + 1] = n
     end
     table.sort(found)
     return table.concat(found, ",")
+end
+
+local function collectSourceMsgids()
+    local files = {}
+    local cmd = 'ls "' .. T.plugin .. '"/*.lua "' .. T.plugin .. '"/modules/*.lua'
+    local p = io.popen(cmd)
+    for path in p:lines() do
+        local base = path:match("([^/]+)$")
+        -- _meta.lua uses KOReader's gettext; l10n.lua implements gettext.
+        if base ~= "_meta.lua" and base ~= "l10n.lua" then
+            files[#files + 1] = path
+        end
+    end
+    p:close()
+
+    local found = {}
+    for _, path in ipairs(files) do
+        local src = T.readFile(path) or ""
+        local i, n = 1, #src
+        while i <= n do
+            local ch = src:sub(i, i)
+            if ch == "-" and src:sub(i + 1, i + 1) == "-" then
+                local eq = src:match("^%-%-%[(=*)%[", i)
+                if eq then
+                    local close_s, close_e = src:find("]" .. eq .. "]", i + 4 + #eq, true)
+                    i = close_e and (close_e + 1) or (n + 1)
+                else
+                    local nl = src:find("\n", i + 2, true)
+                    i = nl and (nl + 1) or (n + 1)
+                end
+            elseif ch == '"' or ch == "'" then
+                local j = i + 1
+                while j <= n do
+                    local c = src:sub(j, j)
+                    if c == "\\" then
+                        j = j + 2
+                    elseif c == ch then
+                        break
+                    else
+                        j = j + 1
+                    end
+                end
+                i = j + 1
+            else
+                local _, call_e = src:find("^_%(%s*\"", i)
+                if not call_e then
+                    _, call_e = src:find("^gettext%(%s*\"", i)
+                end
+                local prev = i > 1 and src:sub(i - 1, i - 1) or ""
+                if call_e and not prev:match("[%w_]") then
+                    local j = call_e + 1
+                    while j <= n do
+                        local c = src:sub(j, j)
+                        if c == "\\" then
+                            j = j + 2
+                        elseif c == '"' then
+                            break
+                        else
+                            j = j + 1
+                        end
+                    end
+                    local lit = src:sub(call_e + 1, j - 1)
+                    if lit ~= "" then
+                        found[lit] = path:match("([^/]+)$")
+                    end
+                    i = j + 1
+                else
+                    i = i + 1
+                end
+            end
+        end
+    end
+    return found
 end
 
 -- 1. the menu and the files on disk agree
@@ -59,12 +181,25 @@ ls:close()
 T.check(listed.en and listed.es and listed.it and listed.pt and listed["pt-BR"],
     "en, es, it, pt and pt-BR are all offered")
 
--- 2. every catalog covers the same strings as en.po, with the same placeholders
-local en = readCatalog(L10N_DIR .. "/en.po")
+-- 2. every catalog covers the same strings as en.po, with the same placeholders,
+--    no duplicates, no empty msgstr, no fuzzy entries, and covers source _() calls.
+local en, en_dups, en_empties, en_fuzzies = readCatalog(L10N_DIR .. "/en.po")
 T.check(next(en) ~= nil, "en.po is not empty")
+T.check(#en_dups == 0, "en.po has no duplicate msgids (" .. table.concat(en_dups, ", ") .. ")")
+T.check(#en_empties == 0, "en.po has no empty msgstr (" .. table.concat(en_empties, ", ") .. ")")
+T.check(#en_fuzzies == 0, "en.po has no fuzzy entries (" .. table.concat(en_fuzzies, ", ") .. ")")
+
+local src_msgids = collectSourceMsgids()
+for msgid, src_file in pairs(src_msgids) do
+    T.check(en[msgid] ~= nil, "en.po covers source _() from " .. src_file .. ": " .. msgid)
+end
+
 for _, lang in ipairs(L.AVAILABLE_LANGUAGES) do
     if lang.code ~= "en" then
-        local cat = readCatalog(L10N_DIR .. "/" .. lang.code .. ".po")
+        local cat, dups, empties, fuzzies = readCatalog(L10N_DIR .. "/" .. lang.code .. ".po")
+        T.check(#dups == 0, lang.code .. ": no duplicate msgids (" .. table.concat(dups, ", ") .. ")")
+        T.check(#empties == 0, lang.code .. ": no empty msgstr (" .. table.concat(empties, ", ") .. ")")
+        T.check(#fuzzies == 0, lang.code .. ": no fuzzy entries (" .. table.concat(fuzzies, ", ") .. ")")
         for msgid in pairs(en) do
             T.check(cat[msgid] ~= nil, lang.code .. ": missing msgid " .. msgid)
         end
