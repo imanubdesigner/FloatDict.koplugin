@@ -981,6 +981,31 @@ do
     T.check(p2.card_height_ratio == 1.0, "reopened card receives card_height_ratio = 1.0")
     T.check(p2.height == expected_h, string.format("100%% after Lookup history: %d == %d", p2.height, expected_h))
 
+    -- Depth-2 cascade (e.g. invidious -> Edit -> invidia) leaves popup_stack=1,
+    -- cascade_history=2 after hideOlderStackCards; closeAllCards must drain both
+    -- so closing Lookup history restores invidia with its full breadcrumb trail.
+    kvp_entries = { { word = "alpha", book_title = "Book", time = 0 } }
+    last_kvp = nil
+    local p_depth2 = openFull("invidia")
+    owner.cascade_history = {
+        { word = "invidious", results = { { word = "invidious", dict = "D", definition = long_html } } },
+        { word = "invidia", results = { { word = "invidia", dict = "D", definition = long_html } } },
+    }
+    p_depth2:onActionButton(1)
+    T.check(#owner.popup_stack == 0 and #owner.cascade_history == 0,
+        "depth-2 Lookup history drains both popup_stack and cascade_history")
+    T.check(last_kvp ~= nil and type(last_kvp.close_callback) == "function",
+        "depth-2 Lookup history opens KeyValuePage with close_callback")
+    last_kvp.close_callback()
+    flushNextTicks()
+    T.check(#owner.popup_stack == 1 and #owner.cascade_history == 2,
+        "depth-2 Lookup history close restores full cascade_history")
+    T.check(owner.cascade_history[1].word == "invidious" and owner.cascade_history[2].word == "invidia",
+        "depth-2 restore keeps invidious -> invidia order")
+    local crumbs = owner.current_popup and owner.current_popup.breadcrumb_labels
+    T.check(type(crumbs) == "table" and crumbs[1] == "invidious" and crumbs[2] == "invidia",
+        "depth-2 restored popup preserves breadcrumb labels")
+
     if Anim then
         Anim.animateClose = orig_anim_close
         Anim.animateShow = orig_anim_show

@@ -188,7 +188,8 @@ end
 -- (non-cascaded) lookup starts and should replace the whole trail.
 function FloatingDictionary:closeAllCards(invoke_callbacks)
 	self:closeActionMenu()
-	while self.popup_stack and #self.popup_stack > 0 do
+	while (self.popup_stack and #self.popup_stack > 0)
+		or (self.cascade_history and #self.cascade_history > 0) do
 		self:closeStackTop(invoke_callbacks)
 	end
 end
