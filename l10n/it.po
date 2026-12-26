@@ -1041,3 +1041,36 @@ msgstr "Raccolta vocaboli"
 
 msgid "Vocabulary Builder is not available. Enable the plugin first."
 msgstr "Raccolta vocaboli non disponibile. Attiva prima il plugin."
+
+msgid "%1 %"
+msgstr "%1 %"
+
+msgid "%1 px"
+msgstr "%1 px"
+
+msgid "Darkness"
+msgstr "Intensità"
+
+msgid "Default highlight style: %1"
+msgstr "Stile di evidenziazione predefinito: %1"
+
+msgid "Fixed KOReader style"
+msgstr "Stile fisso di KOReader"
+
+msgid "Fixed stripe density"
+msgstr "Densità strisce fissa"
+
+msgid "Highlight style: %1"
+msgstr "Stile evidenziazione: %1"
+
+msgid "lexicon"
+msgstr "lessico"
+
+msgid "Set default"
+msgstr "Predefinito"
+
+msgid "Thickness"
+msgstr "Spessore"
+
+msgid "Use style"
+msgstr "Usa stile"

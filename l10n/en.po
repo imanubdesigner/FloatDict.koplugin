@@ -1041,3 +1041,36 @@ msgstr "Vocabulary Builder"
 
 msgid "Vocabulary Builder is not available. Enable the plugin first."
 msgstr "Vocabulary Builder is not available. Enable the plugin first."
+
+msgid "%1 %"
+msgstr "%1 %"
+
+msgid "%1 px"
+msgstr "%1 px"
+
+msgid "Darkness"
+msgstr "Darkness"
+
+msgid "Default highlight style: %1"
+msgstr "Default highlight style: %1"
+
+msgid "Fixed KOReader style"
+msgstr "Fixed KOReader style"
+
+msgid "Fixed stripe density"
+msgstr "Fixed stripe density"
+
+msgid "Highlight style: %1"
+msgstr "Highlight style: %1"
+
+msgid "lexicon"
+msgstr "lexicon"
+
+msgid "Set default"
+msgstr "Set default"
+
+msgid "Thickness"
+msgstr "Thickness"
+
+msgid "Use style"
+msgstr "Use style"
