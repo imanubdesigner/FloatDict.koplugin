@@ -461,6 +461,155 @@ end
 -- Candidates are labelled by source so the user can tell at a glance which
 -- is which, and no id is ever listed twice even if it appears in more than
 -- one source (deduplication is by id).
+-- Shared candidate list for Small menu buttons (plain actions, Add Note, and
+-- buttons harvested from other dictionary plugins), deduplicated by id.
+local function buildSmallMenuCandidates(self)
+	local candidates = {}
+	local seen = {}
+
+	for __, action in ipairs(C.ACTIONS) do
+		if not action.kind and not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Text buttons"),
+			})
+		end
+	end
+
+	for __, action in ipairs(C.SMALL_MENU_ACTIONS) do
+		if not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Text buttons"),
+			})
+		end
+	end
+
+	self:getExternalActions()
+	for __, action in ipairs(self._ext_actions or {}) do
+		if not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Other plugins"),
+				external = true,
+			})
+		end
+	end
+
+	return candidates
+end
+
+-- Visual paginated modal for Small menu buttons: Selected section with inline
+-- ↑/↓/× controls + Available section with direct checkboxes (and tap-to-edit
+-- custom text label for external plugin buttons). Reuses ReorderListPopup.
+function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
+	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
+
+	local popup = ReorderListPopup:new({
+		title = _("Small menu buttons (text only)"),
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		get_rows = function()
+			local rows = {}
+			local enabled_order = self:getSmallMenuButtonIds()
+			table.insert(rows, {
+				kind = "heading",
+				text = T(_("Selected (%1/%2)"), #enabled_order, C.SMALL_MENU_MAX_BUTTONS),
+			})
+			if #enabled_order == 0 then
+				table.insert(rows, {
+					kind = "empty",
+					text = _("No buttons shown"),
+				})
+			else
+				for pos, action_id in ipairs(enabled_order) do
+					local action = self:getActionById(action_id)
+					local custom = self:getSmallMenuCustomLabel(action_id)
+					local label = custom or (action and action.label or action_id)
+					table.insert(rows, {
+						kind = "selected",
+						id = action_id,
+						label = T("%1. %2", pos, label),
+						can_up = pos > 1,
+						can_down = pos < #enabled_order,
+						show_remove = true,
+						on_up = function(pop)
+							self:moveSmallMenuButton(action_id, -1)
+							pop:followId(action_id, "selected")
+							pop:rebuild()
+						end,
+						on_down = function(pop)
+							self:moveSmallMenuButton(action_id, 1)
+							pop:followId(action_id, "selected")
+							pop:rebuild()
+						end,
+						on_remove = function(pop)
+							self:toggleSmallMenuButton(action_id)
+							pop:rebuild()
+						end,
+					})
+				end
+			end
+
+			table.insert(rows, {
+				kind = "heading",
+				text = _("Available buttons"),
+			})
+
+			local added_ext_heading = false
+			for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
+				if candidate.external and not added_ext_heading then
+					added_ext_heading = true
+					table.insert(rows, {
+						kind = "heading",
+						text = candidate.source,
+					})
+				end
+				local cand = candidate
+				local custom = cand.external and self:getSmallMenuCustomLabel(cand.id) or nil
+				local label = custom and T("%1 (%2)", cand.label, custom) or cand.label
+				table.insert(rows, {
+					kind = "available",
+					id = cand.id,
+					label = label,
+					checked = self:isSmallMenuButtonEnabled(cand.id),
+					on_toggle = function(pop)
+						local ok, err = self:toggleSmallMenuButton(cand.id)
+						if not ok and err and type(self.notify) == "function" then
+							self:notify(err)
+						end
+						pop:rebuild()
+					end,
+					on_tap = cand.external and function(pop)
+						local shim = {
+							updateItems = function()
+								if pop and not pop._closed then
+									pop:rebuild()
+								end
+							end,
+						}
+						self:showActionCustomLabelDialog(cand.id, shim, function() return {} end, {
+							description = _("Text shown on this button. Leave blank to use the plugin's own name."),
+							input_hint = cand.label,
+							get = function(id) return self:getSmallMenuCustomLabel(id) end,
+							set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
+						})
+					end or nil,
+				})
+			end
+
+			return rows
+		end,
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(popup)
+	return popup
+end
+
 function FloatingDictionary:genSmallMenuButtonsMenu()
 	local items = {}
 
@@ -469,44 +618,6 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 		enabled = false,
 		separator = true,
 	})
-
-	-- Built every time the menu is shown, so newly installed plugin buttons
-	-- or changed visibility are picked up without a restart.
-	local function build_candidates()
-		local candidates = {}
-		local seen = {}
-
-		for __, action in ipairs(C.ACTIONS) do
-			if not action.kind and not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		for __, action in ipairs(C.SMALL_MENU_ACTIONS) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		self:getExternalActions()
-		for __, action in ipairs(self._ext_actions or {}) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Other plugins"),
-					external = true,
-				})
-			end
-		end
-
-		return candidates
-	end
 
 	local enabled_order = self:getSmallMenuButtonIds()
 	for pos, action_id in ipairs(enabled_order) do
@@ -577,7 +688,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 	})
 
 	local current_source = nil
-	for __, candidate in ipairs(build_candidates()) do
+	for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
 		-- Only "Other plugins" gets a heading; the plain text buttons are
 		-- listed directly, without any title of their own.
 		if candidate.source ~= current_source then

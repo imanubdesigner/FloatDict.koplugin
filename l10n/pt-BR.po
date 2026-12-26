@@ -1092,3 +1092,9 @@ msgstr "Mover %1 para a posição"
 
 msgid "No buttons shown"
 msgstr "Nenhum botão visível"
+
+msgid "Higher dictionaries appear first."
+msgstr "Os dicionários mais acima aparecem primeiro."
+
+msgid "Selected (%1/%2)"
+msgstr "Selecionados (%1/%2)"
