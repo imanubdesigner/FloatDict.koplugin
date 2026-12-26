@@ -205,7 +205,7 @@ Constants.ACTION_CLOSE = "close_button"
 
 -- Popup text size: a fixed, user-chosen point size (not a delta off
 -- UI_FONT_SIZE).
-Constants.POPUP_FONT_SIZES = { 12, 16, 20, 22, 24, 26, 28, 30, 34, 38, 44 }
+Constants.POPUP_FONT_SIZES = { 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34, 38, 44 }
 Constants.POPUP_FONT_SIZE_DEFAULT = Constants.UI_FONT_SIZE
 
 -- Footer & small-menu action identifiers and registries ----------------------
