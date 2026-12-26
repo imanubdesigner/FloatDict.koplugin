@@ -498,22 +498,27 @@ function FloatingDictionaryPopup:init()
 		html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(12))
 		html_height = math.min(html_height, max_html_height)
 		if html_height < max_html_height then
-			-- Rebuild at the tighter height so the frame and the
-			-- scrollable viewport actually match the shorter content,
-			-- instead of just visually cropping a taller widget.
-			local shrunk_widget = self:makeHtmlWidget(content_width, html_height, self.html_body)
-			if self:isHtmlWidgetOverflowing(shrunk_widget) then
-				-- Shrinking triggered unnecessary scrolling; keep the full
-				-- ceiling height so short entries stay visible without swiping.
-				self:freeHtmlWidget(shrunk_widget)
+			-- Resize the existing MuPDF document in place (re-layout only,
+			-- no second HTML/CSS parse or widget allocation). Fall back to
+			-- rebuilding only for minimal stubs/widgets without layoutDocument.
+			local resized = self:resizeHtmlWidget(self.htmlwidget, html_height)
+			if resized == false then
 				html_height = max_html_height
-			else
-				local old_widget = self.htmlwidget
-				self.htmlwidget = shrunk_widget
-				-- The replaced widget is not part of the final widget tree,
-				-- so CloseWidget propagation will never reach it; release its
-				-- MuPDF document / blitbuffer explicitly.
-				self:freeHtmlWidget(old_widget)
+			elseif resized == nil then
+				local shrunk_widget = self:makeHtmlWidget(content_width, html_height, self.html_body)
+				if self:isHtmlWidgetOverflowing(shrunk_widget) then
+					-- Shrinking triggered unnecessary scrolling; keep the full
+					-- ceiling height so short entries stay visible without swiping.
+					self:freeHtmlWidget(shrunk_widget)
+					html_height = max_html_height
+				else
+					local old_widget = self.htmlwidget
+					self.htmlwidget = shrunk_widget
+					-- The replaced widget is not part of the final widget tree,
+					-- so CloseWidget propagation will never reach it; release its
+					-- MuPDF document / blitbuffer explicitly.
+					self:freeHtmlWidget(old_widget)
+				end
 			end
 		end
 	end
@@ -1627,6 +1632,76 @@ function FloatingDictionaryPopup:freeHtmlWidget(widget)
 		return
 	end
 	pcall(free, widget)
+end
+
+-- Resize an existing ScrollHtmlWidget in place by re-laying out its already
+-- parsed MuPDF document, avoiding a second openDocumentFromText() call and
+-- duplicate widget allocation on short/medium definitions.
+-- Returns true if resized, false if shrinking caused overflow (reverted), or
+-- nil when the widget lacks document:layoutDocument (caller should fall back).
+function FloatingDictionaryPopup:resizeHtmlWidget(widget, new_height)
+	local box = widget and widget.htmlbox_widget
+	local doc = box and box.document
+	if not (box and doc and type(doc.layoutDocument) == "function" and type(doc.getPages) == "function") then
+		return nil
+	end
+	local box_dimen = box.dimen
+	local old_h = box_dimen and box_dimen.h or widget.height
+	local box_w = box_dimen and box_dimen.w or widget.width
+	if box_dimen then
+		box_dimen.h = new_height
+	end
+	local ok = pcall(doc.layoutDocument, doc, box_w, new_height, self.doc_font_size)
+	if not ok then
+		if box_dimen then
+			box_dimen.h = old_h
+		end
+		return nil
+	end
+	local ok_p, pages = pcall(doc.getPages, doc)
+	if not ok_p or type(pages) ~= "number" then
+		if box_dimen then
+			box_dimen.h = old_h
+		end
+		pcall(doc.layoutDocument, doc, box_w, old_h, self.doc_font_size)
+		return nil
+	end
+	if pages > 1 then
+		if box_dimen then
+			box_dimen.h = old_h
+		end
+		pcall(doc.layoutDocument, doc, box_w, old_h, self.doc_font_size)
+		local ok_r, orig_pages = pcall(doc.getPages, doc)
+		if ok_r and type(orig_pages) == "number" then
+			box.page_count = orig_pages
+		end
+		return false
+	end
+	box.page_count = pages
+	box.page_boxes = nil
+	if type(box.freeBb) == "function" then
+		pcall(box.freeBb, box)
+	end
+	widget.height = new_height
+	local sb = widget.v_scroll_bar
+	if sb then
+		sb.height = new_height
+		sb.enable = pages > 1
+		if sb.dimen then
+			sb.dimen.h = new_height
+		end
+	end
+	if type(widget._updateScrollBar) == "function" then
+		pcall(widget._updateScrollBar, widget)
+	end
+	local hg = widget[1]
+	if hg and type(hg.resetLayout) == "function" then
+		hg:resetLayout()
+	end
+	if widget.dimen then
+		widget.dimen.h = new_height
+	end
+	return true
 end
 
 function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body)

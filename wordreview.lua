@@ -461,11 +461,11 @@ function FullScreenPanel:init()
 end
 
 function FullScreenPanel:onShow()
-	UIManager:setDirty(self, "full")
+	UIManager:setDirty(self, "ui")
 end
 
 function FullScreenPanel:onCloseWidget()
-	UIManager:setDirty(nil, "full")
+	UIManager:setDirty(nil, "ui")
 end
 
 function FullScreenPanel:onClose()

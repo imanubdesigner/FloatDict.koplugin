@@ -332,4 +332,17 @@ do
     T.rmrf(tmp_dir)
 end
 
+-- 8. FullScreenPanel refreshes with "ui" instead of "full" (Audit #7)
+do
+    local src = T.readFile(T.plugin .. "/wordreview.lua") or ""
+    local show_body = src:match("function FullScreenPanel:onShow%(%)(.-)end") or ""
+    local close_body = src:match("function FullScreenPanel:onCloseWidget%(%)(.-)end") or ""
+    T.check(show_body:find('setDirty%(self, "ui"%)') ~= nil
+        and show_body:find('"full"', 1, true) == nil,
+        "FullScreenPanel:onShow uses 'ui' refresh instead of 'full'")
+    T.check(close_body:find('setDirty%(nil, "ui"%)') ~= nil
+        and close_body:find('"full"', 1, true) == nil,
+        "FullScreenPanel:onCloseWidget uses 'ui' refresh instead of 'full'")
+end
+
 T.finish("test_wordreview")

@@ -1145,4 +1145,193 @@ do
     package.loaded["apps/reader/modules/readerhighlight"] = orig_rh
 end
 
+-- Audit #2: in-place ScrollHtmlWidget resize avoids second MuPDF parse
+do
+    local shw_mod = package.loaded["ui/widget/scrollhtmlwidget"]
+    local orig_new = shw_mod.new
+    local shw_builds = 0
+    local layout_calls = {}
+    local reset_layout_calls = 0
+    local force_overflow_on_shrink = false
+
+    shw_mod.new = function(_, o)
+        shw_builds = shw_builds + 1
+        local h = o.height
+        local box_w = o.width - 14
+        local box = {
+            dimen = { x = 0, y = 0, w = box_w, h = h },
+            page_count = 1,
+            page_number = 1,
+            freeBb = function() end,
+            document = {
+                layoutDocument = function(_, lw, lh)
+                    table.insert(layout_calls, { w = lw, h = lh })
+                end,
+                getPages = function()
+                    local last = layout_calls[#layout_calls]
+                    if force_overflow_on_shrink and last and last.h < h then
+                        return 2
+                    end
+                    return 1
+                end,
+            },
+        }
+        local hg = {
+            resetLayout = function() reset_layout_calls = reset_layout_calls + 1 end,
+        }
+        local w = {
+            width = o.width,
+            height = h,
+            dimen = { x = 0, y = 0, w = o.width, h = h },
+            htmlbox_widget = box,
+            v_scroll_bar = { height = h, enable = false, dimen = { w = 6, h = h } },
+            _updateScrollBar = function() end,
+            getSinglePageHeight = function() return 60 end,
+            free = function() end,
+            [1] = hg,
+        }
+        return w
+    end
+
+    local p_resize = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        html_body = "<p>Short.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {},
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(shw_builds == 1, "short definition constructs ScrollHtmlWidget only once (got " .. shw_builds .. ")")
+    T.check(#layout_calls == 1 and p_resize.htmlwidget.height == layout_calls[1].h
+        and p_resize.htmlwidget.dimen.h == layout_calls[1].h
+        and p_resize.htmlwidget.v_scroll_bar.height == layout_calls[1].h
+        and p_resize.htmlwidget.htmlbox_widget.dimen.h == layout_calls[1].h,
+        "in-place resize updates document, widget, scrollbar, and box dimensions")
+    T.check(reset_layout_calls == 1, "in-place resize resets HorizontalGroup cached layout")
+
+    shw_builds = 0
+    layout_calls = {}
+    force_overflow_on_shrink = true
+    local p_revert = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        html_body = "<p>Short but wraps when shrunk.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {},
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(shw_builds == 1, "overflow-on-shrink revert constructs ScrollHtmlWidget only once")
+    T.check(#layout_calls == 2 and layout_calls[2].h == p_revert.htmlwidget.height,
+        "overflow-on-shrink reverts layoutDocument back to original ceiling height")
+
+    shw_mod.new = orig_new
+end
+
+-- Audit #1: animation copies only card.dimen instead of the full screen
+do
+    local orig_uim = package.loaded["ui/uimanager"]
+    local orig_dev = package.loaded["device"]
+    local orig_bb = package.loaded["ffi/blitbuffer"]
+    local orig_up = package.loaded["userpatch"]
+    local orig_dbg = package.loaded["dbg"]
+    local orig_anim_mod = package.loaded["floatingdictionary.modules/animation"]
+
+    local full_copies = 0
+    local alloc_sizes = {}
+    local refresh_regions = {}
+    local screen_bb = {
+        getWidth = function() return 800 end,
+        getHeight = function() return 1000 end,
+        getType = function() return 1 end,
+        copy = function() full_copies = full_copies + 1; return { free = function() end } end,
+        blitFrom = function() end,
+    }
+    local saved_screen = orig_dev.screen
+    orig_dev.screen = {
+        bb = screen_bb,
+        device = { isMTK = function() return false end },
+        refreshUI = function(_, x, y, w, h)
+            table.insert(refresh_regions, { x = x, y = y, w = w, h = h })
+        end,
+    }
+    local orig_can_anim = orig_dev.canDoSwipeAnimation
+    orig_dev.canDoSwipeAnimation = function() return true end
+
+    local orig_bb_new = orig_bb.new
+    orig_bb.new = function(w, h)
+        table.insert(alloc_sizes, { w = w, h = h })
+        return { blitFrom = function() end, free = function() end }
+    end
+
+    local orig_patch_flag = orig_uim._floatingdictionary_repaint_patched
+    local orig_repaint = orig_uim._repaint
+    local orig_refresh = orig_uim._refresh
+    local orig_show = orig_uim.show
+    local orig_yield = orig_uim.yieldToEPDC
+    local orig_ws = orig_uim._window_stack
+    local orig_dirty = orig_uim._dirty
+    local orig_rfs = orig_uim._refresh_func_stack
+    local orig_rs = orig_uim._refresh_stack
+
+    orig_uim._floatingdictionary_repaint_patched = nil
+    orig_uim._repaint = function() end
+    orig_uim._refresh = function() end
+    orig_uim._window_stack = {}
+    orig_uim._dirty = {}
+    orig_uim._refresh_func_stack = {}
+    orig_uim._refresh_stack = {}
+    orig_uim.yieldToEPDC = function() end
+    orig_uim.show = function(_, w)
+        table.insert(orig_uim._window_stack, { widget = w, x = 0, y = 0 })
+        orig_uim._dirty[w] = "ui"
+    end
+    package.loaded["userpatch"] = {
+        getUpValue = function(_, name)
+            if name == "refresh_methods" then return { ui = function() end, partial = function() end, full = function() end } end
+            if name == "update_dither" then return function(d) return d end end
+        end,
+    }
+    package.loaded["dbg"] = { v = function() end }
+
+    local Anim = dofile(T.plugin .. "/modules/animation.lua")
+    local card_widget = {
+        width = 780,
+        height = 240,
+        card_y = 750,
+        paintTo = function() end,
+    }
+    Anim.animateShow(card_widget, true)
+    orig_uim:_repaint()
+
+    T.check(full_copies == 0, "region animation performs zero full-screen bb:copy() calls")
+    T.check(#alloc_sizes == 2
+        and alloc_sizes[1].w == 780 and alloc_sizes[1].h == 240
+        and alloc_sizes[2].w == 780 and alloc_sizes[2].h == 240,
+        "animation allocates saved_bb and new_bb strictly for card region (780x240)")
+    local final_ref = refresh_regions[#refresh_regions]
+    T.check(final_ref and final_ref.x == 10 and final_ref.y == 750
+        and final_ref.w == 780 and final_ref.h == 240,
+        "final animation refreshUI covers only card region (10,750,780,240)")
+
+    orig_dev.screen = saved_screen
+    orig_dev.canDoSwipeAnimation = orig_can_anim
+    orig_bb.new = orig_bb_new
+    orig_uim._floatingdictionary_repaint_patched = orig_patch_flag
+    orig_uim._repaint = orig_repaint
+    orig_uim._refresh = orig_refresh
+    orig_uim.show = orig_show
+    orig_uim.yieldToEPDC = orig_yield
+    orig_uim._window_stack = orig_ws
+    orig_uim._dirty = orig_dirty
+    orig_uim._refresh_func_stack = orig_rfs
+    orig_uim._refresh_stack = orig_rs
+    package.loaded["userpatch"] = orig_up
+    package.loaded["dbg"] = orig_dbg
+    package.loaded["floatingdictionary.modules/animation"] = orig_anim_mod
+end
+
 T.finish("test_popup_layout")
