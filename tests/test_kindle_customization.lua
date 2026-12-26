@@ -298,6 +298,7 @@ do
     local dict_row, dict_idx = findAppearanceRow(live_menu, "Dictionary tab icon")
     local top_row, top_idx = findAppearanceRow(live_menu, "Top bar height")
     local bottom_row, bottom_idx = findAppearanceRow(live_menu, "Bottom bar height")
+    local _, custom_idx = findAppearanceRow(live_menu, "Customize appearance")
     local _, pos_idx = findAppearanceRow(live_menu, "Popup position")
     local _, card_idx = findAppearanceRow(live_menu, "Card height")
     local _, font_idx = findAppearanceRow(live_menu, "Popup font size")
@@ -306,12 +307,13 @@ do
     local _, anim_idx = findAppearanceRow(live_menu, "Enable card transition animations")
     T.check(findAppearanceRow(live_menu, "Kindle options") == nil,
         "No nested Kindle options submenu in Appearance")
-    T.check(pos_idx == 5 and card_idx == 6 and font_idx == 7
-        and thick_idx == 8 and dark_idx == 9 and anim_idx == 10,
-        "Appearance keeps fixed page-1 rows 5-10 across styles")
-    T.check(not live_menu[pos_idx].separator and live_menu[4].separator and live_menu[font_idx].separator
+    T.check(custom_idx == 1 and live_menu[1].separator
+        and pos_idx == 6 and card_idx == 7 and font_idx == 8
+        and thick_idx == 9 and dark_idx == 10 and anim_idx == 11,
+        "Appearance puts Customize appearance at row 1 and keeps fixed page-1 rows 6-11 across styles")
+    T.check(not live_menu[pos_idx].separator and live_menu[5].separator and live_menu[font_idx].separator
         and live_menu[anim_idx].separator,
-        "Appearance separates sections 1, 2, 3, and conditional section 4 cleanly")
+        "Appearance separates Customize appearance and sections 1, 2, 3, and conditional section 4 cleanly")
     T.check(header_row and header_row.enabled == false
         and header_idx > anim_idx
         and toggle_row and dict_row and top_row and bottom_row

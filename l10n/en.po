@@ -1041,3 +1041,78 @@ msgstr "Vocabulary Builder"
 
 msgid "Vocabulary Builder is not available. Enable the plugin first."
 msgstr "Vocabulary Builder is not available. Enable the plugin first."
+
+msgid "%1 %"
+msgstr "%1 %"
+
+msgid "%1 px"
+msgstr "%1 px"
+
+msgid "Darkness"
+msgstr "Darkness"
+
+msgid "Default highlight style: %1"
+msgstr "Default highlight style: %1"
+
+msgid "Fixed KOReader style"
+msgstr "Fixed KOReader style"
+
+msgid "Fixed stripe density"
+msgstr "Fixed stripe density"
+
+msgid "Highlight style: %1"
+msgstr "Highlight style: %1"
+
+msgid "lexicon"
+msgstr "lexicon"
+
+msgid "Set default"
+msgstr "Set default"
+
+msgid "Thickness"
+msgstr "Thickness"
+
+msgid "Use style"
+msgstr "Use style"
+
+msgid "Custom"
+msgstr "Custom"
+
+msgid "Done"
+msgstr "Done"
+
+msgid "Duotone"
+msgstr "Duotone"
+
+msgid "Line"
+msgstr "Line"
+
+msgid "Move %1 to position"
+msgstr "Move %1 to position"
+
+msgid "No buttons shown"
+msgstr "No buttons shown"
+
+msgid "Higher dictionaries appear first."
+msgstr "Higher dictionaries appear first."
+
+msgid "Selected (%1/%2)"
+msgstr "Selected (%1/%2)"
+
+msgid "%1 pt"
+msgstr "%1 pt"
+
+msgid "Border darkness"
+msgstr "Border darkness"
+
+msgid "Border thickness"
+msgstr "Border thickness"
+
+msgid "Customize appearance"
+msgstr "Customize appearance"
+
+msgid "Font size"
+msgstr "Font size"
+
+msgid "n. words of a language"
+msgstr "n. words of a language"

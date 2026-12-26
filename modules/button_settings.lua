@@ -461,6 +461,155 @@ end
 -- Candidates are labelled by source so the user can tell at a glance which
 -- is which, and no id is ever listed twice even if it appears in more than
 -- one source (deduplication is by id).
+-- Shared candidate list for Small menu buttons (plain actions, Add Note, and
+-- buttons harvested from other dictionary plugins), deduplicated by id.
+local function buildSmallMenuCandidates(self)
+	local candidates = {}
+	local seen = {}
+
+	for __, action in ipairs(C.ACTIONS) do
+		if not action.kind and not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Text buttons"),
+			})
+		end
+	end
+
+	for __, action in ipairs(C.SMALL_MENU_ACTIONS) do
+		if not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Text buttons"),
+			})
+		end
+	end
+
+	self:getExternalActions()
+	for __, action in ipairs(self._ext_actions or {}) do
+		if not seen[action.id] then
+			seen[action.id] = true
+			table.insert(candidates, {
+				id = action.id, label = action.label, source = _("Other plugins"),
+				external = true,
+			})
+		end
+	end
+
+	return candidates
+end
+
+-- Visual paginated modal for Small menu buttons: Selected section with inline
+-- ↑/↓/× controls + Available section with direct checkboxes (and tap-to-edit
+-- custom text label for external plugin buttons). Reuses ReorderListPopup.
+function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
+	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
+
+	local popup = ReorderListPopup:new({
+		title = _("Small menu buttons (text only)"),
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		get_rows = function()
+			local rows = {}
+			local enabled_order = self:getSmallMenuButtonIds()
+			table.insert(rows, {
+				kind = "heading",
+				text = T(_("Selected (%1/%2)"), #enabled_order, C.SMALL_MENU_MAX_BUTTONS),
+			})
+			if #enabled_order == 0 then
+				table.insert(rows, {
+					kind = "empty",
+					text = _("No buttons shown"),
+				})
+			else
+				for pos, action_id in ipairs(enabled_order) do
+					local action = self:getActionById(action_id)
+					local custom = self:getSmallMenuCustomLabel(action_id)
+					local label = custom or (action and action.label or action_id)
+					table.insert(rows, {
+						kind = "selected",
+						id = action_id,
+						label = T("%1. %2", pos, label),
+						can_up = pos > 1,
+						can_down = pos < #enabled_order,
+						show_remove = true,
+						on_up = function(pop)
+							self:moveSmallMenuButton(action_id, -1)
+							pop:followId(action_id, "selected")
+							pop:rebuild()
+						end,
+						on_down = function(pop)
+							self:moveSmallMenuButton(action_id, 1)
+							pop:followId(action_id, "selected")
+							pop:rebuild()
+						end,
+						on_remove = function(pop)
+							self:toggleSmallMenuButton(action_id)
+							pop:rebuild()
+						end,
+					})
+				end
+			end
+
+			table.insert(rows, {
+				kind = "heading",
+				text = _("Available buttons"),
+			})
+
+			local added_ext_heading = false
+			for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
+				if candidate.external and not added_ext_heading then
+					added_ext_heading = true
+					table.insert(rows, {
+						kind = "heading",
+						text = candidate.source,
+					})
+				end
+				local cand = candidate
+				local custom = cand.external and self:getSmallMenuCustomLabel(cand.id) or nil
+				local label = custom and T("%1 (%2)", cand.label, custom) or cand.label
+				table.insert(rows, {
+					kind = "available",
+					id = cand.id,
+					label = label,
+					checked = self:isSmallMenuButtonEnabled(cand.id),
+					on_toggle = function(pop)
+						local ok, err = self:toggleSmallMenuButton(cand.id)
+						if not ok and err and type(self.notify) == "function" then
+							self:notify(err)
+						end
+						pop:rebuild()
+					end,
+					on_tap = cand.external and function(pop)
+						local shim = {
+							updateItems = function()
+								if pop and not pop._closed then
+									pop:rebuild()
+								end
+							end,
+						}
+						self:showActionCustomLabelDialog(cand.id, shim, function() return {} end, {
+							description = _("Text shown on this button. Leave blank to use the plugin's own name."),
+							input_hint = cand.label,
+							get = function(id) return self:getSmallMenuCustomLabel(id) end,
+							set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
+						})
+					end or nil,
+				})
+			end
+
+			return rows
+		end,
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(popup)
+	return popup
+end
+
 function FloatingDictionary:genSmallMenuButtonsMenu()
 	local items = {}
 
@@ -469,44 +618,6 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 		enabled = false,
 		separator = true,
 	})
-
-	-- Built every time the menu is shown, so newly installed plugin buttons
-	-- or changed visibility are picked up without a restart.
-	local function build_candidates()
-		local candidates = {}
-		local seen = {}
-
-		for __, action in ipairs(C.ACTIONS) do
-			if not action.kind and not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		for __, action in ipairs(C.SMALL_MENU_ACTIONS) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		self:getExternalActions()
-		for __, action in ipairs(self._ext_actions or {}) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Other plugins"),
-					external = true,
-				})
-			end
-		end
-
-		return candidates
-	end
 
 	local enabled_order = self:getSmallMenuButtonIds()
 	for pos, action_id in ipairs(enabled_order) do
@@ -577,7 +688,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 	})
 
 	local current_source = nil
-	for __, candidate in ipairs(build_candidates()) do
+	for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
 		-- Only "Other plugins" gets a heading; the plain text buttons are
 		-- listed directly, without any title of their own.
 		if candidate.source ~= current_source then
@@ -1545,6 +1656,74 @@ local function formatDisplaySummary(self)
 	return _("Icons")
 end
 
+local function toggleActionUseIcon(self, action_id, open_icon_picker_fn)
+	local spec = self:getActionIconSpec(action_id)
+	if spec and spec.icon_file then
+		self:setActionCustomIcon(action_id, C.DEFAULT_ICON_NONE_SENTINEL)
+		return true
+	end
+	local existing = self:getActionCustomIcon(action_id)
+	local bundled = self:getPluginIconFile(action_id)
+	if not existing and not bundled then
+		if open_icon_picker_fn then
+			open_icon_picker_fn()
+		end
+		return false
+	end
+	local display = self:getButtonDisplay()
+	if display == C.BUTTON_DISPLAY_TEXT and existing then
+		G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_TEXT)
+		G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, C.BUTTON_DISPLAY_MIXED)
+		self.plugin_icon_cache = {}
+	elseif (display == C.BUTTON_DISPLAY_TEXT
+		or (display == C.BUTTON_DISPLAY_MIXED and self:getButtonDisplayBase() == C.BUTTON_DISPLAY_TEXT))
+		and not existing then
+		self:setActionCustomIcon(action_id, C.DEFAULT_ICON_USE_BUNDLE_SENTINEL)
+	else
+		self:setActionCustomIcon(action_id, nil)
+	end
+	return true
+end
+
+local function pickCustomIconsFolder(self, activate_custom, on_done)
+	self:showCustomIconsFolderChooser(
+		self:getCustomIconsDir(),
+		function(chosen_path)
+			local mode = chosen_path and lfs.attributes(chosen_path, "mode") or nil
+			local target = chosen_path
+			if mode == "file" then
+				target = chosen_path:match("^(.*)/[^/]+$")
+			end
+			local default_dir = self:getDefaultCustomIconsDir()
+			local resolved_target = resolveRealDir(target)
+			if default_dir and resolved_target and resolved_target == default_dir then
+				local ok_im, InfoMessage = pcall(require, "ui/widget/infomessage")
+				if ok_im and InfoMessage then
+					UIManager:show(InfoMessage:new({
+						text = _("Use Editorial Line or Bold Duotone for built-in icons."),
+					}))
+				end
+				if on_done then
+					on_done(false)
+				end
+				return
+			end
+			self:setCustomIconsDirOverride(target)
+			if activate_custom and self:getCustomIconsDirOverride() then
+				self:setIconSet(C.ICON_SET_CUSTOM)
+			end
+			if on_done then
+				on_done(true)
+			end
+		end,
+		function()
+			if on_done then
+				on_done(false)
+			end
+		end
+	)
+end
+
 -- Helper submenu for one button (used by both genVisibleActionsMenu and
 -- genOtherPluginsMenu): Shown toggle, Icon picker, optional Reset icon to
 -- default, Text label editor, and Move up / Move down (shown only when the
@@ -1601,30 +1780,9 @@ function FloatingDictionary:genSingleButtonSubmenu(action_id, rebuild_parent_fn,
 			keep_menu_open = true,
 			separator = true,
 			callback = function(touchmenu_instance)
-				local spec = self:getActionIconSpec(action_id)
-				if spec and spec.icon_file then
-					self:setActionCustomIcon(action_id, C.DEFAULT_ICON_NONE_SENTINEL)
-				else
-					local existing = self:getActionCustomIcon(action_id)
-					local bundled = self:getPluginIconFile(action_id)
-					if not existing and not bundled then
-						openIconPicker(touchmenu_instance)
-						return
-					end
-					local display = self:getButtonDisplay()
-					if display == C.BUTTON_DISPLAY_TEXT and existing then
-						G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY_BASE, C.BUTTON_DISPLAY_TEXT)
-						G_reader_settings:saveSetting(C.SETTING_BUTTON_DISPLAY, C.BUTTON_DISPLAY_MIXED)
-						self.plugin_icon_cache = {}
-					elseif (display == C.BUTTON_DISPLAY_TEXT
-						or (display == C.BUTTON_DISPLAY_MIXED and self:getButtonDisplayBase() == C.BUTTON_DISPLAY_TEXT))
-						and not existing then
-						self:setActionCustomIcon(action_id, C.DEFAULT_ICON_USE_BUNDLE_SENTINEL)
-					else
-						self:setActionCustomIcon(action_id, nil)
-					end
+				if toggleActionUseIcon(self, action_id, function() openIconPicker(touchmenu_instance) end) then
+					refreshParentAndSelf(touchmenu_instance)
 				end
-				refreshParentAndSelf(touchmenu_instance)
 			end,
 		},
 		{
@@ -1853,39 +2011,12 @@ function FloatingDictionary:genButtonsAndIconsMenu()
 	end
 
 	local function pickCustomFolder(touchmenu_instance, activate_custom)
-		self:showCustomIconsFolderChooser(
-			self:getCustomIconsDir(),
-			function(chosen_path)
-				local mode = chosen_path and lfs.attributes(chosen_path, "mode") or nil
-				local target = chosen_path
-				if mode == "file" then
-					target = chosen_path:match("^(.*)/[^/]+$")
-				end
-				local default_dir = self:getDefaultCustomIconsDir()
-				local resolved_target = resolveRealDir(target)
-				if default_dir and resolved_target and resolved_target == default_dir then
-					local ok_im, InfoMessage = pcall(require, "ui/widget/infomessage")
-					if ok_im and InfoMessage then
-						UIManager:show(InfoMessage:new({
-							text = _("Use Editorial Line or Bold Duotone for built-in icons."),
-						}))
-					end
-					refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
-					return
-				end
-				self:setCustomIconsDirOverride(target)
-				if activate_custom and self:getCustomIconsDirOverride() then
-					self:setIconSet(C.ICON_SET_CUSTOM)
-				end
-				refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
-				if touchmenu_instance and touchmenu_instance.updateItems then
-					touchmenu_instance:updateItems()
-				end
-			end,
-			function()
-				refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+		pickCustomIconsFolder(self, activate_custom, function(applied)
+			refreshMenuInStack(touchmenu_instance, rebuildSelf, _("Buttons & Icons"))
+			if applied and touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
 			end
-		)
+		end)
 	end
 
 	local items = {
@@ -1997,9 +2128,10 @@ function FloatingDictionary:genButtonsAndIconsMenu()
 		},
 		{
 			text = _("Dictionary bar buttons"),
-			sub_item_table_func = function()
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
 				self._ext_actions = nil
-				return self:genVisibleActionsMenu()
+				self:showButtonBarEditor(touchmenu_instance)
 			end,
 		},
 	}
@@ -2516,351 +2648,238 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	rebuild()
 end
 
--- Centered popup opened from the gear button next to the word: one row per
--- footer button, showing its compact letter, its full name, and an explicit
--- checkbox (checked = shown, empty = hidden), plus its own ↑/↓ chips to
--- reorder it. The whole popup is rebuilt after every tap so the checkbox and
--- arrows immediately reflect the new state. Reuses the same persisted
--- settings as the plugin submenu (genVisibleActionsMenu).
-function FloatingDictionary:showButtonSettingsMenu(on_close)
-	self._ext_actions = nil
-	local CHECKBOX_ON = "☑"
-	local CHECKBOX_OFF = "☐"
-	local RADIO_ON = "●"
-	local RADIO_OFF = "○"
-	local ROW_HEIGHT = Screen:scaleBySize(50)
-	local ARROW_WIDTH = Screen:scaleBySize(50)
-	-- Narrower than ARROW_WIDTH since "<<"/">>" is a shorter label than the
-	-- ‹›-style icon chips; keeps the page-number label from getting too
-	-- cramped in between all four pager chips.
-	local JUMP_WIDTH = Screen:scaleBySize(38)
-	local POPUP_WIDTH = math.floor(Screen:getWidth() * 0.82)
-	local TAB_WIDTH = math.floor(POPUP_WIDTH / 2)
-	local row_face = Font:getFace("cfont", C.UI_FONT_SIZE)
-	local popup
+-- Compact per-button inspector opened when tapping a button row or preview
+-- slot inside ButtonBarEditor. Reuses showActionCustomIconPicker,
+-- showActionCustomLabelDialog, and SpinWidget for Move to position...
+function FloatingDictionary:openButtonInspector(action_id, editor)
+	local action = self:getActionById(action_id)
+	if not action then
+		return nil
+	end
+	local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+	if not ok_bd or not ButtonDialog then
+		return nil
+	end
 
-	-- Which of the two tabs is currently shown. Persists only for the
-	-- lifetime of this popup (not saved), so it always opens on "buttons".
-	local current_tab = "buttons"
-	-- Paginate both tabs to fit comfortably on 800dp (and shorter) screens,
-	-- matching showActionCustomIconPicker's height budget.
-	local row_step = ROW_HEIGHT + C.BUTTON_SEPARATOR_WIDTH
-	local max_body_height = math.floor(Screen:getHeight() * 0.78)
-	local chrome_height = 3 * row_step + Screen:scaleBySize(24)
-	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
-	local buttons_page = 1
-	local font_page = 1
+	local refresh_shim = {
+		updateItems = function()
+			if editor and not editor._closed then
+				editor:rebuild()
+			end
+		end,
+	}
+	local noop_menu = function() return {} end
 
-	local function closePopup()
-		if popup then
-			pcall(function()
-				UIManager:close(popup)
-			end)
-			popup = nil
+	local dlg
+	local function closeDlg()
+		if dlg then
+			UIManager:close(dlg)
+			dlg = nil
 		end
 	end
 
-	local function makeChip(text, width, callback, align, bold, disabled)
-		return PreviewButton:new({
-			text = text,
-			face = row_face,
-			width = width,
-			height = ROW_HEIGHT,
-			align = align or "center",
-			callback = callback,
-			bold = bold,
-			disabled = disabled,
-		})
+	local function openIconPicker()
+		closeDlg()
+		self:showActionCustomIconPicker(action_id, refresh_shim, noop_menu)
 	end
 
-	local function makeIconChip(icon, width, callback)
-		return PreviewButton:new({
-			icon = icon,
-			width = width,
-			height = ROW_HEIGHT,
-			icon_width = C.KOREADER_ICON_SIZE,
-			icon_height = C.KOREADER_ICON_SIZE,
-			callback = callback,
-		})
-	end
-
-	local function makeSeparatorLine()
-		return LineWidget:new({
-			background = Blitbuffer.COLOR_LIGHT_GRAY,
-			dimen = Geom:new({ w = POPUP_WIDTH, h = C.BUTTON_SEPARATOR_WIDTH }),
-		})
-	end
-
-	local function makeBlankRow()
-		return HorizontalGroup:new({ makeChip("", POPUP_WIDTH, nil, "left") })
-	end
-
-	local function getButtonsTotalPages()
-		local count = #self:getOrderedActions()
-		return math.max(1, math.ceil(count / per_page))
-	end
-
-	local rebuild -- forward declaration, referenced by row callbacks below
-
-	local function makePagerRow(page, total_pages, set_page)
-		return HorizontalGroup:new({
-			makeChip("<<", JUMP_WIDTH, function()
-				if page > 1 then
-					set_page(1)
-					rebuild()
-				end
-			end, "center", false, page <= 1),
-			makeIconChip(C.ICON_PREVIOUS, ARROW_WIDTH, function()
-				if page > 1 then
-					set_page(page - 1)
-					rebuild()
-				end
-			end),
-			makeChip(
-				string.format("%d / %d", page, total_pages),
-				POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
-				nil
-			),
-			makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
-				if page < total_pages then
-					set_page(page + 1)
-					rebuild()
-				end
-			end),
-			makeChip(">>", JUMP_WIDTH, function()
-				if page < total_pages then
-					set_page(total_pages)
-					rebuild()
-				end
-			end, "center", false, page >= total_pages),
-		})
-	end
-
-	-- Header ("Floating Dictionary buttons" + close) plus the two-tab bar
-	-- used by both tabs' content.
-	local function buildHeaderRows()
-		local rows = {}
-
-		table.insert(rows, HorizontalGroup:new({
-			makeChip(_("Floating Dictionary settings"), POPUP_WIDTH - ARROW_WIDTH, nil, "left"),
-			makeChip("✕", ARROW_WIDTH, function()
-				popup:onClose()
-			end),
-		}))
-		table.insert(rows, makeSeparatorLine())
-
-		-- Active tab is marked with a bullet and bold text; tapping either
-		-- tab (even the active one) just re-renders that tab's content.
-		local buttons_label = (current_tab == "buttons" and "● " or "") .. _("Buttons")
-		local font_label = (current_tab == "font" and "● " or "") .. _("Font")
-		table.insert(rows, HorizontalGroup:new({
-			makeChip(buttons_label, TAB_WIDTH, function()
-				current_tab = "buttons"
-				rebuild()
-			end, "center", current_tab == "buttons"),
-			makeChip(font_label, POPUP_WIDTH - TAB_WIDTH, function()
-				if current_tab ~= "font" then
-					font_page = 1
-				end
-				current_tab = "font"
-				rebuild()
-			end, "center", current_tab == "font"),
-		}))
-		table.insert(rows, makeSeparatorLine())
-
-		return rows
-	end
-
-	local function buildButtonRows()
-		local rows = {}
-
-		local ordered_actions = self:getOrderedActions()
-		local visible_ids = {}
-		for _, action in ipairs(ordered_actions) do
-			table.insert(visible_ids, action.id)
+	local in_bar = isActionShownInBar(self, action)
+	local visible = self:getVisibleActions()
+	local cur_pos
+	for i, a in ipairs(visible) do
+		if a.id == action_id then
+			cur_pos = i
+			break
 		end
+	end
+	local active_spec = self:getActionIconSpec(action_id)
+	local has_icon = active_spec ~= nil and active_spec.icon_file ~= nil
+	local status = formatIconStatusLabel(self, action_id)
+	local icon_text = self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT
+		and T(_("Icon: %1 (switches to Mixed)"), status)
+		or T(_("Icon: %1"), status)
+	local custom_label = self:getActionCustomLabel(action_id)
+	local label_val = custom_label or U.getButtonInitial(action.short_label or action.label)
+	local label_text = has_icon
+		and T(_("Text label (fallback): %1"), label_val)
+		or T(_("Text label: %1"), label_val)
 
-		local total_pages = math.max(1, math.ceil(#visible_ids / per_page))
-		buttons_page = math.max(1, math.min(total_pages, buttons_page))
-		local start_idx = (buttons_page - 1) * per_page + 1
-		local end_idx = math.min(#visible_ids, start_idx + per_page - 1)
-
-		for list_pos = start_idx, end_idx do
-			local action_id = visible_ids[list_pos]
-			local action = self:getActionById(action_id)
-			local initial = self:getActionButtonLabel(action)
-			local is_first = list_pos == 1
-			local is_last = list_pos == #visible_ids
-			local arrow_count = (is_first and 0 or 1) + (is_last and 0 or 1)
-
-			local row_widgets = {}
-
-			local checkbox = self:isActionVisible(action.id) and CHECKBOX_ON or CHECKBOX_OFF
-			table.insert(row_widgets, makeChip(
-				string.format("%s  %s  %s", checkbox, initial, action.label),
-				POPUP_WIDTH - arrow_count * ARROW_WIDTH,
-				function()
-					self:setActionVisible(action.id, not self:isActionVisible(action.id))
-					rebuild()
+	local buttons = {
+		{
+			{
+				text = (self:isActionVisible(action_id) and "✓ " or "") .. _("Shown"),
+				align = "left",
+				callback = function()
+					closeDlg()
+					self:setActionVisible(action_id, not self:isActionVisible(action_id))
+					if editor and not editor._closed then
+						editor:followAction(action_id)
+						editor:rebuild()
+					end
 				end,
-				"left"
-			))
-
-			-- ↑ and ↓ are two separate tappable chips (not one shared zone),
-			-- so either can be pressed on its own, and they always sit at
-			-- the right edge of the row. Whichever direction has nowhere
-			-- left to go is simply left out.
-			if not is_first then
-				table.insert(row_widgets, makeChip("↑", ARROW_WIDTH, function()
-					self:moveAction(action.id, -1)
-					buttons_page = math.floor((list_pos - 2) / per_page) + 1
-					rebuild()
-				end))
-			end
-			if not is_last then
-				table.insert(row_widgets, makeChip("↓", ARROW_WIDTH, function()
-					self:moveAction(action.id, 1)
-					buttons_page = math.floor(list_pos / per_page) + 1
-					rebuild()
-				end))
-			end
-
-			table.insert(rows, HorizontalGroup:new(row_widgets))
-			table.insert(rows, makeSeparatorLine())
-		end
-
-		local shown = math.max(0, end_idx - start_idx + 1)
-		for _ = shown + 1, per_page do
-			table.insert(rows, makeBlankRow())
-			table.insert(rows, makeSeparatorLine())
-		end
-
-		if total_pages > 1 then
-			table.insert(rows, makePagerRow(buttons_page, total_pages, function(p)
-				buttons_page = p
-			end))
-		end
-
-		return rows
-	end
-
-	-- Reuses genFontFamilyMenu()'s items (built for the native KOReader
-	-- menu) so the font list logic only lives in one place; here we just
-	-- render each item as a full-width tappable row instead. Paginated to
-	-- `per_page` rows per page (blank rows pad out a short last page), so
-	-- both tabs always render at the same height.
-	local function getFontTotalPages()
-		local count = #self:genFontFamilyMenu()
-		return math.max(1, math.ceil(count / per_page))
-	end
-
-	local function buildFontRows()
-		local rows = {}
-		local font_items = self:genFontFamilyMenu()
-		local total_pages = math.max(1, math.ceil(#font_items / per_page))
-		font_page = math.max(1, math.min(total_pages, font_page))
-
-		local start_idx = (font_page - 1) * per_page + 1
-		local end_idx = math.min(#font_items, start_idx + per_page - 1)
-
-		for idx = start_idx, end_idx do
-			local item = font_items[idx]
-			local label = item.text_func and item.text_func() or item.text
-			local checked = item.checked_func and item.checked_func()
-			local marker = checked and RADIO_ON or RADIO_OFF
-
-			table.insert(rows, HorizontalGroup:new({
-				makeChip(
-					string.format("%s  %s", marker, label),
-					POPUP_WIDTH,
-					function()
-						if item.callback then
-							item.callback()
-						end
-						-- Selecting a font shouldn't require closing this
-						-- menu to see it take effect: refresh the dictionary
-						-- popup underneath immediately, then rebuild() puts
-						-- this settings card back on top of it.
-						if on_close then
-							on_close()
-						end
-						rebuild()
-					end,
-					"left"
-				),
-			}))
-			table.insert(rows, makeSeparatorLine())
-		end
-
-		-- Pad a short last page with blank rows so every page (and the
-		-- Buttons tab) renders at exactly the same height.
-		local shown = math.max(0, end_idx - start_idx + 1)
-		for _ = shown + 1, per_page do
-			table.insert(rows, makeBlankRow())
-			table.insert(rows, makeSeparatorLine())
-		end
-
-		if total_pages > 1 then
-			table.insert(rows, makePagerRow(font_page, total_pages, function(p)
-				font_page = p
-			end))
-		end
-
-		return rows
-	end
-
-	local function buildRows()
-		local rows = buildHeaderRows()
-		if current_tab == "font" then
-			for _, row in ipairs(buildFontRows()) do
-				table.insert(rows, row)
-			end
-		else
-			for _, row in ipairs(buildButtonRows()) do
-				table.insert(rows, row)
-			end
-		end
-		return rows
-	end
-
-	rebuild = function()
-		closePopup()
-		popup = FloatingDictionaryButtonSettingsPopup:new({
-			body = VerticalGroup:new(buildRows()),
-			close_callback = on_close,
-			border_thickness = self:getPopupBorderThickness(),
-			border_color = self:getPopupBorderColor(),
-			-- West/east swipe pages both Buttons and Font lists, matching
-			-- the dictionary popup convention.
-			on_swipe = function(direction)
-				local is_font = current_tab == "font"
-				local page = is_font and font_page or buttons_page
-				local total_pages = is_font and getFontTotalPages() or getButtonsTotalPages()
-				if direction == "west" and page < total_pages then
-					if is_font then
-						font_page = page + 1
-					else
-						buttons_page = page + 1
+			},
+		},
+		{
+			{
+				text = (has_icon and "✓ " or "") .. _("Use icon"),
+				align = "left",
+				callback = function()
+					closeDlg()
+					if toggleActionUseIcon(self, action_id, openIconPicker) and editor and not editor._closed then
+						editor:rebuild()
 					end
-					rebuild()
-					return true
-				elseif direction == "east" and page > 1 then
-					if is_font then
-						font_page = page - 1
-					else
-						buttons_page = page - 1
-					end
-					rebuild()
-					return true
-				end
+				end,
+			},
+		},
+		{
+			{
+				text = icon_text,
+				align = "left",
+				callback = openIconPicker,
+			},
+		},
+	}
 
-				return false
-			end,
+	if has_icon and self:getActionCustomIcon(action_id) ~= nil then
+		table.insert(buttons, {
+			{
+				text = self:getIconSet() == C.ICON_SET_CUSTOM
+					and _("Use set default") or _("Reset icon to default"),
+				align = "left",
+				callback = function()
+					closeDlg()
+					self:setActionCustomIcon(action_id, nil)
+					if editor and not editor._closed then
+						editor:rebuild()
+					end
+				end,
+			},
 		})
-		UIManager:show(popup)
 	end
 
-	rebuild()
+	table.insert(buttons, {
+		{
+			text = label_text,
+			align = "left",
+			callback = function()
+				closeDlg()
+				self:showActionCustomLabelDialog(action_id, refresh_shim, noop_menu)
+			end,
+		},
+	})
+
+	if in_bar and cur_pos and #visible > 2 then
+		table.insert(buttons, {
+			{
+				text = _("Move to position..."),
+				align = "left",
+				callback = function()
+					closeDlg()
+					local ok_sw, SpinWidget = pcall(require, "ui/widget/spinwidget")
+					if not ok_sw or not SpinWidget then
+						return
+					end
+					UIManager:show(SpinWidget:new({
+						title_text = T(_("Move %1 to position"), formatActionDisplayName(action)),
+						value = cur_pos,
+						value_min = 1,
+						value_max = #visible,
+						value_step = 1,
+						value_hold_step = 2,
+						ok_text = _("Set"),
+						callback = function(spin)
+							moveVisibleActionTo(self, action_id, spin.value)
+							if editor and not editor._closed then
+								editor:followAction(action_id)
+								editor:rebuild()
+							end
+						end,
+					}))
+				end,
+			},
+		})
+	end
+
+	table.insert(buttons, {
+		{
+			text = _("Close"),
+			callback = closeDlg,
+		},
+	})
+
+	dlg = ButtonDialog:new({
+		title = formatActionDisplayName(action),
+		title_align = "center",
+		buttons = buttons,
+	})
+	UIManager:show(dlg)
+	return dlg
+end
+
+-- Opens the unified visual ButtonBarEditor modal (used by both Settings ->
+-- Buttons & Icons -> Dictionary bar buttons and the card gear button).
+function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
+	opts = opts or {}
+	self._ext_actions = nil
+	local ButtonBarEditor = requireLocal("modules/button_bar_editor")
+
+	local editor = ButtonBarEditor:new({
+		show_font_tab = opts.show_font_tab == true,
+		get_button_display = function() return self:getButtonDisplay() end,
+		set_button_display = function(mode) self:setButtonDisplay(mode) end,
+		get_icon_set = function() return self:getIconSet() end,
+		set_icon_set = function(icon_set) self:setIconSet(icon_set) end,
+		has_custom_folder = function() return self:getCustomIconsDirOverride() ~= nil end,
+		on_pick_custom_folder = function(ed)
+			pickCustomIconsFolder(self, true, function()
+				if ed and not ed._closed then
+					ed:rebuild()
+				end
+			end)
+		end,
+		get_ordered_actions = function() return self:getOrderedActions() end,
+		get_visible_actions = function() return self:getVisibleActions() end,
+		get_action_by_id = function(id) return self:getActionById(id) end,
+		is_action_visible = function(id) return self:isActionVisible(id) end,
+		is_action_shown_in_bar = function(action) return isActionShownInBar(self, action) end,
+		set_action_visible = function(id, visible) self:setActionVisible(id, visible) end,
+		get_action_icon_spec = function(id) return self:getActionIconSpec(id) end,
+		get_action_label = function(action) return self:getActionButtonLabel(action) end,
+		format_action_name = formatActionDisplayName,
+		is_external_enabled = function() return self:isShowExternalButtonsEnabled() end,
+		set_external_enabled = function(enabled) self:setShowExternalButtonsEnabled(enabled) end,
+		move_visible_action = function(id, delta) moveVisibleAction(self, id, delta) end,
+		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
+		get_font_items = opts.show_font_tab and function() return self:genFontFamilyMenu() end or nil,
+		on_font_selected = opts.on_close,
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		on_close = function()
+			if touchmenu_instance then
+				refreshMenuInStack(touchmenu_instance, function()
+					return self:genButtonsAndIconsMenu()
+				end, _("Buttons & Icons"))
+				if touchmenu_instance.updateItems then
+					touchmenu_instance.item_table = self:genButtonsAndIconsMenu()
+					touchmenu_instance:updateItems()
+				end
+			end
+			if opts.on_close then
+				opts.on_close()
+			end
+		end,
+	})
+	UIManager:show(editor)
+	return editor
+end
+
+-- Centered popup opened from the gear button next to the word: reuses the
+-- unified ButtonBarEditor with the Font tab enabled.
+function FloatingDictionary:showButtonSettingsMenu(on_close)
+	return self:showButtonBarEditor(nil, {
+		on_close = on_close,
+		show_font_tab = true,
+	})
 end
 
 end

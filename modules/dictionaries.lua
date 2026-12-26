@@ -331,6 +331,65 @@ function FloatingDictionary:genDictionaryOrderMenu()
 	return items
 end
 
+-- Visual paginated modal with inline ↑/↓ reorder buttons on every dictionary
+-- row and Reset to default in the footer (reuses ReorderListPopup).
+function FloatingDictionary:showDictionaryOrderPopup(touchmenu_instance)
+	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
+	local UIManager = require("ui/uimanager")
+
+	local popup = ReorderListPopup:new({
+		title = _("Dictionary order"),
+		hint = _("Higher dictionaries appear first."),
+		empty_text = _("No dictionaries found. Install or enable a dictionary first."),
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		get_rows = function()
+			local order = self:getDictionaryOrderSetting()
+			local rows = {}
+			for pos, dict_name in ipairs(order) do
+				table.insert(rows, {
+					kind = "selected",
+					id = dict_name,
+					label = T("%1. %2", pos, dict_name),
+					can_up = pos > 1,
+					can_down = pos < #order,
+					show_remove = false,
+					on_up = function(pop)
+						self:moveDictionaryInOrder(dict_name, -1)
+						pop:followId(dict_name, "selected")
+						pop:rebuild()
+					end,
+					on_down = function(pop)
+						self:moveDictionaryInOrder(dict_name, 1)
+						pop:followId(dict_name, "selected")
+						pop:rebuild()
+					end,
+				})
+			end
+			return rows
+		end,
+		footer_left = {
+			text = _("Reset to default"),
+			enabled_func = function()
+				return self:hasCustomDictionaryOrder()
+			end,
+			on_tap = function(pop)
+				self:resetDictionaryOrderSetting()
+				self._dict_order_selected = nil
+				pop.page = 1
+				pop:rebuild()
+			end,
+		},
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(popup)
+	return popup
+end
+
 -- Extracts a short "quick translation" string out of a translation
 -- dictionary's (usually HTML) definition, for display as
 -- "word &#8594; translation" next to the headword. Tries a few structural

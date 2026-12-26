@@ -1,7 +1,5 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Event = require("ui/event")
-local InputDialog = require("ui/widget/inputdialog")
-local Notification = require("ui/widget/notification")
 local Size = require("ui/size")
 local SpinWidget = require("ui/widget/spinwidget")
 local T = require("ffi/util").template
@@ -106,9 +104,12 @@ if not UIManager._floatingdictionary_fancy_highlight_thickness then
 end
 local LINE_THICKNESS = UIManager._floatingdictionary_fancy_highlight_thickness
 
-local function saveFancyHighlightThickness()
+local function saveFancyHighlightThickness(should_flush)
 	if G_reader_settings then
 		G_reader_settings:saveSetting(SETTING_FANCY_HIGHLIGHT_THICKNESS, LINE_THICKNESS)
+		if should_flush and G_reader_settings.flush then
+			G_reader_settings:flush()
+		end
 	end
 end
 
@@ -118,10 +119,7 @@ end
 -- down). This covers every style built out of strokes/dots -- the 7
 -- underline variants plus the fill/hatch styles that are also drawn as
 -- lines or dots (crosshatch, the diagonal hatch, dotted fill, the grid,
--- the thick outline, and the wavy fill band). Kept as its own explicit set
--- (rather than inferring "is this a line style" from the style_id name) so
--- it's obvious at a glance exactly which styles get the combined
--- Thickness+Darkness submenu in genMergedHighlightStylesMenu.
+-- the thick outline, and the wavy fill band).
 -- Deliberately excludes solid_medium/solid_light: those are drawn as a
 -- dense/sparse horizontal-stripe fill (see paintBlend below), not a line or
 -- dot pattern, so there's nothing here for "darkness" to mean beyond what
@@ -142,18 +140,13 @@ local LINE_STYLE_IDS = {
 	wavy_fill = true,
 }
 
--- Reverse lookup (display name -> style id) for the LINE_STYLE_IDS styles,
--- used by genMergedHighlightStylesMenu to recognize which rows in
--- KOReader's own native style picker (captured as native_highlight_sub_items
--- -- see patchHighlightMenu) are one of ours, so it can fold that row's
--- "select this style" action together with its Thickness/Darkness controls
--- into a single per-style submenu instead of listing the same style twice.
-local LINE_STYLE_NAME_TO_ID = {}
-for _, style in ipairs(FANCY_HIGHLIGHT_STYLE_LIST) do
-	if LINE_STYLE_IDS[style[2]] then
-		LINE_STYLE_NAME_TO_ID[style[1]] = style[2]
-	end
-end
+local SOLID_FILL_STYLE_IDS = {
+	solid_medium = true,
+	solid_light = true,
+}
+
+local LINE_THICKNESS_MIN = 1
+local LINE_THICKNESS_MAX = 20
 
 -- Setting key kept unchanged from its original "underline_darkness" name so
 -- values already saved by earlier versions of this plugin (when only the 7
@@ -191,10 +184,248 @@ if not UIManager._floatingdictionary_line_darkness then
 end
 local LINE_DARKNESS = UIManager._floatingdictionary_line_darkness
 
-local function saveLineDarkness()
+local function saveLineDarkness(should_flush)
 	if G_reader_settings then
 		G_reader_settings:saveSetting(SETTING_LINE_DARKNESS, LINE_DARKNESS)
+		if should_flush and G_reader_settings.flush then
+			G_reader_settings:flush()
+		end
 	end
+end
+
+-- ─────────────────────────────────────────────────────────────────
+-- Shared shape renderer used both by ReaderView.drawHighlightRect
+-- (book pages) and HighlightStylePicker (live tile/inspector preview)
+-- so preview and rendered highlight always match 1:1.
+-- ─────────────────────────────────────────────────────────────────
+local SOLID_MEDIUM_GAP = 2
+local SOLID_LIGHT_GAP = 4
+local DOTTED_FILL_SPACING = 6
+local DIAGONAL_SPACING = 7
+local CROSSHATCH_SPACING = 7
+local GRID_SPACING = 7
+local DASH_UNDERLINE_SIZE = { dash = 8, gap = 4 }
+local DOTTED_UNDERLINE_SIZE = { dot = 3, gap = 3 }
+local DOUBLE_UNDERLINE_GAP = 3
+local WAVY_SIZE = { w = 7, h = 4 }
+local WAVY_PERIOD = WAVY_SIZE.w * 2
+local WAVY_DY_LUT = {}
+for i = 0, WAVY_PERIOD - 1 do
+	WAVY_DY_LUT[i] = math.floor(math.sin(i / WAVY_SIZE.w * math.pi) * WAVY_SIZE.h + 0.5)
+end
+local WAVY_FILL_ROW_GAP = 4
+
+local CUSTOM_DRAWERS = {
+	solid_medium = true,
+	solid_light = true,
+	dotted_fill = true,
+	diagonal = true,
+	grid = true,
+	outline_thick = true,
+	crosshatch = true,
+	plain_underline = true,
+	dash_underline = true,
+	thick_underline = true,
+	dotted_underline = true,
+	double_underline = true,
+	fine_underline = true,
+	wavy_underline = true,
+	wavy_fill = true,
+}
+
+local LINE_COLOR_CACHE = {}
+local PREVIEW_COLOR_CACHE = {}
+
+local function paintColor(bb, is_color8, px, py, pw, ph, use_color)
+	if is_color8 then
+		bb:paintRect(px, py, pw, ph, use_color)
+	else
+		bb:paintRectRGB32(px, py, pw, ph, use_color)
+	end
+end
+
+local function lineColor(is_color8, color, style_id, override_darkness)
+	if not is_color8 then
+		return color
+	end
+	if type(override_darkness) == "number" then
+		local level = math.floor((1 - override_darkness) * 255 + 0.5)
+		level = math.max(0, math.min(255, level))
+		local cached = PREVIEW_COLOR_CACHE[level]
+		if not cached then
+			cached = Blitbuffer.Color8(level)
+			PREVIEW_COLOR_CACHE[level] = cached
+		end
+		return cached
+	end
+	local darkness = LINE_DARKNESS[style_id]
+	if type(darkness) ~= "number" then
+		darkness = 1.0
+	end
+	local cached = LINE_COLOR_CACHE[style_id]
+	if cached and cached.darkness == darkness then
+		return cached.color
+	end
+	local level = math.floor((1 - darkness) * 255 + 0.5)
+	level = math.max(0, math.min(255, level))
+	local c = Blitbuffer.Color8(level)
+	LINE_COLOR_CACHE[style_id] = { darkness = darkness, color = c }
+	return c
+end
+
+local function paintBorder(bb, is_color8, bx, by, bw, bh, thick, use_color)
+	if bb.paintBorder then
+		bb:paintBorder(bx, by, bw, bh, thick, use_color)
+	else
+		paintColor(bb, is_color8, bx, by, bw, thick, use_color)                     -- top
+		paintColor(bb, is_color8, bx, by + bh - thick, bw, thick, use_color)         -- bottom
+		paintColor(bb, is_color8, bx, by, thick, bh, use_color)                      -- left
+		paintColor(bb, is_color8, bx + bw - thick, by, thick, bh, use_color)         -- right
+	end
+end
+
+local function paintBlend(bb, is_color8, color, px, py, pw, ph, stripe_gap)
+	for row = 0, ph - 1, stripe_gap do
+		paintColor(bb, is_color8, px, py + row, pw, 1, color)
+	end
+end
+
+local function paintDiagonalHatch(bb, is_color8, x, y, w, h, spacing, thick, use_color)
+	local half = math.floor(thick / 2)
+	for offset = -h, w, spacing do
+		for i = 0, h - 1 do
+			local px = x + offset + i
+			local py = y + h - 1 - i
+			if px >= x and px < x + w then
+				paintColor(bb, is_color8, px - half, py, thick, 1, use_color)
+			end
+		end
+	end
+end
+
+local function paintGrid(bb, is_color8, x, y, w, h, spacing, thick, use_color)
+	for gy = 0, h, spacing do
+		paintColor(bb, is_color8, x, y + math.min(gy, h - thick), w, thick, use_color)
+	end
+	for gx = 0, w, spacing do
+		paintColor(bb, is_color8, x + math.min(gx, w - thick), y, thick, h, use_color)
+	end
+end
+
+local function paintDots(bb, is_color8, x, y, w, h, spacing, dot_size, use_color)
+	local half_spacing = math.floor(spacing / 2)
+	for gy = half_spacing, h, spacing do
+		for gx = half_spacing, w, spacing do
+			paintColor(bb, is_color8, x + gx, y + gy, dot_size, dot_size, use_color)
+		end
+	end
+end
+
+local function drawCustomShape(bb, is_color8, x, y, w, h, drawer, color, override_thickness, override_darkness)
+	if not CUSTOM_DRAWERS[drawer] then
+		return false
+	end
+	local thick = override_thickness
+	if type(thick) ~= "number" then
+		thick = LINE_THICKNESS[drawer]
+	end
+
+	if drawer == "solid_medium" then
+		paintBlend(bb, is_color8, color, x, y, w, h, SOLID_MEDIUM_GAP)
+
+	elseif drawer == "solid_light" then
+		paintBlend(bb, is_color8, color, x, y, w, h, SOLID_LIGHT_GAP)
+
+	elseif drawer == "dotted_fill" then
+		paintDots(bb, is_color8, x, y, w, h, DOTTED_FILL_SPACING, thick, lineColor(is_color8, color, "dotted_fill", override_darkness))
+
+	elseif drawer == "diagonal" then
+		paintDiagonalHatch(bb, is_color8, x, y, w, h, DIAGONAL_SPACING, thick, lineColor(is_color8, color, "diagonal", override_darkness))
+
+	elseif drawer == "grid" then
+		paintGrid(bb, is_color8, x, y, w, h, GRID_SPACING, thick, lineColor(is_color8, color, "grid", override_darkness))
+
+	elseif drawer == "outline_thick" then
+		paintBorder(bb, is_color8, x, y, w, h, thick, lineColor(is_color8, color, "outline_thick", override_darkness))
+
+	elseif drawer == "crosshatch" then
+		local half = math.floor(thick / 2)
+		local c_color = lineColor(is_color8, color, "crosshatch", override_darkness)
+		paintDiagonalHatch(bb, is_color8, x, y, w, h, CROSSHATCH_SPACING, thick, c_color)
+		-- Second pass, mirrored, to cross the first set of lines.
+		for offset = -h, w, CROSSHATCH_SPACING do
+			for i = 0, h - 1 do
+				local px = x + offset + i
+				local py = y + i
+				if px >= x and px < x + w then
+					paintColor(bb, is_color8, px - half, py, thick, 1, c_color)
+				end
+			end
+		end
+
+	elseif drawer == "plain_underline" then
+		local u_color = lineColor(is_color8, color, "plain_underline", override_darkness)
+		paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
+
+	elseif drawer == "dash_underline" then
+		local u_color = lineColor(is_color8, color, "dash_underline", override_darkness)
+		local dash_len, gap_len = DASH_UNDERLINE_SIZE.dash, DASH_UNDERLINE_SIZE.gap
+		for i = 0, w, dash_len + gap_len do
+			local dw = math.min(dash_len, w - i)
+			if dw > 0 then
+				paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
+			end
+		end
+
+	elseif drawer == "thick_underline" then
+		local u_color = lineColor(is_color8, color, "thick_underline", override_darkness)
+		paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
+
+	elseif drawer == "dotted_underline" then
+		local u_color = lineColor(is_color8, color, "dotted_underline", override_darkness)
+		local dot_len, gap_len = DOTTED_UNDERLINE_SIZE.dot, DOTTED_UNDERLINE_SIZE.gap
+		for i = 0, w, dot_len + gap_len do
+			local dw = math.min(dot_len, w - i)
+			if dw > 0 then
+				paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
+			end
+		end
+
+	elseif drawer == "double_underline" then
+		local u_color = lineColor(is_color8, color, "double_underline", override_darkness)
+		paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
+		paintColor(bb, is_color8, x, y + h - thick - DOUBLE_UNDERLINE_GAP - thick, w, thick, u_color)
+
+	elseif drawer == "fine_underline" then
+		local u_color = lineColor(is_color8, color, "fine_underline", override_darkness)
+		paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
+
+	elseif drawer == "wavy_underline" then
+		local u_color = lineColor(is_color8, color, "wavy_underline", override_darkness)
+		local cy = y + h - 2
+		for i = 0, w - 1 do
+			local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
+			paintColor(bb, is_color8, x + i, cy + dy, 1, thick, u_color)
+		end
+
+	elseif drawer == "wavy_fill" then
+		local wf_color = lineColor(is_color8, color, "wavy_fill", override_darkness)
+		local wave_h = WAVY_SIZE.h
+		local row = 0
+		while row < h do
+			local cy = y + row + wave_h
+			for i = 0, w - 1 do
+				local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
+				local py = cy + dy
+				if py < y + h then
+					paintColor(bb, is_color8, x + i, py, 1, thick, wf_color)
+				end
+			end
+			row = row + wave_h * 2 + WAVY_FILL_ROW_GAP
+		end
+	end
+
+	return true
 end
 
 if not UIManager._floatingdictionary_highlight_styles_patched then
@@ -204,55 +435,7 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 		local ReaderView = require("apps/reader/modules/readerview")
 		local ReaderHighlight = require("apps/reader/modules/readerhighlight")
 
-		-- ─────────────────────────────────────────────────────────────────
-		-- ⚙️  SETTINGS -- line thickness is now configurable from the
-		-- Floating Dictionary menu (see LINE_THICKNESS above). The other
-		-- shape parameters below are still fixed constants, unchanged from
-		-- the original standalone patch.
-		-- ─────────────────────────────────────────────────────────────────
-
-		-- Stripe gap (pixels) used by the three solid-fill styles: smaller
-		-- gap = denser strokes = visually darker fill.
-		local SOLID_MEDIUM_GAP = 2
-		local SOLID_LIGHT_GAP  = 4
-
-		-- Spacing (pixels between dot centers) for "Dotted" fill.
-		local DOTTED_FILL_SPACING = 6
-
-		-- Spacing (pixels between line centers, measured perpendicular to
-		-- the line) for the diagonal-hatch style and the crosshatch.
-		local DIAGONAL_SPACING  = 7
-		local CROSSHATCH_SPACING = 7
-
-		-- Spacing (pixels between grid lines) for the grid style.
-		local GRID_SPACING = 7
-
-		-- Length of each dash / gap for "Dash underline", in pixels
-		local DASH_UNDERLINE_SIZE = { dash = 8, gap = 4 }
-
-		-- Length of each dot / gap for "Dotted underline", in pixels
-		local DOTTED_UNDERLINE_SIZE = { dot = 3, gap = 3 }
-
-		-- Vertical gap (pixels) between the two lines of "Double underline"
-		local DOUBLE_UNDERLINE_GAP = 3
-
-		-- Size of one wave cycle for "Wavy underline"/"Wavy fill", in
-		-- pixels (width, height). Full sine period is 2 * WAVY_SIZE.w.
-		local WAVY_SIZE = { w = 7, h = 4 }
-		local WAVY_PERIOD = WAVY_SIZE.w * 2
-		local WAVY_DY_LUT = {}
-		for i = 0, WAVY_PERIOD - 1 do
-			WAVY_DY_LUT[i] = math.floor(math.sin(i / WAVY_SIZE.w * math.pi) * WAVY_SIZE.h + 0.5)
-		end
-		-- Vertical gap between wave cycles when filling a band (Wavy fill)
-		local WAVY_FILL_ROW_GAP = 4
-		-- ─────────────────────────────────────────────────────────────────
-
 		-- ── Register the new style names so they show up in the style picker ──
-		-- Uses the same FANCY_HIGHLIGHT_STYLE_LIST table defined at module
-		-- level above (also used by the Floating Dictionary settings menu),
-		-- so the two stay in sync automatically instead of listing the 7
-		-- styles twice.
 		local highlight_styles = ReaderHighlight.getHighlightStyles()
 
 		for _, new_style in ipairs(FANCY_HIGHLIGHT_STYLE_LIST) do
@@ -271,223 +454,15 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 		-- ── Teach KOReader how to actually draw the new styles ─────────────
 		local orig_drawHighlightRect = ReaderView.drawHighlightRect
 
-		local custom_drawers = {
-			solid_medium = true,
-			solid_light = true,
-			dotted_fill = true,
-			diagonal = true,
-			grid = true,
-			outline_thick = true,
-			crosshatch = true,
-			plain_underline = true,
-			dash_underline = true,
-			thick_underline = true,
-			dotted_underline = true,
-			double_underline = true,
-			fine_underline = true,
-			wavy_underline = true,
-			wavy_fill = true,
-		}
-
-		local LINE_COLOR_CACHE = {}
-
-		local function paintColor(bb, is_color8, px, py, pw, ph, use_color)
-			if is_color8 then
-				bb:paintRect(px, py, pw, ph, use_color)
-			else
-				bb:paintRectRGB32(px, py, pw, ph, use_color)
-			end
-		end
-
-		local function lineColor(is_color8, color, style_id)
-			if not is_color8 then
-				return color
-			end
-			local darkness = LINE_DARKNESS[style_id]
-			if type(darkness) ~= "number" then
-				darkness = 1.0
-			end
-			local cached = LINE_COLOR_CACHE[style_id]
-			if cached and cached.darkness == darkness then
-				return cached.color
-			end
-			local level = math.floor((1 - darkness) * 255 + 0.5)
-			level = math.max(0, math.min(255, level))
-			local c = Blitbuffer.Color8(level)
-			LINE_COLOR_CACHE[style_id] = { darkness = darkness, color = c }
-			return c
-		end
-
-		local function paintBorder(bb, is_color8, bx, by, bw, bh, thick, use_color)
-			if bb.paintBorder then
-				bb:paintBorder(bx, by, bw, bh, thick, use_color)
-			else
-				paintColor(bb, is_color8, bx, by, bw, thick, use_color)                     -- top
-				paintColor(bb, is_color8, bx, by + bh - thick, bw, thick, use_color)         -- bottom
-				paintColor(bb, is_color8, bx, by, thick, bh, use_color)                      -- left
-				paintColor(bb, is_color8, bx + bw - thick, by, thick, bh, use_color)         -- right
-			end
-		end
-
-		local function paintBlend(bb, is_color8, color, px, py, pw, ph, stripe_gap)
-			for row = 0, ph - 1, stripe_gap do
-				paintColor(bb, is_color8, px, py + row, pw, 1, color)
-			end
-		end
-
-		local function paintDiagonalHatch(bb, is_color8, x, y, w, h, spacing, thick, use_color)
-			local half = math.floor(thick / 2)
-			for offset = -h, w, spacing do
-				for i = 0, h - 1 do
-					local px = x + offset + i
-					local py = y + h - 1 - i
-					if px >= x and px < x + w then
-						paintColor(bb, is_color8, px - half, py, thick, 1, use_color)
-					end
-				end
-			end
-		end
-
-		local function paintGrid(bb, is_color8, x, y, w, h, spacing, thick, use_color)
-			for gy = 0, h, spacing do
-				paintColor(bb, is_color8, x, y + math.min(gy, h - thick), w, thick, use_color)
-			end
-			for gx = 0, w, spacing do
-				paintColor(bb, is_color8, x + math.min(gx, w - thick), y, thick, h, use_color)
-			end
-		end
-
-		local function paintDots(bb, is_color8, x, y, w, h, spacing, dot_size, use_color)
-			local half_spacing = math.floor(spacing / 2)
-			for gy = half_spacing, h, spacing do
-				for gx = half_spacing, w, spacing do
-					paintColor(bb, is_color8, x + gx, y + gy, dot_size, dot_size, use_color)
-				end
-			end
-		end
-
 		ReaderView.drawHighlightRect = function(self, bb, orig_x, orig_y, rect, drawer, color, draw_note_mark)
-			if not custom_drawers[drawer] then
-				-- Not one of ours: fall back to KOReader's normal drawing
-				-- (this covers Shade, Invert, Underline, and anything else,
-				-- including any drawer this plugin doesn't know about).
+			if not CUSTOM_DRAWERS[drawer] then
 				return orig_drawHighlightRect(self, bb, orig_x, orig_y, rect, drawer, color, draw_note_mark)
 			end
 
 			local x, y, w, h = rect.x, rect.y, rect.w, rect.h
 			color = color or Blitbuffer.COLOR_BLACK
 			local is_color8 = Blitbuffer.isColor8(color)
-
-			if drawer == "solid_medium" then
-				paintBlend(bb, is_color8, color, x, y, w, h, SOLID_MEDIUM_GAP)
-
-			elseif drawer == "solid_light" then
-				paintBlend(bb, is_color8, color, x, y, w, h, SOLID_LIGHT_GAP)
-
-			elseif drawer == "dotted_fill" then
-				local thick = LINE_THICKNESS.dotted_fill
-				paintDots(bb, is_color8, x, y, w, h, DOTTED_FILL_SPACING, thick, lineColor(is_color8, color, "dotted_fill"))
-
-			elseif drawer == "diagonal" then
-				local thick = LINE_THICKNESS.diagonal
-				paintDiagonalHatch(bb, is_color8, x, y, w, h, DIAGONAL_SPACING, thick, lineColor(is_color8, color, "diagonal"))
-
-			elseif drawer == "grid" then
-				local thick = LINE_THICKNESS.grid
-				paintGrid(bb, is_color8, x, y, w, h, GRID_SPACING, thick, lineColor(is_color8, color, "grid"))
-
-			elseif drawer == "outline_thick" then
-				local thick = LINE_THICKNESS.outline_thick
-				paintBorder(bb, is_color8, x, y, w, h, thick, lineColor(is_color8, color, "outline_thick"))
-
-			elseif drawer == "crosshatch" then
-				local thick = LINE_THICKNESS.crosshatch
-				local half = math.floor(thick / 2)
-				local c_color = lineColor(is_color8, color, "crosshatch")
-				paintDiagonalHatch(bb, is_color8, x, y, w, h, CROSSHATCH_SPACING, thick, c_color)
-				-- Second pass, mirrored, to cross the first set of lines.
-				for offset = -h, w, CROSSHATCH_SPACING do
-					for i = 0, h - 1 do
-						local px = x + offset + i
-						local py = y + i
-						if px >= x and px < x + w then
-							paintColor(bb, is_color8, px - half, py, thick, 1, c_color)
-						end
-					end
-				end
-
-			elseif drawer == "plain_underline" then
-				local thick = LINE_THICKNESS.plain_underline
-				local u_color = lineColor(is_color8, color, "plain_underline")
-				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
-
-			elseif drawer == "dash_underline" then
-				local thick = LINE_THICKNESS.dash_underline
-				local u_color = lineColor(is_color8, color, "dash_underline")
-				local dash_len, gap_len = DASH_UNDERLINE_SIZE.dash, DASH_UNDERLINE_SIZE.gap
-				for i = 0, w, dash_len + gap_len do
-					local dw = math.min(dash_len, w - i)
-					if dw > 0 then
-						paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
-					end
-				end
-
-			elseif drawer == "thick_underline" then
-				local thick = LINE_THICKNESS.thick_underline
-				local u_color = lineColor(is_color8, color, "thick_underline")
-				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
-
-			elseif drawer == "dotted_underline" then
-				local thick = LINE_THICKNESS.dotted_underline
-				local u_color = lineColor(is_color8, color, "dotted_underline")
-				local dot_len, gap_len = DOTTED_UNDERLINE_SIZE.dot, DOTTED_UNDERLINE_SIZE.gap
-				for i = 0, w, dot_len + gap_len do
-					local dw = math.min(dot_len, w - i)
-					if dw > 0 then
-						paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
-					end
-				end
-
-			elseif drawer == "double_underline" then
-				local thick = LINE_THICKNESS.double_underline
-				local u_color = lineColor(is_color8, color, "double_underline")
-				-- Bottom line flush with the text baseline, same as the
-				-- other underline styles; the second line sits directly
-				-- above it, separated by a small fixed gap.
-				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
-				paintColor(bb, is_color8, x, y + h - thick - DOUBLE_UNDERLINE_GAP - thick, w, thick, u_color)
-
-			elseif drawer == "fine_underline" then
-				local thick = LINE_THICKNESS.fine_underline
-				local u_color = lineColor(is_color8, color, "fine_underline")
-				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
-
-			elseif drawer == "wavy_underline" then
-				local thick = LINE_THICKNESS.wavy_underline
-				local u_color = lineColor(is_color8, color, "wavy_underline")
-				local cy = y + h - 2
-				for i = 0, w - 1 do
-					local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
-					paintColor(bb, is_color8, x + i, cy + dy, 1, thick, u_color)
-				end
-
-			elseif drawer == "wavy_fill" then
-				local thick = LINE_THICKNESS.wavy_fill
-				local wf_color = lineColor(is_color8, color, "wavy_fill")
-				local wave_h = WAVY_SIZE.h
-				local row = 0
-				while row < h do
-					local cy = y + row + wave_h
-					for i = 0, w - 1 do
-						local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
-						local py = cy + dy
-						if py < y + h then
-							paintColor(bb, is_color8, x + i, py, 1, thick, wf_color)
-						end
-					end
-					row = row + wave_h * 2 + WAVY_FILL_ROW_GAP
-				end
-			end
+			drawCustomShape(bb, is_color8, x, y, w, h, drawer, color)
 
 			-- Preserve the little note-mark indicator KOReader draws when a
 			-- highlight has an attached note, so that still works normally.
@@ -504,121 +479,90 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 	end
 end
 
-local M = {}
+local M = {
+	drawCustomShape = drawCustomShape,
+	LINE_STYLE_IDS = LINE_STYLE_IDS,
+	SOLID_FILL_STYLE_IDS = SOLID_FILL_STYLE_IDS,
+	FANCY_HIGHLIGHT_STYLE_LIST = FANCY_HIGHLIGHT_STYLE_LIST,
+	FANCY_HIGHLIGHT_THICKNESS_DEFAULTS = FANCY_HIGHLIGHT_THICKNESS_DEFAULTS,
+	LINE_THICKNESS_MIN = LINE_THICKNESS_MIN,
+	LINE_THICKNESS_MAX = LINE_THICKNESS_MAX,
+	LINE_DARKNESS_MIN = LINE_DARKNESS_MIN,
+	LINE_DARKNESS_MAX = LINE_DARKNESS_MAX,
+	LINE_DARKNESS_STEP = LINE_DARKNESS_STEP,
+}
 
 function M.attach(FloatingDictionary)
 
--- Fancy highlight styles menu ----------------------------------------------
--- Lists any fill/hatch style this plugin registers that ISN'T in
--- LINE_STYLE_IDS, letting the user adjust its line thickness. In practice
--- that's only solid_medium and solid_light now: every other fancy style
--- (all 7 underlines plus crosshatch, both diagonal hatches, dotted fill,
--- both grids, the thick outline, and the wavy fill) is a line/dot pattern
--- and gets its Thickness+Darkness controls folded directly into its row in
--- the native style picker instead (see genMergedHighlightStylesMenu), so a
--- style never has to be found in two different places in the menu. The two
--- solid fills stay here with nothing to show, since their look is
--- controlled by stripe density (SOLID_MEDIUM_GAP/SOLID_LIGHT_GAP in the
--- drawer above), not a line thickness or darkness.
--- This is purely a settings UI on top of the LINE_THICKNESS table defined
--- earlier in this file (used by the embedded fancy-highlight drawer); it
--- does not add, remove, or rename any style, and does not touch how styles
--- are picked when creating a highlight -- that picker is still KOReader's
--- own, listing these styles alongside the stock Shade/Invert/Underline ones
--- exactly as before.
-local THICKNESS_MENU_EXCLUDED = {
-	solid_medium = true,
-	solid_light = true,
-}
-
-function FloatingDictionary:genFancyHighlightStylesMenu()
-	local items = {}
-	for _idx, style in ipairs(FANCY_HIGHLIGHT_STYLE_LIST) do
-		local style_name, style_id = style[1], style[2]
-		if not LINE_STYLE_IDS[style_id] and not THICKNESS_MENU_EXCLUDED[style_id] then
-			table.insert(items, {
-				text_func = function()
-					return T(_("%1 (thickness: %2)"), style_name, LINE_THICKNESS[style_id])
-				end,
-				keep_menu_open = true,
-				callback = function(touchmenu_instance)
-					self:showFancyHighlightThicknessDialog(style_id, style_name, touchmenu_instance)
-				end,
-			})
-		end
+local function getKoGettext()
+	local ok_gt, gt = pcall(require, "gettext")
+	if ok_gt and type(gt) == "function" then
+		return gt
 	end
-	return items
+	if ok_gt and type(gt) == "table" and type(gt.gettext) == "function" then
+		return gt.gettext
+	end
+	return nil
 end
 
--- Merged "Highlight styles" menu ---------------------------------------------
--- What actually appears under Floating Dictionary -> Highlight styles: every
--- item from KOReader's own native "Highlights" menu (captured by
--- patchHighlightMenu -- style radio buttons, "Apply to all", PDF write-in
--- toggle), in the same order, with the same checked/radio state and the
--- same callbacks -- except that any row for one of this plugin's line/dot
--- styles (LINE_STYLE_IDS -- the 7 underlines plus crosshatch, both
--- diagonal hatches, dotted fill, both grids, the thick outline, and the
--- wavy fill) is folded into a submenu right there, so picking that style
--- AND adjusting it live in exactly one place instead of two: tapping "Fine
--- underline" or "Grid" (say) opens
---   - Use this style   (the exact same select/radio action the flat row
---                        used to be -- picking a different style here
---                        behaves exactly like the old flat radio group)
---   - Darkness: X %
---   - Thickness: N px
--- and nothing else. Every other native row (native KOReader styles like
--- Lighten/Invert/Underline/Strikeout, "Apply to all", PDF write-in) is
--- left completely untouched. The two solid-fill styles (which have no line
--- or dot to adjust) still get their own flat row afterwards, via
--- genFancyHighlightStylesMenu, same as before.
--- If the native items haven't been captured yet (e.g. this submenu is
--- opened before any menu has triggered ReaderHighlight:addToMainMenu at
--- least once), only the fancy-style thickness controls are shown; opening
--- the settings menu again after that will include the native items too.
+local function matchesTextOrKo(text, msgid, ko_gt)
+	if text == _(msgid) then
+		return true
+	end
+	return ko_gt ~= nil and text == ko_gt(msgid)
+end
+
+local function startsWithPrefixOrKo(text, prefix, ko_gt)
+	local p_local = _(prefix)
+	if text:sub(1, #p_local) == p_local then
+		return true
+	end
+	if ko_gt then
+		local p_ko = ko_gt(prefix)
+		if text:sub(1, #p_ko) == p_ko then
+			return true
+		end
+	end
+	return false
+end
+
+local function flushSettings()
+	if G_reader_settings and G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
+local function getItemText(item)
+	if item.text then
+		return item.text
+	end
+	if type(item.text_func) == "function" then
+		local ok_text, text_result = pcall(item.text_func)
+		if ok_text then
+			return text_result
+		end
+	end
+	return nil
+end
+
 -- Shared helper to filter and patch KOReader's native highlight submenu items
 -- so they can be folded into Floating Dictionary -> Highlight styles.
 local function processNativeHighlightSubItems(highlight_self, sub_items)
 	if type(sub_items) ~= "table" then
 		return {}
 	end
+	local ko_gt = getKoGettext()
 
 	-- Fix a stock KOReader bug in "Apply current style and color
-	-- to all highlights": unlike the per-item style/color editor
-	-- (ReaderHighlight:editHighlightStyle / editHighlightColor,
-	-- which both fire an "AnnotationsModified" event after
-	-- changing an item), the "apply to all" callback only calls
-	-- UIManager:setDirty(self.dialog, "ui") after updating every
-	-- annotation's drawer/color. setDirty alone does not
-	-- invalidate crengine's own highlight render cache, so nothing
-	-- visibly changes -- not even after turning pages -- even
-	-- though the underlying annotation data was updated
-	-- correctly. Wrapping this one item's callback (found by its
-	-- known text, since it isn't its own named function) to also
-	-- fire "AnnotationsModified" for every touched annotation,
-	-- exactly like the individual editors do, is the minimal fix:
-	-- it does not touch how the confirmation dialog or the
-	-- counting/notification logic work, only adds the missing
-	-- refresh step after they run.
+	-- to all highlights": setDirty alone does not invalidate crengine's
+	-- highlight render cache, so fire "AnnotationsModified" after the
+	-- user confirms the ConfirmBox, matching editHighlightStyle/Color.
 	for _idx, item in ipairs(sub_items) do
-		if item.text == _("Apply current style and color to all highlights")
+		if item.text and matchesTextOrKo(item.text, "Apply current style and color to all highlights", ko_gt)
 			and type(item.callback) == "function" and not item._floatingdictionary_refresh_patched then
 			local original_callback = item.callback
 			item._floatingdictionary_refresh_patched = true
 			item.callback = function(...)
-				-- The original callback shows a ConfirmBox and
-				-- only updates annotations inside *its*
-				-- ok_callback, once the user actually confirms.
-				-- To fire the refresh at the right time (after
-				-- confirmation, not right after the dialog is
-				-- merely shown), this temporarily wraps
-				-- UIManager:show for the duration of the
-				-- original callback: if the widget it's asked to
-				-- show is a ConfirmBox with an ok_callback (which
-				-- is exactly what the original callback creates),
-				-- that ok_callback is wrapped to run the refresh
-				-- afterwards. Any other widget shown during this
-				-- window (there shouldn't be any) passes through
-				-- untouched.
 				local original_show = UIManager.show
 				UIManager.show = function(ui_self, widget, ...)
 					local ok_wrap, err_wrap = pcall(function()
@@ -650,7 +594,6 @@ local function processNativeHighlightSubItems(highlight_self, sub_items)
 				end
 
 				local ok_call, err_call = pcall(original_callback, ...)
-
 				UIManager.show = original_show
 
 				if not ok_call then
@@ -661,8 +604,7 @@ local function processNativeHighlightSubItems(highlight_self, sub_items)
 	end
 
 	-- Drop the trailing " ★" default-style marker from the style
-	-- radio buttons' text_func (e.g. "Lighten ★" -> "Lighten"),
-	-- leaving the plain style name with no extra decoration.
+	-- radio buttons' text_func so style names stay clean.
 	for _idx, item in ipairs(sub_items) do
 		if item.radio and type(item.text_func) == "function" and not item._floatingdictionary_star_stripped then
 			local original_text_func = item.text_func
@@ -675,32 +617,19 @@ local function processNativeHighlightSubItems(highlight_self, sub_items)
 		end
 	end
 
-	-- Remove the items this plugin's simplified menu no longer
-	-- needs: Highlight colour, Gray highlight opacity, Highlight
-	-- line height, and Note marker. Matched by their known
-	-- text/text_func output so this keeps working even if
-	-- ReaderHighlight reorders its own sub_item_table, and
-	-- doesn't touch anything else (style radios, "Apply to all",
-	-- PDF write-in) since those are left in place untouched.
 	local HIDDEN_NATIVE_PREFIXES = {
-		_("Highlight color: "), -- KOReader menu text (US spelling)
-		_("Gray highlight opacity: "),
-		_("Highlight line height: "),
-		_("Note marker: "),
+		"Highlight color: ",
+		"Gray highlight opacity: ",
+		"Highlight line height: ",
+		"Note marker: ",
 	}
 	local filtered_items = {}
 	for _idx, item in ipairs(sub_items) do
-		local item_text = item.text
-		if not item_text and type(item.text_func) == "function" then
-			local ok_text, text_result = pcall(item.text_func)
-			if ok_text then
-				item_text = text_result
-			end
-		end
+		local item_text = getItemText(item)
 		local hidden = false
 		if item_text then
 			for _, prefix in ipairs(HIDDEN_NATIVE_PREFIXES) do
-				if item_text:sub(1, #prefix) == prefix then
+				if startsWithPrefixOrKo(item_text, prefix, ko_gt) then
 					hidden = true
 					break
 				end
@@ -711,13 +640,11 @@ local function processNativeHighlightSubItems(highlight_self, sub_items)
 		end
 	end
 
-	-- Move "Apply current style and color to all highlights" to
-	-- the very front of the menu, ahead of the style radios and
-	-- everything else, per the requested menu ordering. Every
-	-- other item keeps its existing relative order.
+	-- Move "Apply current style and color to all highlights" to the front of
+	-- the global items list, keeping every other item's relative order.
 	local apply_index = nil
 	for idx, item in ipairs(filtered_items) do
-		if item.text == _("Apply current style and color to all highlights") then
+		if item.text and matchesTextOrKo(item.text, "Apply current style and color to all highlights", ko_gt) then
 			apply_index = idx
 			break
 		end
@@ -726,16 +653,6 @@ local function processNativeHighlightSubItems(highlight_self, sub_items)
 		local apply_item = table.remove(filtered_items, apply_index)
 		apply_item.separator = true
 		table.insert(filtered_items, 1, apply_item)
-	end
-
-	-- Clear any leftover separator on what is now the last item
-	-- (it may have been "Apply to all"'s old neighbour) so the
-	-- menu doesn't end with a stray divider line, then restore
-	-- the separator that used to follow the style radio group.
-	for idx, item in ipairs(filtered_items) do
-		if item.radio and (not filtered_items[idx + 1] or not filtered_items[idx + 1].radio) then
-			item.separator = true
-		end
 	end
 
 	return filtered_items
@@ -775,155 +692,309 @@ local function getNativeHighlightSubItems(self)
 	return nil
 end
 
-function FloatingDictionary:genMergedHighlightStylesMenu()
-	local items = {}
-	local native_items = getNativeHighlightSubItems(self)
+local function getRegisteredHighlightStyles()
+	local ok_rh, ReaderHighlight = pcall(require, "apps/reader/modules/readerhighlight")
+	if ok_rh and ReaderHighlight and type(ReaderHighlight.getHighlightStyles) == "function" then
+		local ok_list, list = pcall(ReaderHighlight.getHighlightStyles)
+		if ok_list and type(list) == "table" and #list > 0 then
+			return list
+		end
+	end
+	return FANCY_HIGHLIGHT_STYLE_LIST
+end
 
-	if native_items then
-		for _idx, item in ipairs(native_items) do
-			local style_id = nil
-			local item_text = nil
-			if item.radio then
-				item_text = item.text
-				if not item_text and type(item.text_func) == "function" then
-					local ok_text, text_result = pcall(item.text_func)
-					if ok_text then
-						item_text = text_result
-					end
-				end
-				if item_text then
-					style_id = LINE_STYLE_NAME_TO_ID[item_text]
-				end
+local function splitNativeHighlightItems(native_items)
+	local radios, globals = {}, {}
+	if not native_items then
+		return radios, globals
+	end
+	for _idx, item in ipairs(native_items) do
+		if item.radio then
+			table.insert(radios, item)
+		else
+			table.insert(globals, item)
+		end
+	end
+	return radios, globals
+end
+
+local function buildStyleEntry(style_id, style_name, radio_item)
+	return {
+		id = style_id,
+		name = style_name,
+		adjustable = LINE_STYLE_IDS[style_id] == true,
+		fixed_kind = SOLID_FILL_STYLE_IDS[style_id] and "solid" or "native",
+		callback = radio_item and radio_item.callback or nil,
+		hold_callback = radio_item and radio_item.hold_callback or nil,
+		checked_func = radio_item and radio_item.checked_func or nil,
+	}
+end
+
+-- Maps native radio items to style_ids positionally against
+-- ReaderHighlight.getHighlightStyles() so switching plugin language live never
+-- breaks style matching. Falls back to live name matching only if counts differ.
+function FloatingDictionary:collectHighlightStyleEntries(native_items)
+	if native_items == nil then
+		native_items = getNativeHighlightSubItems(self)
+	end
+	local radios = splitNativeHighlightItems(native_items)
+	local styles_list = getRegisteredHighlightStyles()
+	local entries = {}
+
+	if #radios > 0 then
+		local by_position = (#radios == #styles_list)
+		local name_to_id = nil
+		if not by_position then
+			name_to_id = {}
+			for _idx, st in ipairs(styles_list) do
+				name_to_id[st[1]] = st[2]
 			end
-
+			for _idx, st in ipairs(FANCY_HIGHLIGHT_STYLE_LIST) do
+				name_to_id[st[1]] = st[2]
+			end
+		end
+		for idx, item in ipairs(radios) do
+			local item_text = getItemText(item)
+			local style_id = by_position and styles_list[idx][2] or (item_text and name_to_id[item_text]) or nil
+			local style_name = item_text or (by_position and styles_list[idx][1]) or tostring(style_id or "")
 			if style_id then
-				local style_name = item_text
-				local select_item = item
-				table.insert(items, {
-					text_func = function()
-						local is_selected = false
-						if type(select_item.checked_func) == "function" then
-							local ok_checked, result = pcall(select_item.checked_func)
-							is_selected = ok_checked and result or false
-						end
-						if is_selected then
-							return style_name .. " ★"
-						end
-						return style_name
-					end,
-					sub_item_table_func = function()
-						return {
-							{
-								text = _("Use this style"),
-								radio = true,
-								checked_func = select_item.checked_func,
-								callback = select_item.callback,
-							},
-							{
-								text_func = function()
-									local percent = math.floor(self:getLineDarkness(style_id) * 100 + 0.5)
-									return T(_("Darkness: %1 %"), percent)
-								end,
-								keep_menu_open = true,
-								callback = function(touchmenu_instance)
-									self:showLineDarknessDialog(style_id, style_name, touchmenu_instance)
-								end,
-							},
-							{
-								text_func = function()
-									return T(_("Thickness: %1 px"), LINE_THICKNESS[style_id])
-								end,
-								keep_menu_open = true,
-								callback = function(touchmenu_instance)
-									self:showFancyHighlightThicknessDialog(style_id, style_name, touchmenu_instance)
-								end,
-							},
-						}
-					end,
-				})
-			else
-				table.insert(items, item)
+				table.insert(entries, buildStyleEntry(style_id, style_name, item))
 			end
+		end
+	else
+		for _idx, st in ipairs(styles_list) do
+			table.insert(entries, buildStyleEntry(st[2], st[1], nil))
 		end
 	end
 
-	local fancy_items = self:genFancyHighlightStylesMenu()
-	if #items > 0 and #fancy_items > 0 then
-		items[#items].separator = true
-	end
-	for _idx, item in ipairs(fancy_items) do
-		table.insert(items, item)
-	end
+	return entries
+end
 
-	if #items == 0 then
-		table.insert(items, {
-			text = _("No highlight styles available"),
-			enabled = false,
-		})
+function FloatingDictionary:getCurrentHighlightStyleId()
+	local highlight = self.ui and self.ui.highlight
+	if highlight and highlight.view and highlight.view.highlight and highlight.view.highlight.saved_drawer then
+		return highlight.view.highlight.saved_drawer
+	end
+	return self:getDefaultHighlightStyle()
+end
+
+function FloatingDictionary:getDefaultHighlightStyle()
+	local saved = G_reader_settings and G_reader_settings:readSetting("highlight_drawing_style")
+	if type(saved) == "string" and saved ~= "" then
+		return saved
+	end
+	local highlight = self.ui and self.ui.highlight
+	if highlight and highlight._fallback_drawer then
+		return highlight._fallback_drawer
+	end
+	if highlight and highlight.view and highlight.view.highlight and highlight.view.highlight.saved_drawer then
+		return highlight.view.highlight.saved_drawer
+	end
+	return "lighten"
+end
+
+function FloatingDictionary:setDefaultHighlightStyle(entry)
+	if not entry or not entry.id then
+		return
+	end
+	if type(entry.hold_callback) == "function" then
+		entry.hold_callback({ updateItems = function() end })
+	elseif G_reader_settings then
+		G_reader_settings:saveSetting("highlight_drawing_style", entry.id)
+	end
+	flushSettings()
+end
+
+function FloatingDictionary:getCurrentHighlightStyleName()
+	local current_id = self:getCurrentHighlightStyleId()
+	local entries = self:collectHighlightStyleEntries()
+	for _idx, entry in ipairs(entries) do
+		if entry.id == current_id then
+			return entry.name
+		end
+	end
+	return entries[1] and entries[1].name or tostring(current_id or "")
+end
+
+-- Merged "Highlight styles" menu:
+--   1. Highlight style: <active>  -> opens visual HighlightStylePicker modal
+--   2. Global native items (Apply to all, PDF write-in, selection options...)
+function FloatingDictionary:genMergedHighlightStylesMenu()
+	local native_items = getNativeHighlightSubItems(self)
+	local global_items = select(2, splitNativeHighlightItems(native_items))
+	local items = {
+		{
+			text_func = function()
+				return T(_("Highlight style: %1"), self:getCurrentHighlightStyleName())
+			end,
+			keep_menu_open = true,
+			separator = #global_items > 0 or nil,
+			callback = function(touchmenu_instance)
+				self:showHighlightStylePicker(touchmenu_instance)
+			end,
+		},
+	}
+
+	if #global_items > 0 then
+		global_items[#global_items].separator = nil
+		for _idx, item in ipairs(global_items) do
+			table.insert(items, item)
+		end
 	end
 
 	return items
 end
--- picking the line thickness, in pixels, of a single fancy highlight style.
-function FloatingDictionary:showFancyHighlightThicknessDialog(style_id, style_name, touchmenu_instance)
-	local min_thickness, max_thickness = 1, 20
-	local current_thickness = LINE_THICKNESS[style_id]
 
-	local dialog
-	dialog = InputDialog:new{
-		title = T(_("%1 thickness"), style_name),
-		description = T(
+function FloatingDictionary:showHighlightStylePicker(touchmenu_instance)
+	local HighlightStylePicker = requireLocal("modules/highlight_style_picker")
+	local native_items = getNativeHighlightSubItems(self)
+	local entries = self:collectHighlightStyleEntries(native_items)
+	local highlight = self.ui and self.ui.highlight
+	local current_id = self:getCurrentHighlightStyleId()
+	local default_style = self:getDefaultHighlightStyle()
+
+	local sample_color = nil
+	if highlight and highlight.view and highlight.view.highlight and type(highlight.getHighlightColor) == "function" then
+		local saved_color = highlight.view.highlight.saved_color
+		if saved_color and saved_color ~= "gray" then
+			local ok_c, resolved = pcall(highlight.getHighlightColor, highlight, saved_color, nil, true)
+			if ok_c and resolved then
+				sample_color = resolved
+			end
+		end
+	end
+
+	local border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil
+	local border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil
+
+	local picker = HighlightStylePicker:new({
+		styles = entries,
+		selected_id = current_id,
+		default_style = default_style,
+		thickness_map = LINE_THICKNESS,
+		darkness_map = LINE_DARKNESS,
+		thickness_min = LINE_THICKNESS_MIN,
+		thickness_max = LINE_THICKNESS_MAX,
+		darkness_min = LINE_DARKNESS_MIN,
+		darkness_max = LINE_DARKNESS_MAX,
+		draw_custom_shape = drawCustomShape,
+		sample_color = sample_color,
+		border_thickness = border_thickness,
+		border_color = border_color,
+		on_set_default = function(entry)
+			self:setDefaultHighlightStyle(entry)
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+		on_open_thickness = function(entry, current_val, on_pick)
+			self:showFancyHighlightThicknessDialog(entry.id, entry.name, nil, on_pick, current_val)
+		end,
+		on_open_darkness = function(entry, current_val, on_pick)
+			self:showLineDarknessDialog(entry.id, entry.name, nil, on_pick, current_val)
+		end,
+		on_apply = function(entry, dirty_thickness, dirty_darkness)
+			local thick_changed = false
+			if type(dirty_thickness) == "table" then
+				for style_id, val in pairs(dirty_thickness) do
+					if LINE_STYLE_IDS[style_id] then
+						LINE_THICKNESS[style_id] = math.floor(math.max(LINE_THICKNESS_MIN, math.min(LINE_THICKNESS_MAX, val)) + 0.5)
+						thick_changed = true
+					end
+				end
+				if thick_changed then
+					saveFancyHighlightThickness(false)
+				end
+			end
+
+			local dark_changed = false
+			if type(dirty_darkness) == "table" then
+				for style_id, val in pairs(dirty_darkness) do
+					if LINE_STYLE_IDS[style_id] then
+						LINE_DARKNESS[style_id] = math.max(LINE_DARKNESS_MIN, math.min(LINE_DARKNESS_MAX, val))
+						dark_changed = true
+					end
+				end
+				if dark_changed then
+					saveLineDarkness(false)
+				end
+			end
+
+			if thick_changed or dark_changed then
+				flushSettings()
+			end
+
+			local style_changed = false
+			if entry then
+				style_changed = (entry.id ~= current_id)
+				if type(entry.callback) == "function" then
+					entry.callback()
+				elseif highlight and highlight.view and highlight.view.highlight then
+					highlight.view.highlight.saved_drawer = entry.id
+					if type(highlight.setSelectionColor) == "function" then
+						highlight:setSelectionColor()
+					end
+				end
+			end
+
+			if (thick_changed or dark_changed or style_changed) and highlight and highlight.dialog then
+				UIManager:setDirty(highlight.dialog, "ui")
+			end
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(picker)
+	return picker
+end
+
+function FloatingDictionary:getLineThickness(style_id)
+	local value = LINE_THICKNESS[style_id]
+	if type(value) ~= "number" then
+		return FANCY_HIGHLIGHT_THICKNESS_DEFAULTS[style_id] or 2
+	end
+	return value
+end
+
+function FloatingDictionary:setLineThickness(style_id, thickness, should_flush)
+	local clamped = math.floor(math.max(LINE_THICKNESS_MIN, math.min(LINE_THICKNESS_MAX, thickness or 2)) + 0.5)
+	LINE_THICKNESS[style_id] = clamped
+	saveFancyHighlightThickness(should_flush ~= false)
+	return clamped
+end
+
+-- SpinWidget picker for one fancy style's line thickness (1-20 px),
+-- matching appearance_settings.lua's border thickness picker (no keyboard).
+function FloatingDictionary:showFancyHighlightThicknessDialog(style_id, style_name, touchmenu_instance, on_change, initial_value)
+	local start_val = type(initial_value) == "number" and initial_value or self:getLineThickness(style_id)
+	UIManager:show(SpinWidget:new{
+		title_text = T(_("%1 thickness"), style_name),
+		info_text = T(
 			_("Line thickness in pixels (%1-%2)."),
-			min_thickness, max_thickness
+			LINE_THICKNESS_MIN, LINE_THICKNESS_MAX
 		),
-		input = tostring(current_thickness),
-		input_type = "number",
-		input_hint = T(_("%1 - %2"), min_thickness, max_thickness),
-		buttons = {
-			{
-				{
-					text = _("Cancel"),
-					id = "close",
-					callback = function()
-						UIManager:close(dialog)
-					end,
-				},
-				{
-					text = _("Save"),
-					is_enter_default = true,
-					callback = function()
-						local input_text = dialog:getInputText()
-						local value = input_text and tonumber(input_text)
-						if not value then
-							UIManager:show(Notification:new{
-								text = _("Please enter a valid number."),
-							})
-							return
-						end
-						local clamped = math.floor(math.max(min_thickness, math.min(max_thickness, value)) + 0.5)
-						LINE_THICKNESS[style_id] = clamped
-						saveFancyHighlightThickness()
-						UIManager:close(dialog)
-						if touchmenu_instance then
-							touchmenu_instance:updateItems()
-						end
-					end,
-				},
-			},
-		},
-	}
-	UIManager:show(dialog)
-	dialog:onShowKeyboard()
+		value = start_val,
+		value_min = LINE_THICKNESS_MIN,
+		value_max = LINE_THICKNESS_MAX,
+		value_step = 1,
+		value_hold_step = 2,
+		ok_text = _("Set"),
+		callback = function(spin)
+			if type(on_change) == "function" then
+				on_change(spin.value)
+				return
+			end
+			self:setLineThickness(style_id, spin.value, true)
+			if touchmenu_instance then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
 end
 
 -- Per-style line darkness (0.0-1.0), independent of thickness -- covers
--- every LINE_STYLE_IDS style (the 7 underlines plus crosshatch, both
--- diagonal hatches, dotted fill, both grids, the thick outline, and the
--- wavy fill). See lineColor in the embedded fancy-highlight drawer above
--- for how this turns into an actual paint color. Same persistence pattern
--- as LINE_THICKNESS/getPopupBorderDarkness elsewhere in this file: a
--- shared, module-level table (LINE_DARKNESS) kept in sync with
--- G_reader_settings on every change.
+-- every LINE_STYLE_IDS style.
 function FloatingDictionary:getLineDarkness(style_id)
 	local value = LINE_DARKNESS[style_id]
 	if type(value) ~= "number" then
@@ -932,20 +1003,20 @@ function FloatingDictionary:getLineDarkness(style_id)
 	return value
 end
 
-function FloatingDictionary:setLineDarkness(style_id, darkness)
+function FloatingDictionary:setLineDarkness(style_id, darkness, should_flush)
 	darkness = math.max(LINE_DARKNESS_MIN, math.min(LINE_DARKNESS_MAX, darkness or LINE_DARKNESS_DEFAULT))
 	LINE_DARKNESS[style_id] = darkness
-	saveLineDarkness()
+	saveLineDarkness(should_flush ~= false)
 	return darkness
 end
 
--- Picker for one line style's darkness, same SpinWidget pattern as
--- showPopupBorderDarknessDialog below (0.0-1.0, one decimal place).
-function FloatingDictionary:showLineDarknessDialog(style_id, style_name, touchmenu_instance)
+-- Picker for one line style's darkness (0.0-1.0, one decimal place).
+function FloatingDictionary:showLineDarknessDialog(style_id, style_name, touchmenu_instance, on_change, initial_value)
+	local start_val = type(initial_value) == "number" and initial_value or self:getLineDarkness(style_id)
 	UIManager:show(SpinWidget:new{
 		title_text = T(_("%1 darkness"), style_name),
 		info_text = _("How dark or light this style's lines/dots are, from 0 (very light) to 1 (solid dark)."),
-		value = self:getLineDarkness(style_id),
+		value = start_val,
 		value_min = LINE_DARKNESS_MIN,
 		value_max = LINE_DARKNESS_MAX,
 		value_step = LINE_DARKNESS_STEP,
@@ -953,7 +1024,11 @@ function FloatingDictionary:showLineDarknessDialog(style_id, style_name, touchme
 		precision = "%.1f",
 		ok_text = _("Set"),
 		callback = function(spin)
-			self:setLineDarkness(style_id, spin.value)
+			if type(on_change) == "function" then
+				on_change(spin.value)
+				return
+			end
+			self:setLineDarkness(style_id, spin.value, true)
 			if touchmenu_instance then
 				touchmenu_instance:updateItems()
 			end

@@ -1,8 +1,6 @@
 local Device = require("device")
 local Blitbuffer = require("ffi/blitbuffer")
 local FontList = require("fontlist")
-local InputDialog = require("ui/widget/inputdialog")
-local Notification = require("ui/widget/notification")
 local SpinWidget = require("ui/widget/spinwidget")
 local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
@@ -56,7 +54,16 @@ function FloatingDictionary:genAppearanceMenu()
 		return not self:isMinimalModeEnabled()
 	end
 	local items = {
-		-- Section 1: Identity & style (rows 1-4, fixed on page 1)
+		-- Visual editor with live wireframe card preview
+		{
+			text = _("Customize appearance"),
+			keep_menu_open = true,
+			separator = true,
+			callback = function(touchmenu_instance)
+				self:showPopupAppearanceEditor(touchmenu_instance)
+			end,
+		},
+		-- Section 1: Identity & style (rows 2-5, fixed on page 1)
 		{
 			text_func = function()
 				for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
@@ -78,8 +85,9 @@ function FloatingDictionary:genAppearanceMenu()
 				end
 				return _("Preview font")
 			end,
-			sub_item_table_func = function()
-				return self:genFontFamilyMenu()
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:showFontPickerPopup(touchmenu_instance)
 			end,
 		},
 		{
@@ -286,9 +294,10 @@ function FloatingDictionary:genDictionaryMenu()
 	return {
 		{
 			text = _("Dictionary order"),
-			sub_item_table_func = function()
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
 				self:invalidateInstalledDictionariesCache()
-				return self:genDictionaryOrderMenu()
+				self:showDictionaryOrderPopup(touchmenu_instance)
 			end,
 			separator = true,
 		},
@@ -330,8 +339,9 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 		},
 		{
 			text = _("Small menu buttons (text only)"),
-			sub_item_table_func = function()
-				return self:genSmallMenuButtonsMenu()
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:showSmallMenuButtonsPopup(touchmenu_instance)
 			end,
 			separator = true,
 		},
@@ -729,6 +739,8 @@ function FloatingDictionary:genFontFamilyMenu()
 		end
 
 		table.insert(items, {
+			_font_filename = font_filename,
+			_font_faceindex = font_faceindex,
 			text_func = function()
 				local text = font_name
 				if font_filename and font_faceindex and FontList and FontList.getLocalizedFontName then
@@ -753,73 +765,131 @@ function FloatingDictionary:genFontFamilyMenu()
 	return items
 end
 
--- Card height dialog -------------------------------------------------------
--- Small numeric input box (the same kind of widget KOReader itself uses for
--- things like font size or margins) where the user types any percentage of
--- the screen height they want the card to use, instead of picking from a
--- fixed list of presets. Lets the user fit the card to small screens (e.g.
--- 6" readers) or large ones (10"+ tablets) with a value of their choosing.
+-- Opens the visual font picker (reuses ButtonBarEditor in font_only mode with
+-- a live "lexicon" sample rendered via safeGetFace).
+function FloatingDictionary:showFontPickerPopup(touchmenu_instance)
+	local ButtonBarEditor = requireLocal("modules/button_bar_editor")
+	local editor = ButtonBarEditor:new({
+		font_only = true,
+		get_font_items = function() return self:genFontFamilyMenu() end,
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance.item_table = self:genAppearanceMenu()
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(editor)
+	return editor
+end
+
+-- Opens the visual PopupAppearanceEditor modal with live wireframe card preview.
+function FloatingDictionary:showPopupAppearanceEditor(touchmenu_instance)
+	local PopupAppearanceEditor = requireLocal("modules/popup_appearance_editor")
+	local dialog_dispatch = {
+		card_height = self.showCardHeightDialog,
+		font_size = self.showPopupFontSizeDialog,
+		border_thickness = self.showPopupBorderThicknessDialog,
+		border_darkness = self.showPopupBorderDarknessDialog,
+		kindle_top = self.showKindleTopBarHeightDialog,
+		kindle_bottom = self.showKindleBottomBarHeightDialog,
+	}
+
+	local editor = PopupAppearanceEditor:new({
+		get_style = function() return self:getPopupStyle() end,
+		set_style = function(s) self:setPopupStyle(s) end,
+		get_position = function() return self:getPopupPositionMode() end,
+		set_position = function(m) self:setPopupPositionMode(m) end,
+		is_minimal = function() return self:isMinimalModeEnabled() end,
+		set_minimal = function(v) self:setMinimalModeEnabled(v) end,
+		get_card_height = function() return self:getCardHeightRatio() end,
+		set_card_height = function(r) self:setCardHeightRatio(r) end,
+		get_font_size = function() return self:getPopupFontSize() end,
+		set_font_size = function(sz) self:setPopupFontSize(sz) end,
+		get_border_thickness = function() return self:getPopupBorderThickness() end,
+		set_border_thickness = function(t) self:setPopupBorderThickness(t) end,
+		get_border_darkness = function() return self:getPopupBorderDarkness() end,
+		set_border_darkness = function(d) self:setPopupBorderDarkness(d) end,
+		get_border_color = function() return self:getPopupBorderColor() end,
+		get_kindle_top_height = function() return self:getKindleTopBarHeight() end,
+		set_kindle_top_height = function(h) self:setKindleTopBarHeight(h) end,
+		get_kindle_bottom_height = function() return self:getKindleBottomBarHeight() end,
+		set_kindle_bottom_height = function(h) self:setKindleBottomBarHeight(h) end,
+		get_active_font_face_info = function()
+			local override = self:getFontFamilyOverride()
+			if not override then
+				return nil, nil
+			end
+			for _i, item in ipairs(self:genFontFamilyMenu()) do
+				if item.checked_func and item.checked_func() and item._font_filename then
+					return item._font_filename, item._font_faceindex
+				end
+			end
+			return nil, nil
+		end,
+		on_open_dialog = function(kind, ed)
+			local fn = dialog_dispatch[kind]
+			if not fn then
+				return
+			end
+			local shim = {
+				updateItems = function()
+					if ed and not ed._closed then
+						ed:rebuild()
+					end
+				end,
+			}
+			fn(self, shim)
+		end,
+		on_open_buttons = type(self.showButtonBarEditor) == "function" and function()
+			self:showButtonBarEditor(nil)
+		end or nil,
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance.item_table = self:genAppearanceMenu()
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(editor)
+	return editor
+end
+
+-- SpinWidget picker for card height (20-100% of screen height), matching
+-- font size and border pickers (no virtual keyboard).
 function FloatingDictionary:showCardHeightDialog(touchmenu_instance)
 	local min_percent = math.floor(C.CARD_HEIGHT_RATIO_MIN * 100 + 0.5)
 	local max_percent = math.floor(C.CARD_HEIGHT_RATIO_MAX * 100 + 0.5)
+	local default_percent = math.floor(C.PANEL_MAX_HEIGHT_RATIO * 100 + 0.5)
 	local current_percent = math.floor(self:getCardHeightRatio() * 100 + 0.5)
 
-	-- "dialog" is declared as its own local first, then assigned to the
-	-- InputDialog instance. The button callbacks below reference "dialog"
-	-- to close it -- they must close over *this* local, not over a global.
-	-- Writing `local dialog = InputDialog:new{ ... uses dialog ... }` as a
-	-- single statement is the classic bug here: the right-hand side is
-	-- evaluated before the new local "dialog" comes into scope, so the
-	-- callbacks would instead capture an unrelated (nil) global. The dialog
-	-- would still open normally, but pressing any button would then call
-	-- UIManager:close(nil), which errors inside the UI event loop and
-	-- crashes KOReader back to the firmware -- exactly the symptom this is
-	-- fixing.
-	local dialog
-	dialog = InputDialog:new{
-		title = _("Card height"),
-		description = T(
+	UIManager:show(SpinWidget:new{
+		title_text = _("Card height"),
+		info_text = T(
 			_("Percentage of the screen height used by the dictionary card (%1-%2)."),
 			min_percent, max_percent
 		),
-		input = tostring(current_percent),
-		input_type = "number",
-		input_hint = T(_("%1 - %2"), min_percent, max_percent),
-		buttons = {
-			{
-				{
-					text = _("Cancel"),
-					id = "close",
-					callback = function()
-						UIManager:close(dialog)
-					end,
-				},
-				{
-					text = _("Save"),
-					is_enter_default = true,
-					callback = function()
-						local input_text = dialog:getInputText()
-						local value = input_text and tonumber(input_text)
-						if not value then
-							UIManager:show(Notification:new{
-								text = _("Please enter a valid number."),
-							})
-							return
-						end
-						local clamped_percent = math.max(min_percent, math.min(max_percent, value))
-						self:setCardHeightRatio(clamped_percent / 100)
-						UIManager:close(dialog)
-						if touchmenu_instance then
-							touchmenu_instance.item_table = self:genAppearanceMenu()
-							touchmenu_instance:updateItems()
-						end
-					end,
-				},
-			},
-		},
-	}
-	UIManager:show(dialog)
-	dialog:onShowKeyboard()
+		value = current_percent,
+		value_min = min_percent,
+		value_max = max_percent,
+		value_step = 5,
+		value_hold_step = 10,
+		default_value = default_percent,
+		unit = "%",
+		ok_text = _("Set"),
+		callback = function(spin)
+			self:setCardHeightRatio(spin.value / 100)
+			if G_reader_settings and G_reader_settings.flush then
+				G_reader_settings:flush()
+			end
+			if touchmenu_instance then
+				touchmenu_instance.item_table = self:genAppearanceMenu()
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
 end
 
 -- Popup font size dialog ------------------------------------------------------

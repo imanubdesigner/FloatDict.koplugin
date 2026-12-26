@@ -1041,3 +1041,78 @@ msgstr "Raccolta vocaboli"
 
 msgid "Vocabulary Builder is not available. Enable the plugin first."
 msgstr "Raccolta vocaboli non disponibile. Attiva prima il plugin."
+
+msgid "%1 %"
+msgstr "%1 %"
+
+msgid "%1 px"
+msgstr "%1 px"
+
+msgid "Darkness"
+msgstr "Intensità"
+
+msgid "Default highlight style: %1"
+msgstr "Stile di evidenziazione predefinito: %1"
+
+msgid "Fixed KOReader style"
+msgstr "Stile fisso di KOReader"
+
+msgid "Fixed stripe density"
+msgstr "Densità strisce fissa"
+
+msgid "Highlight style: %1"
+msgstr "Stile evidenziazione: %1"
+
+msgid "lexicon"
+msgstr "lessico"
+
+msgid "Set default"
+msgstr "Predefinito"
+
+msgid "Thickness"
+msgstr "Spessore"
+
+msgid "Use style"
+msgstr "Usa stile"
+
+msgid "Custom"
+msgstr "Person."
+
+msgid "Done"
+msgstr "Fatto"
+
+msgid "Duotone"
+msgstr "Duotono"
+
+msgid "Line"
+msgstr "Linea"
+
+msgid "Move %1 to position"
+msgstr "Sposta %1 alla posizione"
+
+msgid "No buttons shown"
+msgstr "Nessun pulsante visibile"
+
+msgid "Higher dictionaries appear first."
+msgstr "I dizionari in alto compaiono per primi."
+
+msgid "Selected (%1/%2)"
+msgstr "Selezionati (%1/%2)"
+
+msgid "%1 pt"
+msgstr "%1 pt"
+
+msgid "Border darkness"
+msgstr "Intensità bordo"
+
+msgid "Border thickness"
+msgstr "Spessore bordo"
+
+msgid "Customize appearance"
+msgstr "Personalizza aspetto"
+
+msgid "Font size"
+msgstr "Dimensione testo"
+
+msgid "n. words of a language"
+msgstr "s.m. parole di una lingua"
