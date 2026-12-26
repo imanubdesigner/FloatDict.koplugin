@@ -1,0 +1,50 @@
+---
+title: Troubleshooting
+description: Fix common FloatDict issues with the floating card, icons, FastDict, small menu, and Word Review.
+---
+
+Start with the symptom in the table, then check the detailed notes below it.
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| Floating Dictionary is missing from the menu | The folder is not in KOReader's `plugins` directory, its name changed, or KOReader was not restarted. Keep the folder name `FloatDict.koplugin` and restart. |
+| No card appears when selecting a word | **Enable Floating Dictionary** is off under **Floating Dictionary**, or the plugin did not load. |
+| **No dictionaries found** | No StarDict dictionary is installed or enabled in KOReader. Install one in KOReader's dictionary settings. |
+| Buttons, counter, and dictionary name disappeared | **Appearance > Minimal mode** is enabled. Turn it off to restore full card chrome. |
+| Small selection menu is disabled or missing | Enable **Selection & Small menu > Enable small menu**, and keep **Appearance > Card height** below **60%**. |
+| Wikipedia or Translate does nothing | There is no working connection, or the Wi-Fi prompt was declined. For Translate, also check KOReader's translator settings. |
+| Translate opens the wrong language | Set the target language in KOReader's translator settings. |
+| FastDict lookup feels slow or odd | Turn off **Dictionary > Fast lookups (FastDict)** and repeat the lookup. Large cold indexes (>4 MiB) defer to `sdcv` while building their cache in the background. |
+| Custom icon folder does not appear | Open **Buttons & Icons > Icon set > Custom folder path** to browse through KOReader's path chooser, including hidden dotfiles paths. |
+| Third-party plugin button does not show | Open **Buttons & Icons > Dictionary bar buttons**, turn on **Show buttons from other plugins**, and enable the button from the **Hidden** section. |
+| No Word Review card when opening a book | The default word source is **Only saved words**, so books without saved words stay quiet. Save a word first or switch **Word source**. |
+| Save destination is dimmed | The option requires KOReader's Vocabulary Builder. Enable it in KOReader first. |
+| A mastered word still appears in the list | Mastered words stay listed under **Mastered** in **Manage saved words**. They are skipped in review cards. |
+
+## Card or menu problems
+
+1. Confirm the plugin folder sits at `<PLUGINS_DIR>/FloatDict.koplugin` for your device (see the [device paths table](../installation/#plugins-folder-by-device)). KOReader ignores renamed folders.
+2. Open **Floating Dictionary** and confirm **Enable Floating Dictionary** is on.
+3. Restart KOReader, open a book, and long-press a word again.
+4. Open **Floating Dictionary > Dictionary > Dictionary order** and verify at least one dictionary is listed.
+
+## Network problems
+
+Wikipedia and Translate require a working connection. If Wi-Fi is off, KOReader asks whether to connect. Declining keeps the dictionary card open, so offline actions such as Highlight and Save for review remain available.
+
+## Word Review problems
+
+- **No review card:** save at least one word in the current book, or change **Word Review > Word source** to **Only random words** or **Both**. Check that **Show review word when opening a book** or **Show review word when waking from sleep** is enabled.
+- **Auto-save does not add to Vocabulary Builder:** by design, **Auto-save looked-up words** writes to Word Review only so it never duplicates KOReader's own Vocabulary Builder auto-add setting.
+- **Saved words missing after moving a book:** copy the book's `.sdr` sidecar folder too. Word Review stores `wordreview_history.lua` there.
+
+## Report a problem
+
+Open an [issue on GitHub](https://github.com/imanubdesigner/FloatDict.koplugin/issues/new). Include your device model, KOReader setup, the dictionary in use, the word you tested, and the steps to reproduce the problem.
+
+## Related pages
+
+- [Installation](../installation/)
+- [FastDict](../fastdict/)
+- [Word Review](../word-review/)
+- [Settings](../settings/)

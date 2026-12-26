@@ -1,0 +1,171 @@
+---
+title: Settings
+description: Complete Floating Dictionary menu map, Appearance, Buttons & Icons, Selection & Small menu, and stored setting keys.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+All FloatDict options live in KOReader under **Settings > Floating Dictionary**. There is no external configuration file.
+
+```text
+Settings > Floating Dictionary
+|-- Enable Floating Dictionary
+|-- Appearance              > Customize appearance (visual wireframe editor),
+|                             Language, Preview font (live lexicon sample),
+|                             Popup style, Minimal mode, Popup position,
+|                             Card height (wheel 20–100%), Popup font size,
+|                             Popup border thickness, Popup border darkness,
+|                             Enable card transition animations,
+|                             [Close button icon when height >= 85%],
+|                             [Kindle layout when style is Kindle]
+|-- Buttons & Icons         > Button display, Icon set,
+|                             Dictionary bar buttons (visual editor)
+|-- Selection & Small menu  > Enable small menu, Small menu buttons (reorder modal),
+|                             Smart Highlight
+|-- Highlight styles        > Visual tile grid + KOReader native controls + 15 patterns
+|-- Dictionary              > Dictionary order (reorder modal),
+|                             Fast lookups (FastDict)
+|-- Word Review             > Manage saved words, Save destination,
+|                             Auto-save looked-up words, triggers, Word source
+`-- About & Updates         > About, Check for updates, Check for beta updates,
+                              Developer updates
+```
+
+When no book is open (from KOReader's file browser), the menu shows **Word Review** and **About & Updates**.
+
+## Appearance
+
+Options keep a fixed order on page 1 so conditional entries never shift your taps.
+
+| Setting | What it controls |
+| --- | --- |
+| **Customize appearance** | Fixed-height modal with live wireframe preview (Classic, Kobo, Kobo Compact, and Kindle), segmented style/position controls, Minimal mode toggle, inline steppers, disabled gray Kindle bar rows outside Kindle/Minimal modes, and a **Buttons & Icons…** footer shortcut. |
+| **Language** | Interface language: English, Spanish, Italian, Portuguese, or Brazilian Portuguese. |
+| **Preview font** | Font inside the card with a live `lexicon` sample banner. Uses the book font by default or any font known to KOReader. |
+| **Popup style** | Classic, Kobo, Kobo Compact, or Kindle. |
+| **Minimal mode** | Shows only the word and its definition on any style. Swipe left/right to switch dictionary; tap outside to close. |
+| **Popup position** | **Near word (hug the selection)** or **Screen edge (top/bottom, always)**. Kindle always uses screen edge; switching back restores your previous choice. |
+| **Card height** | Maximum card height from **20%** to **100%** of screen height via numeric wheel (step 5%, hold 10%). |
+| **Popup font size** | Point size for word, metadata, definition, and buttons (**12 to 44 pt**, 13 steps including **14** and **18 pt**). |
+| **Popup border thickness** | Border thickness in pixels (0 to 10) for dictionary cards. |
+| **Popup border darkness** | Grayscale darkness from 0% (invisible) to 100% (solid black). |
+| **Enable card transition animations** | Turns card open and close transitions on or off. |
+| **Close button icon** | Shown at the end of Appearance when card height is **85% or taller**. |
+| **Kindle layout** | Shown at the end of Appearance when **Popup style** is Kindle: **Use icons for Kindle tabs**, **Dictionary tab icon**, **Top bar height** (24–90), and **Bottom bar height** (26–96). |
+
+<DocShot
+  title="Customize appearance editor in KOReader"
+  src="/FloatDict.koplugin/assets/screenshots/look.png"
+  alt="FloatDict Customize appearance visual editor with Kobo Compact wireframe preview and disabled Kindle bar rows on KOReader."
+  width={1236}
+  height={1648}
+  variant="sage"
+/>
+
+## Buttons & Icons
+
+| Setting | What it controls |
+| --- | --- |
+| **Button display** | Global mode: **Icons**, **Text**, or **Mixed** (per-button override). |
+| **Icon set** | **Line** (Editorial Line), **Duotone** (Bold Duotone), or **Custom** folder with a folder chooser supporting hidden dotfiles paths. |
+| **Dictionary bar buttons** | Unified visual editor with inline segmented controls, live solid-black SVG preview strip, direct **Shown** checkboxes, inline **↑ / ↓** reorder arrows (disabled in mid-gray), dimmed inactive rows, optional **Font** tab (when opened from the card gear), and **Other plugins** footer toggle. |
+
+Tap the icon or label area of any row inside **Dictionary bar buttons** to open its mini-inspector:
+
+- **Use icon:** switch between icon and text label per button (automatically enables **Mixed** when needed).
+- **Icon…:** visual picker with rendered SVG/PNG previews, folder switching, multi-token filename **Search**, **Default** reset, and page jump.
+- **Text label…:** custom fallback label (leave blank to restore default initial).
+- **Reset icon:** restores the bundled icon for the active icon set.
+- **Move to position…:** jumps straight to any active slot via numeric wheel.
+
+Optional built-in buttons that start hidden: **Edit word**, **Search dictionary**, **Lookup history**, **Vocabulary Builder**, **Previous word**, and **Next word**. Newly discovered third-party plugin buttons also start hidden and carry their source plugin name.
+
+<DocShot
+  title="Dictionary bar buttons visual editor in KOReader"
+  src="/FloatDict.koplugin/assets/screenshots/bar.png"
+  alt="FloatDict Dictionary bar buttons visual editor showing Duotone icons, active preview strip, and dimmed hidden rows on KOReader."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Selection & Small menu
+
+| Setting | What it controls |
+| --- | --- |
+| **Enable small menu** | Shows the compact Highlight / Add Note / Save for review bar next to a selection. Automatically disabled when card height is **60% or taller**. |
+| **Small menu buttons (text only)** | Paginated reorder modal (**Selected (N/5)** with `↑`/`↓`/`×` and **Available buttons** checkboxes), including **Add Note** and third-party buttons with custom labels. |
+| **Smart Highlight** | Turns selections of 2+ words into an instant highlight with no popup. Single words (including hyphenated words like `well-known`) are unaffected. Off by default. |
+
+## Highlight styles
+
+Opens a paginated **3-column visual tile grid** combining KOReader's native highlight settings (style picker, colour, gray opacity, line height, note marker, apply to all, and PDF write-in toggle) with 15 built-in patterns. Tap any tile to preview live on `lexicon`; draft **Thickness** and **Darkness** apply only when you confirm with **Use style** (**Cancel**, Back, or tap outside discards drafts). Set the global default (**★**) with a long-press on a tile or **Set default**.
+
+| Group | Styles | Per-style controls |
+| --- | --- | --- |
+| Underlines | Fine underline, Plain underline, Double underline, Dotted underline, Dash underline, Thick underline, Wavy underline | Thickness 1–20 px, Darkness 0–100% |
+| Patterns and fills | Crosshatch, Diagonal, Dotted, Grid, Outline thick, Wavy fill | Thickness 1–20 px, Darkness 0–100% |
+| Solid fills | Solid light, Solid medium | None; stripe density fills |
+
+Darkness moves in 10% steps from 0% (very light) to 100% (solid dark).
+
+<DocShot
+  title="Highlight styles visual grid picker in KOReader"
+  src="/FloatDict.koplugin/assets/screenshots/styles.png"
+  alt="FloatDict Highlight styles visual grid displaying live lexicon samples and default marker on KOReader."
+  width={1236}
+  height={1648}
+  variant="stone"
+/>
+
+## Dictionary
+
+| Setting | What it controls |
+| --- | --- |
+| **Dictionary order** | Paginated reorder modal following KOReader presets, profiles, and per-book order by default. Reorder with inline **↑ / ↓** arrows or return with **Reset to default**. |
+| **Fast lookups (FastDict)** | Turns the in-process StarDict engine on or off. See [FastDict](../fastdict/). |
+
+<DocShot
+  title="Dictionary order reorder modal in KOReader"
+  src="/FloatDict.koplugin/assets/screenshots/order.png"
+  alt="FloatDict Dictionary order modal listing open-source StarDict dictionaries with inline reorder arrows and Reset to default."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Word Review
+
+See [Word Review](../word-review/) for the full workflow. The submenu includes:
+
+- **Manage saved words**
+- **Save destination** (requires Vocabulary Builder): Word Review only, Vocabulary Builder only, or Both
+- **Auto-save looked-up words** (off by default; Word Review only)
+- **Show review word when opening a book**
+- **Show review word when waking from sleep**
+- **Word source**: Only saved words (default), Only random words, or Both
+
+## Stored setting keys
+
+| Key | Purpose |
+| --- | --- |
+| `floatingdictionary_enabled` | Floating card master toggle. |
+| `floatingdictionary_popup_style` | `classic`, `kobo`, `kobo_compact`, or `kindle`. |
+| `floatingdictionary_minimal_mode` | Minimal mode on/off. |
+| `floatingdictionary_button_display` | `icons`, `text`, or `mixed`. |
+| `floatingdictionary_icon_set` | `line`, `duotone`, or `custom`. |
+| `floatingdictionary_fastdict_enabled` | FastDict on/off. |
+| `floatingdictionary_smart_highlight_enabled` | Smart Highlight on/off. |
+| `floatingdictionary_small_menu_enabled` | Small selection menu on/off. |
+| `floatingdictionary_wordreview_auto_save` | Auto-save looked-up words on/off. |
+| `floatingdictionary_fancy_highlight_thickness` | Per-style highlight thickness table. |
+| `floatingdictionary_underline_darkness` | Per-style highlight darkness table. |
+
+Word Review stores per-book history in `wordreview_history.lua` inside each book's `.sdr` sidecar folder.
+
+## Related pages
+
+- [Features](../features/)
+- [Word Review](../word-review/)
+- [FastDict](../fastdict/)
+- [Troubleshooting](../troubleshooting/)

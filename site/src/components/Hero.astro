@@ -1,0 +1,254 @@
+---
+/* FloatDict website. Author: Manuel B. */
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const releaseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest";
+
+const cardButtons = [
+  {
+    id: "nav_prev",
+    label: "Previous result",
+    short: "P",
+    mixed: "icon",
+    icon: "arrow-left",
+    isNav: "prev",
+    inKindleTabs: false,
+  },
+  {
+    id: "highlight",
+    label: "Highlight",
+    short: "H",
+    mixed: "icon",
+    icon: "highlight",
+    kindleLabel: "Highlight",
+    inKindleTabs: true,
+  },
+  {
+    id: "search_book",
+    label: "Fulltext search",
+    short: "S",
+    mixed: "icon",
+    icon: "fulltext-search",
+    kindleLabel: "Fulltext",
+    inKindleTabs: true,
+  },
+  {
+    id: "wikipedia",
+    label: "Wikipedia",
+    short: "W",
+    mixed: "text",
+    mixedLabel: "Wiki",
+    icon: "wikipedia",
+    kindleLabel: "Wiki",
+    inKindleTabs: true,
+  },
+  {
+    id: "vocabulary",
+    label: "Save for review",
+    short: "S",
+    mixed: "text",
+    mixedLabel: "Save",
+    icon: "bookmark",
+    kindleLabel: "Save",
+    inKindleTabs: true,
+  },
+  {
+    id: "translate",
+    label: "Translate",
+    short: "T",
+    mixed: "icon",
+    icon: "translate",
+    kindleLabel: "Translate",
+    inKindleTabs: true,
+  },
+  {
+    id: "nav_next",
+    label: "Next result",
+    short: "N",
+    mixed: "icon",
+    icon: "arrow-right",
+    isNav: "next",
+    inKindleTabs: false,
+  },
+];
+---
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="container hero-spread">
+    <div class="hero-page hero-page--reading">
+      <div class="hero-intro">
+        <h1 id="hero-title">FloatDict, a floating dictionary for KOReader</h1>
+        <p class="hero-lead">
+          Tap a word on Kindle, Kobo, Android, or Linux to read StarDict definitions and run reading actions right over the page.
+        </p>
+        <div class="hero-actions">
+          <a class="action-primary" href={releaseUrl}>Download plugin</a>
+          <a class="action-secondary" href={`${base}docs/`}>Read documentation</a>
+        </div>
+      </div>
+
+      <div class="book-excerpt" aria-label="Sample book page">
+        <div class="book-running-head" aria-hidden="true">
+          <span>Chapter I</span>
+          <span>p. 42</span>
+        </div>
+        <p class="book-text">
+          Some tools outlive the moment they were first built. They stay on the page as a quiet{" "}
+          <mark class="book-selection">memory</mark> of the care left behind, passed from one reader to the next so the work keeps helping.
+        </p>
+      </div>
+    </div>
+
+    <div class="hero-page hero-page--card">
+      <div class="card-stage">
+        <article
+          class="fd-card"
+          data-fd-card
+          data-style="classic"
+          data-bar="icons"
+          data-icon-set="line"
+          data-minimal="false"
+          aria-label="Live FloatDict dictionary card preview"
+        >
+          <div class="fd-kindle-tabs" aria-label="Kindle tab bar">
+            <span class="fd-kindle-tab is-active">Dictionary</span>
+            {
+              cardButtons
+                .filter((btn) => btn.inKindleTabs)
+                .map((btn) => (
+                  <button
+                    type="button"
+                    class="fd-kindle-tab"
+                    data-card-action={btn.id}
+                    data-mixed={btn.mixed}
+                    aria-label={btn.label}
+                    title={btn.label}
+                  >
+                    <img
+                      class="fd-icon fd-icon--line"
+                      src={`${base}assets/icons/${btn.icon}.svg`}
+                      alt=""
+                      width="18"
+                      height="18"
+                    />
+                    <img
+                      class="fd-icon fd-icon--duotone"
+                      src={`${base}assets/icons/${btn.icon}-duotone.svg`}
+                      alt=""
+                      width="18"
+                      height="18"
+                    />
+                    <span class="fd-kindle-tab-text">{btn.kindleLabel}</span>
+                  </button>
+                ))
+            }
+          </div>
+
+          <div class="fd-word-group">
+            <strong class="fd-word" data-fd-word>memory</strong>
+            <span class="fd-pron" data-fd-pron>/ˈmɛm.ə.ri/</span>
+            <button
+              type="button"
+              class="fd-counter"
+              data-fd-counter
+              aria-label="Switch dictionary result"
+              title="Tap to switch dictionary"
+            >
+              1/3
+            </button>
+          </div>
+
+          <p class="fd-meta fd-meta--top" data-fd-meta>English Lexicon</p>
+
+          <hr class="fd-rule" />
+
+          <div class="fd-body">
+            <p class="fd-def" data-fd-def>
+              <em>noun</em> Something kept in mind and passed on with care; what remains of someone's work after a page is turned.
+            </p>
+            <p class="fd-example" data-fd-example>
+              “Every reader who opens the book keeps that memory close.”
+            </p>
+            <p class="fd-meta fd-meta--bottom" data-fd-meta-bottom>English Lexicon</p>
+          </div>
+
+          <div class="fd-actions" role="group" aria-label="Dictionary card actions">
+            {
+              cardButtons.map((btn) => (
+                <button
+                  type="button"
+                  class:list={["fd-btn", btn.isNav && `fd-btn--${btn.isNav}`]}
+                  data-card-action={btn.id}
+                  data-fd-nav={btn.isNav}
+                  data-mixed={btn.mixed}
+                  aria-label={btn.label}
+                  title={btn.label}
+                >
+                  <img
+                    class="fd-icon fd-icon--line"
+                    src={`${base}assets/icons/${btn.icon}.svg`}
+                    alt=""
+                    width="20"
+                    height="20"
+                  />
+                  <img
+                    class="fd-icon fd-icon--duotone"
+                    src={`${base}assets/icons/${btn.icon}-duotone.svg`}
+                    alt=""
+                    width="20"
+                    height="20"
+                  />
+                  <span class="fd-btn-short">{btn.short}</span>
+                  <span class="fd-btn-mixed">{btn.mixedLabel || btn.short}</span>
+                </button>
+              ))
+            }
+          </div>
+        </article>
+      </div>
+
+      <div class="hero-controls" data-fd-controls aria-label="Card display controls">
+        <div class="control-row">
+          <span class="control-label" id="ctrl-style">Style</span>
+          <div class="control-group" role="group" aria-labelledby="ctrl-style">
+            <button type="button" data-set-style="classic" aria-pressed="true">Classic</button>
+            <button type="button" data-set-style="kobo" aria-pressed="false">Kobo</button>
+            <button type="button" data-set-style="kobo_compact" aria-pressed="false">Kobo Compact</button>
+            <button type="button" data-set-style="kindle" aria-pressed="false">Kindle</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <span class="control-label" id="ctrl-bar">Bar</span>
+          <div class="control-group" role="group" aria-labelledby="ctrl-bar">
+            <button type="button" data-set-bar="icons" aria-pressed="true">Icons</button>
+            <button type="button" data-set-bar="text" aria-pressed="false">Text</button>
+            <button type="button" data-set-bar="mixed" aria-pressed="false">Mixed</button>
+          </div>
+        </div>
+
+        <div class="control-row control-row--split">
+          <div class="control-pair">
+            <span class="control-label" id="ctrl-icons">Icon set</span>
+            <div class="control-group" role="group" aria-labelledby="ctrl-icons">
+              <button type="button" data-set-icon-set="line" aria-pressed="true">Editorial Line</button>
+              <button type="button" data-set-icon-set="duotone" aria-pressed="false">Bold Duotone</button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="control-toggle"
+            data-toggle-minimal
+            aria-pressed="false"
+          >
+            Minimal mode
+          </button>
+        </div>
+
+        <p class="card-status" data-fd-status role="status" aria-live="polite">
+          Showing dictionary card with default icons. Tap arrows to cycle dictionaries.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>

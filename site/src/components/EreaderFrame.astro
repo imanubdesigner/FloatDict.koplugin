@@ -1,0 +1,209 @@
+---
+/* FloatDict website. Author: Manuel B. */
+interface Props {
+  variant?: "charcoal" | "sage" | "stone";
+  size?: "sm" | "md" | "lg";
+  class?: string;
+}
+
+const { variant = "charcoal", size = "md", class: className } = Astro.props;
+---
+
+<div class:list={["fd-reader", "not-content", `fd-reader--${variant}`, `fd-reader--${size}`, className]}>
+  <div class="fd-reader-body">
+    <div class="fd-reader-screen">
+      <slot />
+    </div>
+    {variant === "stone" && (
+      <div class="fd-reader-grip" aria-hidden="true">
+        <span class="fd-reader-key"></span>
+        <span class="fd-reader-key"></span>
+      </div>
+    )}
+    <div class="fd-reader-chin" aria-hidden="true">
+      <span class="fd-reader-wordmark">FloatDict</span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .fd-reader {
+    width: 100%;
+    margin-inline: auto;
+  }
+
+  .fd-reader-body {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "screen"
+      "chin";
+    padding: 16px 16px 0;
+    border-radius: 22px;
+    border: 1.5px solid #141b18;
+    background: linear-gradient(145deg, #27322e, #1d2623 50%, #161d1a);
+    box-shadow:
+      0 8px 32px rgb(29 38 35 / 0.1),
+      inset 0 1px 0 rgb(255 255 255 / 0.14);
+  }
+
+  .fd-reader--sage .fd-reader-body {
+    padding: 18px 18px 0;
+    border-radius: 24px;
+    border-color: #233c35;
+    background: linear-gradient(145deg, #4c7e70, #426e63 46%, #355b52);
+    box-shadow:
+      0 8px 32px rgb(29 38 35 / 0.1),
+      inset 0 1px 0 rgb(255 255 255 / 0.22);
+  }
+
+  .fd-reader--stone .fd-reader-body {
+    grid-template-columns: minmax(0, 1fr) 36px;
+    grid-template-areas:
+      "screen grip"
+      "chin grip";
+    column-gap: 8px;
+    padding: 16px 12px 0 15px;
+    border-color: #b5c4bd;
+    background: linear-gradient(145deg, #edf2ee, #dde5df 52%, #cdd7d0);
+    box-shadow:
+      0 8px 32px rgb(29 38 35 / 0.1),
+      inset 0 1px 0 rgb(255 255 255 / 0.65);
+  }
+
+  :global(:root[data-theme="dark"]) .fd-reader-body {
+    box-shadow:
+      0 10px 34px rgb(0 0 0 / 0.34),
+      inset 0 1px 0 rgb(255 255 255 / 0.14);
+  }
+
+  :global(:root[data-theme="dark"]) .fd-reader--stone .fd-reader-body {
+    box-shadow:
+      0 10px 34px rgb(0 0 0 / 0.3),
+      inset 0 1px 0 rgb(255 255 255 / 0.65);
+  }
+
+  .fd-reader-screen {
+    position: relative;
+    grid-area: screen;
+    border-radius: 7px;
+    overflow: hidden;
+    background-color: #fcfbf7;
+    border: 1px solid #101614;
+  }
+
+  .fd-reader--sage .fd-reader-screen {
+    border-color: #1f3630;
+  }
+
+  .fd-reader--stone .fd-reader-screen {
+    border-color: #9ba9a1;
+  }
+
+  .fd-reader-screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 8px 14px -10px rgb(29 38 35 / 0.28),
+      inset 6px 0 12px -10px rgb(29 38 35 / 0.2),
+      inset -6px 0 12px -10px rgb(29 38 35 / 0.1),
+      inset 0 -6px 12px -10px rgb(29 38 35 / 0.1);
+  }
+
+  .fd-reader-screen :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+  }
+
+  .fd-reader-grip {
+    grid-area: grip;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding-bottom: 24px;
+    border-left: 1px solid rgb(255 255 255 / 0.45);
+  }
+
+  .fd-reader-key {
+    position: relative;
+    width: 14px;
+    height: 62px;
+    border-radius: 7px;
+    border: 1px solid #a7b7ae;
+    background: linear-gradient(90deg, #f6f9f6, #e5ece7 58%, #cbd5ce);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.72);
+  }
+
+  .fd-reader-key::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    top: 50%;
+    height: 1px;
+    background-color: #95a69d;
+    transform: translateY(-50%);
+  }
+
+  .fd-reader-chin {
+    grid-area: chin;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    margin: 0;
+    padding: 12px 0 13px;
+    text-align: center;
+    font-family: var(--font-display, var(--sl-font, "Switzer", ui-sans-serif, system-ui, sans-serif));
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1;
+    color: #91b5a4;
+  }
+
+  .fd-reader-wordmark {
+    display: inline-block;
+    letter-spacing: 0.03em;
+    padding-inline-start: 0.03em;
+  }
+
+  .fd-reader--sage .fd-reader-chin {
+    padding: 13px 0 14px;
+    font-size: 0.96rem;
+    color: #f9f8f4;
+  }
+
+  .fd-reader--stone .fd-reader-chin {
+    color: #1d2623;
+  }
+
+  .fd-reader--sm {
+    max-width: 27.5rem;
+  }
+
+  .fd-reader--lg {
+    max-width: 27.5rem;
+  }
+
+  @media (max-width: 40rem) {
+    .fd-reader--stone .fd-reader-body {
+      grid-template-columns: minmax(0, 1fr) 30px;
+      column-gap: 6px;
+      padding: 14px 10px 0 12px;
+    }
+
+    .fd-reader-key {
+      width: 12px;
+      height: 52px;
+    }
+  }
+</style>

@@ -1,0 +1,131 @@
+---
+/* FloatDict website. Author: Manuel B. */
+import Base from "../layouts/Base.astro";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import EreaderFrame from "../components/EreaderFrame.astro";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const repoUrl = "https://github.com/imanubdesigner/FloatDict.koplugin";
+const profileUrl = "https://github.com/imanubdesigner";
+const originalRepo = "https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin";
+const licenseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/blob/main/LICENSE";
+---
+
+<Base
+  title="About FloatDict: origins and MIT license"
+  description="Origins, tribute to DisastrousPatience83, maintainer details, MIT License, and repository links for FloatDict, a KOReader dictionary plugin."
+>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <Header />
+  <main id="main" class="about-page">
+    <div class="container about-grid">
+      <div class="about-prose">
+        <header class="about-header">
+          <h1>About FloatDict</h1>
+          <p class="about-sublead">A continuation, not a beginning.</p>
+        </header>
+
+        <div class="about-story">
+          <p>
+            FloatDict carries forward <a href={originalRepo}>Floating Dictionary</a>, the plugin created by <strong>DisastrousPatience83</strong> for the <cite>r/koreader</cite> community. When he shared his code, he asked that it remain free to use “with complete freedom” and that its features never be limited.
+          </p>
+          <p>
+            Maintained today by <a href={profileUrl}>Manuel B.</a>, FloatDict stays open under the MIT License so every feature remains available to every reader on Kindle, Kobo, PocketBook, Android, and Linux.
+          </p>
+        </div>
+
+        <div class="about-meta-panel" aria-label="Project details">
+          <div class="about-meta-cell">
+            <span class="about-meta-key">Maintainer</span>
+            <a class="about-meta-val" href={profileUrl}>Manuel B.</a>
+          </div>
+          <div class="about-meta-cell">
+            <span class="about-meta-key">Original plugin</span>
+            <a class="about-meta-val" href={originalRepo}>DisastrousPatience83</a>
+          </div>
+          <div class="about-meta-cell">
+            <span class="about-meta-key">License</span>
+            <a class="about-meta-val" href={licenseUrl}>MIT License</a>
+          </div>
+          <div class="about-meta-cell">
+            <span class="about-meta-key">Repository</span>
+            <a class="about-meta-val" href={repoUrl}>FloatDict.koplugin</a>
+          </div>
+        </div>
+
+        <div class="about-actions">
+          <a class="action-primary" href={`${base}docs/`}>Read documentation</a>
+          <a class="action-secondary" href={`${repoUrl}/issues`}>Report a problem</a>
+        </div>
+      </div>
+
+      <aside class="about-note" aria-labelledby="note-title">
+        <h2 id="note-title" class="visually-hidden">Original note from DisastrousPatience83</h2>
+
+        <div class="ereader-wrap">
+          <EreaderFrame variant="sage">
+            <div class="ereader-screen" data-ereader>
+              <div class="ereader-topbar" aria-hidden="true">
+                <span class="ereader-time">8:16 AM</span>
+                <span class="ereader-title">DisastrousPatience83</span>
+                <span class="ereader-status">
+                  <svg viewBox="0 0 18 14" width="14" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                    <path d="M1.5 5.2C5.7 1.3 12.3 1.3 16.5 5.2"></path>
+                    <path d="M4.2 8.1C6.9 5.7 11.1 5.7 13.8 8.1"></path>
+                    <path d="M7 10.9C8.1 9.9 9.9 9.9 11 10.9"></path>
+                    <circle cx="9" cy="12.6" r="0.7" fill="currentColor" stroke="none"></circle>
+                  </svg>
+                  <svg viewBox="0 0 12 16" width="9" height="12" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="4" y="1" width="4" height="1.5" fill="currentColor" stroke="none"></rect>
+                    <rect x="1.5" y="2.8" width="9" height="12" rx="1"></rect>
+                    <rect x="3" y="11" width="6" height="2.4" fill="currentColor" stroke="none"></rect>
+                  </svg>
+                  <span>14%</span>
+                </span>
+              </div>
+
+              <div
+                class="ereader-scroll"
+                tabindex="0"
+                role="region"
+                aria-label="Scrollable original message from DisastrousPatience83"
+                data-ereader-scroll
+              >
+                <div class="ereader-poem">
+                  <p>If you’re reading this, it’s because I’m no longer in this world.</p>
+                  <p>
+                    I wanted to leave you this message to thank you from the bottom of my heart, everyone in r/koreader. The nights I spent reading your posts, answering questions, and sharing knowledge were some of the best of my life. Knowing there was a place where people help each other and are willing to lend a hand meant everything to me. Thank you for every reply, every idea, and every moment of company. I never felt alone while I was here.
+                  </p>
+                  <p>
+                    As for the plugin, the code is free. Use it with complete freedom. Never limit its features. Take it to levels I could never have reached. If someone decides to continue the project, do it with the same desire to help that it was born with. I’d like it to keep being useful for anyone who needs it.
+                  </p>
+                  <p>
+                    I don’t want this to be a sad goodbye. I’d rather it be a thank you. Take care of this space, keep helping each other, and never stop sharing what you know. I wish you good reads, quiet nights, and if there’s something after this life, I hope to see you again.
+                  </p>
+                  <p class="ereader-sig">— u/DisastrousPatience83</p>
+                </div>
+              </div>
+
+              <div class="ereader-bottombar" aria-hidden="true">
+                <span>r/koreader</span>
+                <span data-ereader-page>1 / 2</span>
+                <span data-ereader-pct>50%</span>
+              </div>
+            </div>
+          </EreaderFrame>
+        </div>
+
+        <p class="about-note-caption">
+          Original note left for <cite>r/koreader</cite>.
+        </p>
+        <div class="about-note-actions">
+          <a class="action-secondary" href={`${base}assets/screenshots/about-me.png`}>
+            Open original screenshot
+          </a>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <Footer />
+</Base>

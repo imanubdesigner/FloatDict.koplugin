@@ -1,0 +1,68 @@
+---
+title: Development
+description: Architecture, module map, test suite, translations, and contributing to FloatDict.
+---
+
+## Architecture
+
+FloatDict hooks into KOReader's dictionary flow. When FastDict is enabled, it patches `ReaderDictionary:rawSdcv`: exact searches are answered in-process, and fuzzy queries, special syntax, unsupported dictionaries, cold indexes over 4 MiB, and errors fall through to `sdcv`.
+
+```text
+Text selection in KOReader
+  -> main.lua (FloatDict plugin)
+     -> FastDict enabled?
+        -> exact search: engine.lua -> stardict.lua -> dictzip.lua
+        -> fuzzy, unsupported, cold >4 MiB, or error: KOReader sdcv
+     -> floating card (Classic, Kobo, Kobo Compact, Kindle, Minimal mode)
+        -> Buttons & Icons (Icons, Text, Mixed; 48 English SVGs + custom folders)
+        -> cascade lookup with breadcrumb (up to 4 cards)
+        -> wordreview.lua -> per-book history -> optional Vocabulary Builder
+     -> updater.lua (GitHub Releases: stable, beta, dev branch allowlist)
+     -> l10n.lua + l10n/*.po (en, es, it, pt, pt-BR)
+```
+
+## Module map
+
+| Path | Responsibility |
+| --- | --- |
+| `main.lua` | Plugin entry point: lifecycle hooks, main menu registration, and plugin-scoped module loading. |
+| `modules/` | 21 modules: popup widgets, styles, shared picker helpers, visual editors (`ButtonBarEditor`, `HighlightStylePicker`, `PopupAppearanceEditor`, `ReorderListPopup`), button settings and SVG icon picker, overlay widgets, highlight styles, FastDict bridge, preview flow, animations, actions, and reader patches. |
+| `engine.lua` | Scans dictionary directories for `.ifo` files, answers batched exact lookups with `sdcv`-compatible filtering and ordering, queues background `.fdx` builds, and queries adjacent entries. |
+| `stardict.lua` | StarDict reader following `sdcv` exact-search behaviour, with streaming `.fdx` offset caches and neighbour lookups. |
+| `dictzip.lua` | Random-access reader for `.dz` files with independently inflatable chunks. |
+| `wordreview.lua` | Word Review: per-book history, auto-save, review card, flashcards, mastered words, and Vocabulary Builder bridge. |
+| `about.lua` | About dialog with bundled monochrome SVG logo and attribution. |
+| `updater.lua` | Checks and installs stable releases, beta pre-releases, and development branches with runtime file allowlisting. |
+| `l10n.lua`, `l10n/` | Self-contained gettext loader and `.po` translations. |
+| `floatingdictionary-images/` | 48 built-in English monochrome 40×40 SVGs (24 Editorial Line + 24 Bold Duotone) plus `logo.svg`. |
+| `tests/` | LuaJIT test suite: `run.sh`, `common.lua`, KOReader stubs in `kostubs/`, and StarDict fixtures. |
+| `tools/` | `release-zip.sh` builds the release package; `parity_dump.lua` compares lookup behaviour. |
+
+## Tests
+
+Tests run on plain LuaJIT outside KOReader:
+
+```bash
+tests/run.sh                 # all tests plus luac5.1 syntax check
+LUA=luajit tests/run.sh      # choose the interpreter explicitly
+```
+
+The suite covers FastDict (`dictzip`, `stardict`, `engine`), default and custom icons, Minimal mode, Kindle customization, popup layout, presets, UTF-8 safety, Word Review, updater, and translations. Regenerate the StarDict fixtures with `python3 tests/make_fixture.py`.
+
+## Contributing
+
+1. Open an [issue](https://github.com/imanubdesigner/FloatDict.koplugin/issues/new) to discuss a bug or feature.
+2. Fork the repository and create a branch: `git checkout -b feat/my-change`.
+3. Keep changes small and focused. Run `tests/run.sh` before opening a pull request.
+4. Describe what changed and why in the pull request.
+
+## Translations
+
+Translations live in `l10n/` as plain gettext `.po` files. Add a new `.po` file or improve an existing one to bring FloatDict to your language. Current catalogs: `en`, `es`, `it`, `pt`, and `pt-BR`.
+
+## Related pages
+
+- [Overview](../)
+- [Updating and licence](../updating-and-licence/)
+- [About FloatDict](../../about/)
+- [GitHub repository](https://github.com/imanubdesigner/FloatDict.koplugin)

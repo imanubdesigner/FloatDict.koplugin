@@ -1,0 +1,37 @@
+/* FloatDict website. Author: Manuel B. */
+@import "./fonts.css";
+@import "./tokens.css";
+@import "./base.css";
+@import "./site.css";
+
+body {
+  min-height: 100vh;
+  background-color: var(--color-paper);
+}
+
+main {
+  display: block;
+}
+
+section[id] {
+  scroll-margin-top: calc(var(--header-height) + 16px);
+}
+
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: var(--z-toast);
+  padding: 10px 14px;
+  color: var(--color-accent-ink);
+  background-color: var(--color-accent);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  transform: translateY(-300%);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+}

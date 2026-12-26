@@ -1,0 +1,87 @@
+---
+title: Installation
+description: Install FloatDict in KOReader on Kindle, Kobo, PocketBook, Android, Boox, reMarkable, Linux, or macOS.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+FloatDict installs as a KOReader plugin. The release archive already contains the `FloatDict.koplugin` folder.
+
+## Before you begin
+
+- KOReader on a supported device, such as Kindle, Kobo, PocketBook, Android, Boox, Tolino, reMarkable, Linux, or macOS.
+- At least one StarDict dictionary installed in KOReader.
+- Wi-Fi for Wikipedia and Translate lookups. Other actions work offline.
+- KOReader's Vocabulary Builder if you plan to mirror saved words there. This is optional.
+
+## Plugins folder by device
+
+Paths for USB-mounted devices are relative to the root of the device drive (over USB, a mount path varies between Windows, macOS, and Linux).
+
+| Device | Plugins folder |
+| --- | --- |
+| **Kindle** | `koreader/plugins/`<br />Root of the Kindle USB drive (`/mnt/us/koreader/plugins/` over SSH). |
+| **Kobo** | `.adds/koreader/plugins/`<br />`.adds` is a hidden folder; enable hidden files to see it. |
+| **PocketBook** | `applications/koreader/plugins/`<br />Inside internal storage over USB. |
+| **Android, Boox, Tolino** | `koreader/plugins/`<br />Internal storage (`/sdcard/koreader/plugins/`). |
+| **reMarkable** | `/home/root/koreader/plugins/`<br />Accessible via SSH or SFTP. |
+| **Linux** | `~/.config/koreader/plugins/`<br />Native and AppImage builds. |
+| **Linux (Flatpak)** | `~/.var/app/rocks.koreader.KOReader/config/koreader/plugins/`<br />User-writable Flatpak config path. |
+| **macOS** | `~/Library/Application Support/koreader/plugins/`<br />Open via Finder `Cmd + Shift + G`. |
+
+## Install from a release
+
+1. Download `FloatDict.koplugin.zip` from the [latest release](https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest).
+2. Unzip it into the KOReader `plugins` folder for your device from the table above.
+3. Restart KOReader and open a book.
+4. Open the main menu, select **Settings**, and look for **Floating Dictionary**.
+
+```bash
+unzip FloatDict.koplugin.zip -d "<PLUGINS_DIR>"
+```
+
+The archive unpacks a single `FloatDict.koplugin` folder. Keep that folder name: KOReader loads plugins by folder name.
+
+There is no external configuration file. Every option lives in KOReader's menu and is stored in KOReader's settings.
+
+<DocShot
+  title="Floating Dictionary entry in KOReader Settings"
+  src="/FloatDict.koplugin/assets/screenshots/menu.png"
+  alt="KOReader top Settings menu open on a book page showing the Floating Dictionary entry."
+  width={1236}
+  height={1648}
+  variant="sage"
+/>
+
+## First steps
+
+1. Long-press a word in a book. The floating card appears.
+2. Open **Floating Dictionary** in the menu and confirm **Enable Floating Dictionary** is on.
+3. Pick a style under **Appearance > Popup style**: Classic, Kobo, Kobo Compact, or Kindle.
+4. Choose **Icons**, **Text**, or **Mixed** and arrange actions under **Buttons & Icons**.
+5. Pick a highlight pattern under **Highlight styles**.
+
+:::tip
+Word Review can show a review card when you open a book, and defaults to **Only saved words**. Books without saved words stay quiet until you tap **Save for review** on a word.
+:::
+
+## Verify the installation
+
+Open any book, long-press a word, and check these signals:
+
+| Signal | Meaning |
+| --- | --- |
+| The card appears over the text | The plugin loaded and found a dictionary. |
+| A `1/3` counter appears | Multiple dictionaries returned results; arrows switch between them. |
+| **No dictionaries found** appears | KOReader has no enabled StarDict dictionary, or its dictionary folder is empty. |
+| Nothing happens | **Enable Floating Dictionary** is off, or the plugin folder is in the wrong directory. |
+
+## Remove FloatDict
+
+Delete the `FloatDict.koplugin` folder from KOReader's `plugins` directory and restart KOReader. Settings stored in KOReader's settings file and per-book Word Review history files are separate from the plugin folder; remove them by hand if you want a clean reset.
+
+## Next steps
+
+- [Explore the features](../features/)
+- [Configure Floating Dictionary](../settings/)
+- [Update FloatDict later](../updating-and-licence/)

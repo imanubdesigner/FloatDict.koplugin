@@ -14,3 +14,8 @@ luac.out
 # agent indexes and project memory
 .codegraph/
 .projectmem/
+
+# website build artifacts and dependencies
+site/node_modules/
+site/dist/
+site/.astro/

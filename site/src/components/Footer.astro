@@ -1,0 +1,72 @@
+---
+/* FloatDict website. Author: Manuel B. */
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const repoUrl = "https://github.com/imanubdesigner/FloatDict.koplugin";
+const profileUrl = "https://github.com/imanubdesigner";
+const releaseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest";
+const licenseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/blob/main/LICENSE";
+const originalRepo = "https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin";
+---
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-top">
+      <div class="footer-brand-col">
+        <a class="brand" href={base} aria-label="FloatDict home">
+          <img
+            class="brand-logo brand-logo--light"
+            src={`${base}assets/brand/logo-floatdict.svg`}
+            alt="FloatDict"
+            width="631"
+            height="111"
+            loading="lazy"
+          />
+          <img
+            class="brand-logo brand-logo--dark"
+            src={`${base}assets/brand/logo-floatdict-dark.svg`}
+            alt="FloatDict"
+            width="631"
+            height="111"
+            loading="lazy"
+          />
+        </a>
+        <p class="footer-tagline">
+          A compact floating dictionary plugin for KOReader, free and open source under the MIT License.
+        </p>
+      </div>
+
+      <div class="footer-cols">
+        <nav class="footer-col" aria-label="Plugin">
+          <h3>Plugin</h3>
+          <a href={releaseUrl}>Download</a>
+          <a href={`${base}docs/`}>Documentation</a>
+          <a href={`${base}docs/installation/`}>Installation</a>
+          <a href={`${base}docs/features/`}>Features</a>
+        </nav>
+
+        <nav class="footer-col" aria-label="Project">
+          <h3>Project</h3>
+          <a href={`${base}about/`}>About</a>
+          <a href={repoUrl}>Source code</a>
+          <a href={`${repoUrl}/issues`}>Report a problem</a>
+          <a href={licenseUrl}>MIT License</a>
+        </nav>
+
+        <nav class="footer-col" aria-label="Legacy">
+          <h3>Origins</h3>
+          <a href={originalRepo}>Floating Dictionary</a>
+          <a href={`${base}assets/screenshots/about-me.png`}>Original note</a>
+          <a href={profileUrl}>Maintainer on GitHub</a>
+        </nav>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <p class="footer-credit">
+        Created with love by <a href={profileUrl}>Manuel B.</a>, continuing the work of{" "}
+        <a href={originalRepo}>DisastrousPatience83</a> with the same desire to help.
+      </p>
+      <p class="footer-license">MIT License</p>
+    </div>
+  </div>
+</footer>

@@ -1,0 +1,28 @@
+---
+/* FloatDict website. Author: Manuel B. */
+import Base from "../layouts/Base.astro";
+import Header from "../components/Header.astro";
+import Hero from "../components/Hero.astro";
+import VisualEditors from "../components/VisualEditors.astro";
+import Dedication from "../components/Dedication.astro";
+import BookReader from "../components/BookReader.astro";
+import InstallSection from "../components/InstallSection.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<Base
+  title="FloatDict: floating dictionary plugin for KOReader"
+  description="A floating dictionary plugin for KOReader. Check StarDict definitions and run reading actions right on the page for Kindle, Kobo, Android, and Linux."
+  includeSoftwareSchema={true}
+>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <Header />
+  <main id="main">
+    <Hero />
+    <VisualEditors />
+    <Dedication />
+    <BookReader />
+    <InstallSection />
+  </main>
+  <Footer />
+</Base>

@@ -1,0 +1,136 @@
+---
+title: Features
+description: Popup styles, Minimal mode, cascade lookups, 48 built-in icons, FastDict, Word Review, and highlight patterns.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+FloatDict keeps the page in view while placing the definition and actions next to the selected word. Dedicated pages cover [Word Review](../word-review/), [FastDict](../fastdict/), and the [full settings reference](../settings/).
+
+## Floating card and styles
+
+Select a word and the definition appears in a compact card with the dictionary source, result navigation, and action buttons. Four popup styles are available:
+
+| Style | Description |
+| --- | --- |
+| **Classic** | Default. Rounded floating card with a full-width footer row of buttons. |
+| **Kobo** | Square corners inspired by Kobo's dictionary, with word, definition, dictionary name, and compact left-aligned buttons. |
+| **Kobo Compact** | Square card with buttons beside the headword and no footer bar, leaving more of the page visible. |
+| **Kindle** | Full-width panel docked to the screen edge, with top tabs, bold headword with inline pronunciation, italic definition, bottom source citation, and Previous/Next bar. |
+
+Popup position has two modes: **Near word (hug the selection)** and **Screen edge (top/bottom, always)**. Kindle always uses screen edge; switching back to another style restores your previous position choice.
+
+Card height scales from **20% to 100%** of the screen via inline steppers or a numeric wheel (step 5%, hold 10%). At **85% or taller**, FloatDict adds a top-right **Close** button (with a customizable icon) and reserves clearance for the top status bar so you are never trapped on devices without a Back key.
+
+The **Customize appearance** editor groups style, position, Minimal mode, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
+
+<DocShot
+  title="Customize appearance editor with live wireframe preview"
+  src="/FloatDict.koplugin/assets/screenshots/look.png"
+  alt="FloatDict Customize appearance editor showing Kobo Compact wireframe preview, inline steppers, and disabled Kindle bar rows on KOReader."
+  width={1236}
+  height={1648}
+  variant="sage"
+/>
+
+## Minimal mode
+
+Enable **Appearance > Minimal mode** on top of any popup style to display only the headword and its definition. Buttons, tabs, dictionary name, result counter, and the close button are hidden. Swipe left or right to switch dictionaries, and tap outside the card to close it.
+
+<DocShot
+  title="Minimal mode card on a book page"
+  src="/FloatDict.koplugin/assets/screenshots/min.png"
+  alt="FloatDict Minimal mode card displaying only the headword and definition over the book page on KOReader."
+  width={1236}
+  height={1648}
+  variant="stone"
+/>
+
+## Cascade lookups
+
+Tap any word inside a definition to open a new card for that word. A breadcrumb trail shows the path back through the chain, capped at **four cards** so long lookup trails stay manageable.
+
+Cascade lookups work in standard definitions, inside Word Review definitions, and inside other cascade cards. New cascade cards keep the popup position chosen by the root lookup.
+
+## Results, dictionary picker, and nearby words
+
+| Control | Action |
+| --- | --- |
+| Previous / next arrows | Move between results from different dictionaries (`1/3`). Hold either arrow to jump to the first or last entry. |
+| Result counter / dictionary name | Tap to open a direct dictionary picker. |
+| Page-turn buttons | Scroll long definitions with physical or Bluetooth keys; at the end or start of an entry, flow directly into the next or previous dictionary. |
+| Previous word / Next word | Optional (off by default). Step to adjacent headwords in the active dictionary via FastDict while keeping other active dictionaries intact. |
+| Edit word | Optional (off by default). Edit the looked-up word, run **Find in definition**, or run **Search with preset**. Cancel keeps the card open. |
+
+Additional optional buttons (hidden by default) include **Search dictionary**, **Lookup history**, and **Vocabulary Builder**. Closing **Lookup history** without picking a word restores the previous card cleanly.
+
+Dictionary order follows KOReader's dictionary presets, profiles, and per-book order by default. You can override the order under **Dictionary > Dictionary order** and return with **Reset to default**.
+
+## Buttons & Icons
+
+The **Buttons & Icons** screen opens a unified visual editor for the dictionary bar (also reachable from the card gear button with a **Font** tab and live `lexicon` preview):
+
+- **Button display:** segmented control for **Icons**, **Text**, or **Mixed** globally.
+- **Icon set:** segmented control for **Line** (Editorial Line), **Duotone** (Bold Duotone), or **Custom** folder (including hidden dotfiles paths) through KOReader's path chooser.
+- **Live SVG preview strip:** renders the active bar horizontally in solid black with overflow arrows; tap any slot to inspect it.
+- **Direct row controls:** toggle **Shown** with the checkbox on the left, reorder active rows with inline **↑ / ↓** arrows on the right (disabled arrows remain visible in mid-gray), and see hidden rows dimmed across icon, label, and chevron.
+- **Mini-inspector:** tap the icon or label area of any row to open **Use icon** (switches automatically to **Mixed** when needed), **Icon…** with multi-token filename search and page jump, **Text label…**, **Reset icon**, and **Move to position…**.
+
+FloatDict ships **48 English monochrome 40×40 SVG icons** (24 **Editorial Line** and 24 **Bold Duotone**, including **Got It** and **Forgot** for Word Review). Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
+
+<DocShot
+  title="Dictionary bar buttons visual editor"
+  src="/FloatDict.koplugin/assets/screenshots/bar.png"
+  alt="FloatDict Dictionary bar buttons visual editor showing Duotone icons, live preview strip, direct checkboxes, and dimmed hidden rows on KOReader."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Selection & Small menu
+
+- **Small menu:** compact text-only bar with up to five actions (including **Add Note** and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). It turns off automatically when card height is **60% or taller**.
+- **Smart Highlight:** treats selections of two or more words as an instant highlight with no popup, leaving single words (including hyphenated words like `well-known`) unaffected. Off by default.
+
+## Highlights and appearance
+
+**Highlight styles** opens a paginated **3-column visual tile grid** combining KOReader's native highlight styles with 15 built-in patterns:
+
+| Group | Styles |
+| --- | --- |
+| Underlines | Fine underline, Plain underline, Double underline, Dotted underline, Dash underline, Thick underline, Wavy underline |
+| Patterns and fills | Crosshatch, Diagonal, Dotted, Grid, Outline thick, Wavy fill |
+| Solid fills | Solid light, Solid medium |
+
+Tap any tile to update the live `lexicon` sample without closing the popup. The 13 line and dot styles have draft **Thickness** (1 to 20 px) and **Darkness** (0 to 100% in 10% steps) steppers (tap the value for a numeric wheel); **Use style** commits changes, while **Cancel**, Back, or tapping outside discards drafts. Mark the global default (**★**) by long-pressing a tile or tapping **Set default**.
+
+<DocShot
+  title="Highlight styles visual grid picker"
+  src="/FloatDict.koplugin/assets/screenshots/styles.png"
+  alt="FloatDict Highlight styles visual grid displaying live lexicon samples, star default marker, and Cancel / Use style controls on KOReader."
+  width={1236}
+  height={1648}
+  variant="stone"
+/>
+
+## FastDict
+
+FastDict answers exact-word StarDict lookups in-process using LuaJIT and FFI. Fuzzy searches, special queries, unsupported dictionaries, and cold indexes over 4 MiB fall back to `sdcv` automatically. See [FastDict](../fastdict/).
+
+## Word Review
+
+Save words per book, enable optional auto-save for looked-up words, review with flashcards, and optionally mirror to KOReader's Vocabulary Builder. See [Word Review](../word-review/).
+
+## Localization
+
+Interface catalogs ship in English, Spanish, Italian, Portuguese, and Brazilian Portuguese, selectable under **Appearance > Language** independently of KOReader's system language.
+
+## Updating
+
+Check stable releases, beta releases, and development branches under **About & Updates**. See [Updating and licence](../updating-and-licence/).
+
+## Related pages
+
+- [Word Review](../word-review/)
+- [FastDict](../fastdict/)
+- [Settings](../settings/)

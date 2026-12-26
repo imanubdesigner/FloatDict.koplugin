@@ -1,0 +1,85 @@
+---
+/* FloatDict website. Author: Manuel B. */
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+  includeSoftwareSchema?: boolean;
+}
+
+const { title, description, includeSoftwareSchema = false } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const canonical = new URL(Astro.url.pathname.replace(/\/?$/, "/"), Astro.site);
+const root = new URL(base, Astro.site);
+const image = new URL("og.png", root).href;
+const jsonLd = includeSoftwareSchema
+  ? JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      name: "FloatDict",
+      description,
+      url: root.href,
+      image,
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "KOReader (Kindle, Kobo, Android, Linux)",
+      license: "https://opensource.org/license/mit",
+      author: {
+        "@type": "Person",
+        name: "Manuel B.",
+      },
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    })
+  : null;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <script is:inline>
+      (() => {
+        document.documentElement.classList.add("js");
+        try {
+          const saved =
+            localStorage.getItem("floatdict-theme") ||
+            localStorage.getItem("starlight-theme");
+          if (saved === "dark" || saved === "light") {
+            const meta = document.querySelector('meta[name="color-scheme"]');
+            if (meta) meta.setAttribute("content", saved);
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch {}
+      })();
+    </script>
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical.href} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="FloatDict" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical.href} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={image} />
+    {jsonLd && <script is:inline type="application/ld+json" set:html={jsonLd} />}
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <link rel="preconnect" href="https://api.fontshare.com" crossorigin />
+    <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://api.fontshare.com/v2/css?f[]=switzer@400,400i,500,600,600i&display=swap"
+    />
+    <script is:inline src={`${base}scripts/site.js`} defer></script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,62 @@
+---
+/* FloatDict website. Author: Manuel B. */
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const releaseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest";
+
+const pluginPaths = [
+  { device: "Kindle", path: "koreader/plugins/" },
+  { device: "Kobo", path: ".adds/koreader/plugins/" },
+  { device: "PocketBook", path: "applications/koreader/plugins/" },
+  { device: "Android, Boox, Tolino", path: "koreader/plugins/" },
+  { device: "reMarkable", path: "/home/root/koreader/plugins/" },
+  { device: "Linux", path: "~/.config/koreader/plugins/" },
+  { device: "Linux (Flatpak)", path: "~/.var/app/rocks.koreader.KOReader/config/koreader/plugins/" },
+  { device: "macOS", path: "~/Library/Application Support/koreader/plugins/" },
+];
+---
+
+<section class="install" id="install" aria-labelledby="install-title">
+  <div class="container install-grid">
+    <div class="install-copy">
+      <h2 id="install-title">Install in KOReader</h2>
+      <p class="install-lead">
+        FloatDict runs on any device supported by KOReader. Install at least one StarDict dictionary first, because the plugin does not bundle dictionaries.
+      </p>
+      <ol class="install-steps">
+        <li>Download <code>FloatDict.koplugin.zip</code> from the latest release.</li>
+        <li>Unzip it into your device's KOReader <code>plugins</code> folder. Keep the folder name <code>FloatDict.koplugin</code>.</li>
+        <li>Restart KOReader, open a book, and go to <strong>Settings &gt; Floating Dictionary</strong>.</li>
+      </ol>
+      <div class="install-actions">
+        <a class="action-primary" href={releaseUrl}>Download latest release</a>
+        <a class="action-secondary" href={`${base}docs/installation/`}>Full installation guide</a>
+      </div>
+    </div>
+
+    <div class="install-code-wrap">
+      <p class="install-code-label">Plugins folder by device</p>
+      <div class="install-table-wrap">
+        <table class="install-table">
+          <thead>
+            <tr>
+              <th scope="col">Device</th>
+              <th scope="col">Plugins path</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pluginPaths.map((row) => (
+              <tr>
+                <td>{row.device}</td>
+                <td><code>{row.path}</code></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <pre class="install-code"><code>unzip FloatDict.koplugin.zip -d "&lt;PLUGINS_DIR&gt;"</code></pre>
+      <p class="install-note">
+        On Kobo, <code>.adds</code> is a hidden folder. There is no external config file: options live in KOReader's menu, and Word Review saves per-book history inside each book's <code>.sdr</code> folder.
+      </p>
+    </div>
+  </div>
+</section>

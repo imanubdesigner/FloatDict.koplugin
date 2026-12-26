@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://imanubdesigner.github.io/FloatDict.koplugin/sitemap-index.xml

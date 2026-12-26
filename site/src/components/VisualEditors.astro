@@ -1,0 +1,200 @@
+---
+/* FloatDict website. Author: Manuel B. */
+import EreaderFrame from "./EreaderFrame.astro";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+
+const editors = [
+  {
+    num: "01",
+    label: "Dictionary Bar",
+    caption: "Live SVG strip, display modes, icon sets, and direct row controls.",
+    variant: "charcoal" as const,
+    src: `${base}assets/screenshots/bar.png`,
+    alt: "FloatDict Dictionary bar buttons editor showing Duotone icons, active controls, and dimmed hidden rows on KOReader.",
+    href: `${base}docs/settings/#buttons--icons`,
+  },
+  {
+    num: "02",
+    label: "Popup Appearance",
+    caption: "Fixed-height modal with a live wireframe preview for all four card styles.",
+    variant: "sage" as const,
+    featured: true,
+    src: `${base}assets/screenshots/look.png`,
+    alt: "FloatDict Customize appearance editor showing Kobo Compact style preview, position toggles, and numeric steppers on KOReader.",
+    href: `${base}docs/settings/#appearance`,
+  },
+  {
+    num: "03",
+    label: "Highlight Styles",
+    caption: "Paginated style grid with draft thickness, darkness, and default star.",
+    variant: "stone" as const,
+    src: `${base}assets/screenshots/styles.png`,
+    alt: "FloatDict Highlight styles visual grid displaying live lexicon previews and default controls on KOReader.",
+    href: `${base}docs/settings/#highlight-styles`,
+  },
+];
+---
+
+<section class="editors-showcase" aria-labelledby="editors-title">
+  <div class="container">
+    <header class="editors-header">
+      <h2 id="editors-title">Visual editors, built for e-ink</h2>
+      <p class="editors-lead">
+        Configure buttons, popup appearance, and highlight styles directly on your reader with live previews.
+      </p>
+    </header>
+
+    <div class="editors-grid">
+      {editors.map((item) => (
+        <figure class:list={["editor-item", item.featured && "editor-item--featured"]}>
+          <a class="editor-frame-link" href={item.href} aria-label={`${item.label} documentation`}>
+            <EreaderFrame variant={item.variant} size={item.featured ? "lg" : "md"}>
+              <img
+                src={item.src}
+                alt={item.alt}
+                width="1236"
+                height="1648"
+                loading="lazy"
+                decoding="async"
+              />
+            </EreaderFrame>
+          </a>
+          <figcaption class="editor-caption">
+            <a class="editor-tag" href={item.href}>
+              <span class="editor-num">{item.num}</span>
+              <span class="editor-label">{item.label}</span>
+            </a>
+            <p class="editor-desc">{item.caption}</p>
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  .editors-showcase {
+    padding-block: clamp(var(--space-xl), 5vw, var(--space-3xl));
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    background-color: var(--color-paper-3);
+  }
+
+  .editors-header {
+    max-width: 48ch;
+    margin: 0 auto clamp(var(--space-lg), 3.5vw, var(--space-2xl));
+    text-align: center;
+  }
+
+  .editors-header h2 {
+    font-size: clamp(1.75rem, 2vw + 0.85rem, 2.5rem);
+    font-weight: var(--weight-medium);
+    line-height: 1.1;
+    letter-spacing: var(--tracking-title);
+    color: var(--color-ink);
+  }
+
+  .editors-lead {
+    margin-top: var(--space-sm);
+    font-size: var(--text-md);
+    line-height: 1.55;
+    color: var(--color-ink-2);
+  }
+
+  .editors-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.06fr) minmax(0, 0.98fr);
+    align-items: end;
+    gap: clamp(var(--space-lg), 3vw, var(--space-xl));
+    max-width: 1120px;
+    margin: 0 auto;
+  }
+
+  .editor-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-md);
+    margin: 0;
+  }
+
+  .editor-item--featured {
+    padding-bottom: 0;
+  }
+
+  .editor-frame-link {
+    display: block;
+    width: 100%;
+    text-decoration: none;
+    border-radius: 24px;
+    transition: transform 160ms var(--ease-out);
+  }
+
+  .editor-frame-link:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 6px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .editor-frame-link:hover {
+      transform: translateY(-2px);
+    }
+  }
+
+  .editor-caption {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    text-align: center;
+  }
+
+  .editor-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px 5px 5px;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: 10px;
+    background-color: var(--color-card);
+    color: var(--color-ink);
+    text-decoration: none;
+    box-shadow: 0 4px 14px rgb(29 38 35 / 0.06);
+  }
+
+  .editor-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 21px;
+    padding-inline: 5px;
+    border-radius: 6px;
+    background-color: var(--color-accent);
+    color: var(--color-accent-ink);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .editor-label {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .editor-desc {
+    max-width: 30ch;
+    font-size: var(--text-xs);
+    line-height: 1.48;
+    color: var(--color-muted);
+  }
+
+  @media (max-width: 60rem) {
+    .editors-grid {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 400px;
+      gap: var(--space-xl);
+    }
+  }
+</style>

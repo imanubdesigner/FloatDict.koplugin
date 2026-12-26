@@ -1,0 +1,84 @@
+---
+title: Overview
+description: What FloatDict is, how it works inside KOReader, and where to go next.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+FloatDict replaces KOReader's full-screen dictionary window with a compact card next to the text you selected. The definition, dictionary source, result counters, and action buttons stay in view, so you can check a word without leaving the page.
+
+It continues the original **Floating Dictionary** plugin by DisastrousPatience83 and adds **FastDict**, an in-process StarDict engine, and **Word Review**, a per-book vocabulary review system.
+
+<div class="doc-shot-grid">
+  <DocShot
+    title="Classic popup style"
+    caption="Classic"
+    src="/FloatDict.koplugin/assets/popups/classic.webp"
+    alt="FloatDict Classic popup style on KOReader with a floating card and footer buttons."
+    width={692}
+    height={958}
+    framed={false}
+  />
+  <DocShot
+    title="Kindle popup style"
+    caption="Kindle"
+    src="/FloatDict.koplugin/assets/popups/kindle.webp"
+    alt="FloatDict Kindle popup style docked to the bottom edge with top tabs."
+    width={692}
+    height={958}
+    framed={false}
+  />
+  <DocShot
+    title="Kobo popup style"
+    caption="Kobo"
+    src="/FloatDict.koplugin/assets/popups/kobo.webp"
+    alt="FloatDict Kobo popup style with square corners and compact left-aligned buttons."
+    width={692}
+    height={958}
+    framed={false}
+  />
+  <DocShot
+    title="Kobo Compact popup style"
+    caption="Kobo Compact"
+    src="/FloatDict.koplugin/assets/popups/kobo-compact.webp"
+    alt="FloatDict Kobo Compact popup style with action buttons beside the headword."
+    width={692}
+    height={958}
+    framed={false}
+  />
+</div>
+
+## What it does
+
+- Opens definitions in four popup styles (Classic, Kobo, Kobo Compact, and Kindle) plus **Minimal mode** and a live **Customize appearance** wireframe editor.
+- Answers exact-word StarDict lookups through **FastDict** and falls back to KOReader's `sdcv` when needed.
+- Opens cascade lookups from words inside a definition, with a breadcrumb trail up to four cards deep.
+- Manages buttons in the unified **Dictionary bar buttons** visual editor with live SVG preview, **Icons**, **Text**, or **Mixed** mode, **48 built-in English SVGs** (Editorial Line and Bold Duotone), and custom icon folders.
+- Adds a visual **Highlight styles** tile grid with 15 patterns, draft thickness and darkness previews, a compact selection reorder modal, and optional Smart Highlight for multi-word selections.
+- Saves words to a per-book **Word Review** list with optional auto-save, flashcards, and **Vocabulary Builder** mirroring.
+- Speaks English, Spanish, Italian, Portuguese, and Brazilian Portuguese independently of KOReader.
+- Checks stable releases, beta releases, and development branches from **About & Updates**.
+
+## Requirements
+
+- KOReader on a supported device: Kindle, Kobo, Android, Linux, and similar.
+- At least one StarDict dictionary installed in KOReader.
+- Internet access for Wikipedia and Translate lookups only.
+- KOReader's Vocabulary Builder if you want saved words mirrored there. This is optional.
+
+:::caution
+FloatDict does not bundle dictionaries. Without an installed StarDict dictionary there is nothing to look up.
+:::
+
+## Start here
+
+| Task | Page |
+| --- | --- |
+| Install the plugin and open your first card | [Installation](./installation/) |
+| Learn what the card, icons, and toolbar can do | [Features](./features/) |
+| Review saved words per book | [Word Review](./word-review/) |
+| Understand fast StarDict lookups | [FastDict](./fastdict/) |
+| Find every menu option and setting key | [Settings](./settings/) |
+| Update FloatDict and read the licence | [Updating and licence](./updating-and-licence/) |
+| Fix a lookup or menu problem | [Troubleshooting](./troubleshooting/) |
+| Architecture, tests, and contributing | [Development](./development/) |

@@ -1,0 +1,23 @@
+---
+/* FloatDict website. Author: Manuel B. */
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const { siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title" aria-label="FloatDict Docs home">
+  <img
+    class="docs-logo docs-logo--light"
+    src={`${base}assets/brand/logo-floatdict.svg`}
+    alt="FloatDict"
+    width="631"
+    height="111"
+  />
+  <img
+    class="docs-logo docs-logo--dark"
+    src={`${base}assets/brand/logo-floatdict-dark.svg`}
+    alt="FloatDict"
+    width="631"
+    height="111"
+  />
+  <span class="site-tag" aria-hidden="true">Docs</span>
+</a>

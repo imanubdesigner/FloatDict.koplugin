@@ -1,0 +1,17 @@
+{
+  "name": "floatdict-docs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Landing page and documentation for FloatDict, a floating dictionary plugin for KOReader.",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.3",
+    "astro": "^7.5.2"
+  }
+}

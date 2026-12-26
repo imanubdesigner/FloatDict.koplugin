@@ -1,0 +1,90 @@
+---
+title: Word Review
+description: Save words per book, auto-save lookups, review flashcards, and mirror entries to Vocabulary Builder.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+Word Review builds a vocabulary list for each book. Saved words stay in the book's `.sdr` sidecar folder, so two books can keep the same word with independent history.
+
+## Save a word
+
+1. Long-press a word to open the floating card, or select text to show the small menu.
+2. Tap **Save for review**.
+3. Choose a destination under **Floating Dictionary > Word Review > Save destination**.
+
+| Destination | Behaviour |
+| --- | --- |
+| **Word Review only** | Stored in the per-book history only. |
+| **Vocabulary Builder only** | Sent to KOReader's Vocabulary Builder only. |
+| **Both** (default) | Saved in both places. |
+
+The save destination option requires KOReader's Vocabulary Builder. Without it, the menu entry is dimmed and labelled **Save destination (requires Vocabulary Builder)**.
+
+You can also enable **Auto-save looked-up words** (off by default) to record words automatically whenever you look them up. Auto-save writes to Word Review only and does not duplicate entries into Vocabulary Builder.
+
+<DocShot
+  title="Save for review bookmark action in the dictionary card bar"
+  src="/FloatDict.koplugin/assets/screenshots/save.png"
+  alt="FloatDict floating dictionary card with the Save for review bookmark icon highlighted in brand sage."
+  width={1236}
+  height={1648}
+  variant="sage"
+/>
+
+## Review cards
+
+Word Review can show a word when you open a book or when KOReader wakes from sleep. Both triggers are controlled separately:
+
+- **Show review word when opening a book**
+- **Show review word when waking from sleep**
+
+Choose the pool under **Word source**:
+
+| Source | Behaviour |
+| --- | --- |
+| **Only saved words** (default) | Picks only words you saved for this book. Books without saved words show no review card. |
+| **Only random words** | Picks random headwords from active dictionaries. |
+| **Both** | Tries saved words first and falls back to a random headword when the book has none. |
+
+Mastered words are skipped, and the same word is not repeated during a reading session. Tap any word inside a review definition to open a cascade lookup.
+
+<DocShot
+  title="Word Review flashcard with context sentence"
+  src="/FloatDict.koplugin/assets/screenshots/rev.png"
+  alt="FloatDict Word Review flashcard showing the saved word, book context sentence, See Definition, and Mark as Mastered actions."
+  width={1236}
+  height={1648}
+  variant="stone"
+/>
+
+## Manage saved words
+
+Open **Floating Dictionary > Word Review > Manage saved words** to browse words for the current book or across your library (also accessible from KOReader's file browser without a book open).
+
+- **Words**, **All**, and **Mastered** tabs filter the list.
+- **Mark as Mastered** hides a known word from future review cards while keeping it under the **Mastered** tab.
+- **Delete selected** removes selected entries after confirmation. Deleting all entries asks for confirmation too.
+- Open **Flashcards** to review pending words with their context sentence, **See Definition**, and **Got It** / **Forgot** actions (matched by built-in **Got It** and **Forgot** SVG icons). Swipe horizontally in the definition view to switch dictionaries.
+
+<DocShot
+  title="Manage saved words screen with filter tabs and Flashcards"
+  src="/FloatDict.koplugin/assets/screenshots/words.png"
+  alt="FloatDict Word Review manager listing saved words with This Book, All, and Mastered tabs and the Flashcards button."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Storage
+
+Word Review writes a per-book history file named `wordreview_history.lua` inside each book's `.sdr` sidecar folder.
+
+:::tip
+Back up the `.sdr` folder alongside your book to keep its saved words and mastered marks.
+:::
+
+## Related pages
+
+- [Settings reference](../settings/#word-review)
+- [Features](../features/)

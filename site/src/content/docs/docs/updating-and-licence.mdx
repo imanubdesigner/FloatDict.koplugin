@@ -1,0 +1,57 @@
+---
+title: Updating and licence
+description: Update FloatDict from KOReader or manually, switch between stable, beta, and branch builds, and read the licence.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+## Update from KOReader
+
+Open **Settings > Floating Dictionary > About & Updates**:
+
+- **About:** opens the attribution and project dialog.
+- **Check for updates:** checks the latest stable GitHub Release.
+- **Check for beta updates:** checks the newest release or pre-release.
+- **Developer updates:** set a **Development branch**, run **Install branch**, or **Reset to latest stable release**.
+
+In-app updates download atomically, reject symlink entries, filter archives through the runtime file allowlist, and prompt for a restart when supported.
+
+<DocShot
+  title="About & Updates submenu in KOReader"
+  src="/FloatDict.koplugin/assets/screenshots/about.png"
+  alt="FloatDict About and Updates submenu in KOReader showing About, Check for updates, Check for beta updates, and Developer updates."
+  width={1236}
+  height={1648}
+  variant="sage"
+/>
+
+## Manual update
+
+1. Download `FloatDict.koplugin.zip` from the [latest release](https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest).
+2. Replace the existing `FloatDict.koplugin` folder inside your device's KOReader `plugins` folder (see the [device paths table](../installation/#plugins-folder-by-device)).
+3. Restart KOReader.
+
+```bash
+rm -rf "<PLUGINS_DIR>/FloatDict.koplugin"
+unzip FloatDict.koplugin.zip -d "<PLUGINS_DIR>"
+```
+
+Your menu options stay in KOReader's settings file, and Word Review history stays in each book's `.sdr` sidecar folder. Both survive an update.
+
+## Licence
+
+FloatDict is released under the **MIT License**. Copyright (c) 2026 FloatDict contributors. See the [LICENSE file](https://github.com/imanubdesigner/FloatDict.koplugin/blob/main/LICENSE) for the full text.
+
+The original author left the code free to use "with complete freedom". FloatDict keeps every feature available to everyone.
+
+## Acknowledgements
+
+- **DisastrousPatience83**, author of the original [Floating Dictionary](https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin).
+- **asxelot** and [fastdict.koplugin](https://github.com/asxelot/fastdict.koplugin), the project behind FastDict.
+- The [KOReader](https://github.com/koreader/koreader) project and the authors of **StarDict** and **sdcv**, whose formats and behaviour FastDict follows.
+
+## Related pages
+
+- [Installation](../installation/)
+- [About FloatDict](../../about/)
+- [Troubleshooting](../troubleshooting/)

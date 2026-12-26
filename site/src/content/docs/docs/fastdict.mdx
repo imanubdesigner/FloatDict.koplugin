@@ -1,0 +1,75 @@
+---
+title: FastDict
+description: How the in-process StarDict engine works, background caching for large dictionaries, and automatic sdcv fallback.
+---
+
+import DocShot from "../../../components/DocShot.astro";
+
+FastDict is FloatDict's in-process StarDict engine, written in LuaJIT with FFI. It answers exact-word lookups inside KOReader without spawning a separate `sdcv` process.
+
+## How it works
+
+1. FastDict scans dictionary folders (and sibling `_ext` folders) for `.ifo` files.
+2. Exact lookups run binary search against `.idx` and `.syn` indexes.
+3. Definitions are read from `.dict.dz` through a random-access dictzip reader that inflates only the needed chunks, or directly from plain `.dict` files.
+4. Results keep `sdcv`-compatible filtering and ordering, so dictionary order and result counters match KOReader.
+
+Sidecar `.fdx` offset caches are stored in KOReader's cache folder to speed up repeated lookups.
+
+## Cold lookups on large dictionaries
+
+Dictionaries whose combined `.idx` and `.syn` size exceeds **4 MiB** are not indexed synchronously on the UI thread. On the first lookup, FastDict defers to `sdcv` so reading never freezes and builds the `.fdx` cache in a low-priority forked background subprocess. Later exact lookups use the cached index immediately.
+
+## Fallback rules
+
+FastDict handles exact-word searches. Everything else falls through to KOReader's original `sdcv` path automatically:
+
+- Fuzzy searches.
+- Special query syntax.
+- Unsupported dictionaries or entry formats.
+- Cold uncached dictionaries larger than 4 MiB.
+- Any engine or malformed-result error.
+
+## Nearby words
+
+When **Previous word** and **Next word** are enabled under **Buttons & Icons > Dictionary bar buttons**, FastDict finds the adjacent headwords in the active dictionary while preserving results from the other active dictionaries. Word Review random lookups also stay scoped to active dictionaries.
+
+## Enable or disable FastDict
+
+Open **Floating Dictionary > Dictionary > Fast lookups (FastDict)**. The entry shows **on** or **off**.
+
+The stored setting key is `floatingdictionary_fastdict_enabled`.
+
+<DocShot
+  title="Dictionary submenu with Fast lookups (FastDict) enabled"
+  src="/FloatDict.koplugin/assets/screenshots/fast.png"
+  alt="FloatDict Dictionary submenu in KOReader showing Dictionary order and Fast lookups (FastDict) turned on."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Requirements and limits
+
+- KOReader on a platform supported by LuaJIT FFI, such as Kindle, Kobo, Android, and Linux.
+- At least one StarDict dictionary installed and enabled in KOReader.
+- `.idx`, `.syn`, and `.dict.dz` or plain `.dict` files following standard StarDict layout.
+- Exact lookups only. Fuzzy queries always use `sdcv`.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| A lookup feels slow or behaves oddly | Turn FastDict off and repeat the lookup to compare. |
+| **No dictionaries found** | Install or enable a StarDict dictionary in KOReader's dictionary settings. |
+| Nearby-word arrows or random Word Review entries are empty | Confirm the active dictionary is enabled. Nearby and review lookups only scan active dictionaries. |
+
+:::tip
+If a lookup fails with FastDict on, test the same word with FastDict off. If both paths fail, the dictionary itself does not contain the entry.
+:::
+
+## Related pages
+
+- [Features](../features/)
+- [Settings reference](../settings/#dictionary)
+- [Troubleshooting](../troubleshooting/)
