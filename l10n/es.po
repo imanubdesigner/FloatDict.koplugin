@@ -1074,3 +1074,21 @@ msgstr "Grosor"
 
 msgid "Use style"
 msgstr "Usar estilo"
+
+msgid "Custom"
+msgstr "Personaliz."
+
+msgid "Done"
+msgstr "Listo"
+
+msgid "Duotone"
+msgstr "Duotono"
+
+msgid "Line"
+msgstr "Línea"
+
+msgid "Move %1 to position"
+msgstr "Mover %1 a la posición"
+
+msgid "No buttons shown"
+msgstr "Ningún botón visible"

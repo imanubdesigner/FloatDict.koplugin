@@ -610,65 +610,125 @@ local ok_all, run_err = pcall(function()
     io.open = orig_io_open
     package.loaded["libs/libkoreader-lfs"].attributes = orig_file_exists_check
 
-    -- 7. showButtonSettingsMenu paginates the Buttons tab on 800dp screens
+    -- 7. showButtonSettingsMenu paginates the Buttons tab on 800dp screens via ButtonBarEditor
     local screen = package.loaded["device"].screen
     local orig_h = screen.getHeight
+    local orig_ui = package.loaded["ui/uimanager"]
+    local orig_ic = package.loaded["ui/widget/container/inputcontainer"]
+    local orig_font = package.loaded["ui/font"]
+    local orig_tw = package.loaded["ui/widget/textwidget"]
+    local orig_geom = package.loaded["ui/geometry"]
+    local orig_gr = package.loaded["ui/gesturerange"]
+    local orig_size = package.loaded["ui/size"]
+    local orig_bb = package.loaded["ffi/blitbuffer"]
+    local orig_is_touch = package.loaded["device"].isTouchDevice
+
+    package.loaded["device"].isTouchDevice = function() return true end
+    orig_bb.COLOR_WHITE = 0
+    orig_bb.COLOR_GRAY_E = 14
+    orig_bb.COLOR_LIGHT_GRAY = 12
+    orig_bb.COLOR_DARK_GRAY = 6
+    orig_bb.COLOR_GRAY = 8
+    orig_bb.isColor8 = function() return true end
+    orig_size.border = { thin = 1 }
+    package.loaded["ui/font"] = { getFace = function(_, name, size) return { name = name, size = size } end }
+    package.loaded["ui/widget/textwidget"] = {
+        new = function(_, o)
+            o.getSize = function() return { w = math.max(10, #(o.text or "") * 6), h = 16 } end
+            o.paintTo = function() end
+            o.free = function() end
+            return o
+        end,
+    }
+    package.loaded["ui/geometry"] = {
+        new = function(cls, o)
+            o = o or {}
+            o.x = o.x or 0; o.y = o.y or 0; o.w = o.w or 0; o.h = o.h or 0
+            o.notIntersectWith = function(a, b)
+                return a.x < b.x or a.x >= b.x + b.w or a.y < b.y or a.y >= b.y + b.h
+            end
+            return o
+        end,
+    }
+    package.loaded["ui/gesturerange"] = { new = function(_, o) return o end }
+    package.loaded["ui/widget/container/inputcontainer"] = {
+        extend = function(base, t)
+            t = t or {}
+            setmetatable(t, { __index = base })
+            t.__index = t
+            return t
+        end,
+        new = function(cls, o)
+            o = o or {}
+            setmetatable(o, { __index = cls })
+            if o.init then o:init() end
+            return o
+        end,
+    }
+    orig_ui.setDirty = function() end
     screen.getHeight = function() return 800 end
+
     local actions = {}
     for i = 1, 15 do
         actions[i] = { id = "act_" .. i, label = "Action " .. i }
     end
     local paged_plugin = setmetatable({
         getOrderedActions = function() return actions end,
+        getVisibleActions = function() return actions end,
         getActionById = function(_, id)
             for _, a in ipairs(actions) do
                 if a.id == id then return a end
             end
         end,
+        getActionOrderSetting = function()
+            local ids = {}
+            for i, a in ipairs(actions) do ids[i] = a.id end
+            return ids
+        end,
+        setActionOrderSetting = function(_, ids)
+            local by_id = {}
+            for _, a in ipairs(actions) do by_id[a.id] = a end
+            local next_actions = {}
+            for i, id in ipairs(ids) do next_actions[i] = by_id[id] end
+            actions = next_actions
+        end,
         getActionButtonLabel = function(_, a) return a.id end,
+        getActionIconSpec = function(_, a_id) return { text = a_id } end,
+        getButtonDisplay = function() return C.BUTTON_DISPLAY_ICONS end,
+        setButtonDisplay = function() end,
+        getIconSet = function() return C.ICON_SET_LINE end,
+        setIconSet = function() end,
+        getCustomIconsDirOverride = function() return nil end,
+        isShowExternalButtonsEnabled = function() return true end,
+        setShowExternalButtonsEnabled = function() end,
         isActionVisible = function() return true end,
         setActionVisible = function() end,
-        moveAction = function(_, id, delta)
-            for i, a in ipairs(actions) do
-                if a.id == id then
-                    local j = i + delta
-                    if j >= 1 and j <= #actions then
-                        actions[i], actions[j] = actions[j], actions[i]
-                    end
-                    return
-                end
-            end
-        end,
         genFontFamilyMenu = function() return {} end,
         getPopupBorderThickness = function() return 1 end,
         getPopupBorderColor = function() return 0 end,
     }, Plugin)
 
-    local function findChipText(target)
-        for _, c in ipairs(created_chips) do
-            if c.text == target then return c end
-        end
-    end
+    local editor = paged_plugin:showButtonSettingsMenu()
+    local total_pages = math.ceil(#actions / editor.per_page)
+    T.check(total_pages >= 2 and editor.buttons_page == 1, "Buttons tab paginates 15 actions at 800dp")
+    local swipe_pos = package.loaded["ui/geometry"]:new({ x = editor.ox + 20, y = editor.oy + 20 })
+    editor:onSwipe(nil, { pos = swipe_pos, direction = "west" })
+    T.check(editor.buttons_page == 2, "Buttons tab shows page 2 after swipe west")
+    local first_page2_id = actions[editor.per_page + 1].id
+    editor.move_visible_action(first_page2_id, -1)
+    editor:followAction(first_page2_id)
+    T.check(editor.buttons_page == 1, "moving first row of page 2 up follows it back to page 1")
+    editor:onSwipe(nil, { pos = swipe_pos, direction = "east" })
+    T.check(editor.buttons_page == 1, "swipe east is a no-op on page 1")
+    editor:onClose()
 
-    created_chips = {}
-    paged_plugin:showButtonSettingsMenu()
-    T.check(findChipText("1 / 2") ~= nil, "Buttons tab paginates 15 actions to page 1 / 2 at 800dp")
-    created_chips = {}
-    T.check(last_popup.on_swipe("west") == true, "swipe west advances Buttons tab page")
-    T.check(findChipText("2 / 2") ~= nil, "Buttons tab shows page 2 / 2 after swipe west")
-    local move_up_row9 = nil
-    for _, c in ipairs(created_chips) do
-        if c.text == "↑" then
-            move_up_row9 = c
-            break
-        end
-    end
-    T.check(move_up_row9 ~= nil, "first item on page 2 keeps move-up arrow")
-    created_chips = {}
-    move_up_row9.callback()
-    T.check(findChipText("1 / 2") ~= nil, "moving row 9 up follows it back to page 1 / 2")
-    T.check(last_popup.on_swipe("east") == false, "swipe east is a no-op on page 1")
-
+    package.loaded["ui/widget/container/inputcontainer"] = orig_ic
+    package.loaded["ui/font"] = orig_font
+    package.loaded["ui/widget/textwidget"] = orig_tw
+    package.loaded["ui/geometry"] = orig_geom
+    package.loaded["ui/gesturerange"] = orig_gr
+    package.loaded["ui/size"] = orig_size
+    package.loaded["device"].isTouchDevice = orig_is_touch
     screen.getHeight = orig_h
 end)
 

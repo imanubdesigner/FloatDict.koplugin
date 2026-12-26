@@ -1,0 +1,980 @@
+local Blitbuffer = require("ffi/blitbuffer")
+local Device = require("device")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local Size = require("ui/size")
+local T = require("ffi/util").template
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+
+local function requireLocal(name)
+	local loader = package.loaded["floatingdictionary._require"]
+	if loader then
+		return loader(name)
+	end
+	local key = "floatingdictionary." .. name
+	if package.loaded[key] == nil then
+		local root = (debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or ""
+		package.loaded[key] = assert(dofile(root .. name .. ".lua"))
+	end
+	return package.loaded[key]
+end
+
+local C = requireLocal("modules/constants")
+local L10n = requireLocal("l10n")
+local PickerUI = requireLocal("modules/picker_ui")
+local _ = L10n.gettext
+local Screen = Device.screen
+
+local S = PickerUI.S
+local safeGetFace = PickerUI.safeGetFace
+local paintFilledRect = PickerUI.paintFilledRect
+local paintRounded = PickerUI.paintRounded
+local paintFrame = PickerUI.paintFrame
+local paintCheckbox = PickerUI.paintCheckbox
+local paintRadio = PickerUI.paintRadio
+local flushSettings = PickerUI.flushSettings
+
+local function loadIconWidget()
+	local ok, mod = pcall(require, "ui/widget/iconwidget")
+	if ok and mod then
+		return mod
+	end
+	return nil
+end
+
+local function loadResolveIconFile()
+	local ok, bw = pcall(requireLocal, "modules/button_widgets")
+	if ok and bw and type(bw.resolveIconFile) == "function" then
+		return bw.resolveIconFile
+	end
+	return nil
+end
+
+-- Unified visual editor for popup card buttons and icon settings:
+--   - Inline segmented controls for Button display (Icons | Text | Mixed) and
+--     Icon set (Line | Duotone | Custom).
+--   - Live horizontal preview strip of currently visible buttons using real
+--     SVG IconWidgets (falling back to text badges when unavailable or in Text mode).
+--   - Paginated compact list with direct vector Shown checkbox, real icon,
+--     tap-to-open mini-inspector, and inline ↑/↓ reorder arrows.
+--   - Optional Font tab when opened from the dictionary card's gear button.
+-- Uses in-place rebuild() + region-scoped UIManager:setDirty to minimize e-ink flashes.
+local ButtonBarEditor = InputContainer:extend({
+	name = "floatingdictionary_button_bar_editor",
+	title = nil,
+	show_font_tab = false,
+	get_button_display = nil,
+	set_button_display = nil,
+	get_icon_set = nil,
+	set_icon_set = nil,
+	has_custom_folder = nil,
+	on_pick_custom_folder = nil,
+	get_ordered_actions = nil,
+	get_visible_actions = nil,
+	get_action_by_id = nil,
+	is_action_visible = nil,
+	is_action_shown_in_bar = nil,
+	set_action_visible = nil,
+	get_action_icon_spec = nil,
+	get_action_label = nil,
+	format_action_name = nil,
+	is_external_enabled = nil,
+	set_external_enabled = nil,
+	move_visible_action = nil,
+	on_open_inspector = nil,
+	get_font_items = nil,
+	on_font_selected = nil,
+	border_thickness = nil,
+	border_color = nil,
+	on_close = nil,
+})
+
+function ButtonBarEditor:init()
+	local sw, sh = Screen:getWidth(), Screen:getHeight()
+	self.dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh })
+
+	if Device.isTouchDevice and Device:isTouchDevice() then
+		self.ges_events = {
+			Tap = { GestureRange:new({ ges = "tap", range = self.dimen }) },
+			Swipe = { GestureRange:new({ ges = "swipe", range = self.dimen }) },
+		}
+	end
+	if Device.hasKeys and Device:hasKeys() and Device.input and Device.input.group and Device.input.group.Back then
+		self.key_events = {
+			Close = { { Device.input.group.Back } },
+		}
+	end
+
+	self.border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
+	self.border_color = self.border_color or Blitbuffer.COLOR_BLACK
+	self.title = self.title or (self.show_font_tab and _("Floating Dictionary settings") or _("Dictionary bar buttons"))
+
+	self.f_title = safeGetFace("tfont", 19, "cfont")
+	self.f_body = safeGetFace("cfont", 16, "smallinfofont")
+	self.f_small = safeGetFace("smallinfofont", 13, "cfont")
+	self.f_badge = safeGetFace("smallinfofont", 14, "cfont")
+
+	self._icon_widget_mod = loadIconWidget()
+	self._resolve_icon_file = loadResolveIconFile()
+	self._widgets = {}
+	self._hit_boxes = {}
+	self._draw_items = {}
+
+	self.current_tab = "buttons"
+	self.buttons_page = 1
+	self.font_page = 1
+	self.preview_offset = 0
+
+	self.W = math.min(math.floor(sw * 0.92), S(620))
+	self.pad = S(12)
+	self.inner_w = self.W - 2 * self.pad
+
+	self.header_h = S(40)
+	self.tab_h = self.show_font_tab and S(38) or 0
+	self.tab_gap = self.show_font_tab and S(8) or 0
+	self.seg_h = S(36)
+	self.preview_h = S(48)
+	self.row_h = math.max(S(44), S(48))
+	self.pager_h = S(44)
+	self.footer_h = S(46)
+
+	local max_h = math.floor(sh * 0.90)
+	local buttons_top_chrome = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8)
+	local fixed_chrome = 2 * self.pad + self.header_h + S(6) + self.tab_h + self.tab_gap + self.pager_h + S(6) + self.footer_h
+	local avail_rows_h = max_h - fixed_chrome - buttons_top_chrome
+	self.per_page = math.max(4, math.min(8, math.floor(avail_rows_h / self.row_h)))
+	self.list_h = self.per_page * self.row_h
+	self.H = fixed_chrome + buttons_top_chrome + self.list_h
+	self.ox = math.floor((sw - self.W) / 2)
+	self.oy = math.floor((sh - self.H) / 2)
+	self.card = {
+		dimen = Geom:new({ x = self.ox, y = self.oy, w = self.W, h = self.H }),
+	}
+
+	self:build()
+end
+
+function ButtonBarEditor:keep(widget)
+	self._widgets[#self._widgets + 1] = widget
+	return widget
+end
+
+function ButtonBarEditor:freeWidgets()
+	for _idx, w in ipairs(self._widgets) do
+		if w and w.free then
+			pcall(w.free, w)
+		end
+	end
+	self._widgets = {}
+end
+
+function ButtonBarEditor:textw(text, face, max_width, color)
+	return self:keep(TextWidget:new({
+		text = text,
+		face = face,
+		max_width = max_width,
+		fgcolor = color or Blitbuffer.COLOR_BLACK,
+		padding = 0,
+	}))
+end
+
+function ButtonBarEditor:makeIconWidget(spec, size, dim)
+	if not (self._icon_widget_mod and spec) then
+		return nil
+	end
+	local opts = {
+		width = size,
+		height = size,
+		alpha = true,
+		dim = dim and true or false,
+	}
+	if spec.icon_file then
+		local resolved = spec.icon_file
+		if self._resolve_icon_file then
+			local ok_r, path = pcall(self._resolve_icon_file, spec.icon_file)
+			if ok_r and path then
+				resolved = path
+			end
+		end
+		opts.file = resolved
+		opts.is_icon = true
+	elseif spec.icon then
+		opts.icon = spec.icon
+	else
+		return nil
+	end
+	local ok, w = pcall(self._icon_widget_mod.new, self._icon_widget_mod, opts)
+	if ok and w then
+		return self:keep(w)
+	end
+	return nil
+end
+
+function ButtonBarEditor:addHitBox(x, y, w, h, on_tap)
+	if on_tap then
+		self._hit_boxes[#self._hit_boxes + 1] = {
+			x = x,
+			y = y,
+			w = w,
+			h = h,
+			on_tap = on_tap,
+		}
+	end
+end
+
+function ButtonBarEditor:getOrdered()
+	return (self.get_ordered_actions and self.get_ordered_actions()) or {}
+end
+
+function ButtonBarEditor:getVisible()
+	return (self.get_visible_actions and self.get_visible_actions()) or {}
+end
+
+function ButtonBarEditor:isInBar(action)
+	if not action then
+		return false
+	end
+	if self.is_action_shown_in_bar then
+		return self.is_action_shown_in_bar(action) and true or false
+	end
+	return (self.is_action_visible and self.is_action_visible(action.id)) and true or false
+end
+
+function ButtonBarEditor:getFontList()
+	if not (self.show_font_tab and self.get_font_items) then
+		return {}
+	end
+	return self.get_font_items() or {}
+end
+
+function ButtonBarEditor:followAction(action_id)
+	local ordered = self:getOrdered()
+	for idx, action in ipairs(ordered) do
+		if action.id == action_id then
+			self.buttons_page = math.floor((idx - 1) / self.per_page) + 1
+			return
+		end
+	end
+end
+
+function ButtonBarEditor:getFontPageSize()
+	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
+	return math.max(self.per_page, math.floor(total_h / self.row_h))
+end
+
+function ButtonBarEditor:setPage(page)
+	if self.current_tab == "font" then
+		local rows_cap = self:getFontPageSize()
+		local total = math.max(1, math.ceil(#self:getFontList() / rows_cap))
+		local target = math.max(1, math.min(total, page))
+		if target ~= self.font_page then
+			self.font_page = target
+			self:rebuild()
+		end
+	else
+		local total = math.max(1, math.ceil(#self:getOrdered() / self.per_page))
+		local target = math.max(1, math.min(total, page))
+		if target ~= self.buttons_page then
+			self.buttons_page = target
+			self:rebuild()
+		end
+	end
+end
+
+function ButtonBarEditor:buildSegmented(y, h, options, disabled)
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local r = S(8)
+	local n = #options
+	if n == 0 then
+		return y
+	end
+	local cell_w = math.floor(self.inner_w / n)
+	local x0 = self.pad
+	local labels = {}
+
+	for i, opt in ipairs(options) do
+		local sx = x0 + (i - 1) * cell_w
+		local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+		local fg
+		if disabled then
+			fg = light_gray
+		elseif opt.selected then
+			fg = white
+		else
+			fg = black
+		end
+		labels[i] = self:textw(opt.text, self.f_small, sw - S(8), fg)
+		if not disabled and opt.on_tap then
+			self:addHitBox(sx, y, sw, h, opt.on_tap)
+		end
+	end
+
+	local seg_y = y
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		paintRounded(bb, ox + x0, oy + seg_y, self.inner_w, h, white, r)
+		for i, opt in ipairs(options) do
+			local sx = ox + x0 + (i - 1) * cell_w
+			local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+			if opt.selected and not disabled then
+				if i == 1 or i == n then
+					paintRounded(bb, sx, oy + seg_y, sw, h, black, r)
+					local half = math.floor(sw / 2)
+					if i == 1 and n > 1 then
+						paintFilledRect(bb, Blitbuffer.isColor8(black), sx + half, oy + seg_y, sw - half, h, black)
+					elseif i == n and n > 1 then
+						paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, half, h, black)
+					end
+				else
+					paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, sw, h, black)
+				end
+			end
+			if i > 1 then
+				paintFilledRect(bb, Blitbuffer.isColor8(disabled and light_gray or dark_gray), sx, oy + seg_y, thin, h, disabled and light_gray or dark_gray)
+			end
+			local tw = labels[i]
+			local tsz = tw:getSize()
+			tw:paintTo(bb, sx + math.floor((sw - tsz.w) / 2), oy + seg_y + math.floor((h - tsz.h) / 2))
+		end
+		paintFrame(bb, ox + x0, oy + seg_y, self.inner_w, h, thin, disabled and light_gray or black, r)
+	end
+
+	return y + h
+end
+
+function ButtonBarEditor:buildPreviewStrip(y)
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local strip_y = y
+	local strip_h = self.preview_h
+	local strip_x = self.pad
+	local strip_w = self.inner_w
+	local visible = self:getVisible()
+	local r = S(8)
+
+	if #visible == 0 then
+		local empty_tw = self:textw(_("No buttons shown"), self.f_small, strip_w - S(16), dark_gray)
+		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+			paintRounded(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, white, r)
+			paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
+			local esz = empty_tw:getSize()
+			empty_tw:paintTo(bb, ox + strip_x + math.floor((strip_w - esz.w) / 2), oy + strip_y + math.floor((strip_h - esz.h) / 2))
+		end
+		return y + strip_h
+	end
+
+	local arrow_w = S(34)
+	local slot_min_w = S(50)
+	local max_slots_no_scroll = math.max(1, math.floor(strip_w / slot_min_w))
+	local needs_scroll = #visible > max_slots_no_scroll
+	local inner_strip_x = needs_scroll and (strip_x + arrow_w) or strip_x
+	local inner_strip_w = needs_scroll and (strip_w - 2 * arrow_w) or strip_w
+	local max_slots = math.max(1, math.floor(inner_strip_w / slot_min_w))
+	local shown_count = math.min(#visible, max_slots)
+	local max_offset = math.max(0, #visible - shown_count)
+	self.preview_offset = math.max(0, math.min(max_offset, self.preview_offset or 0))
+	local slot_w = math.floor(inner_strip_w / shown_count)
+	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(24), S(24))
+
+	local slots = {}
+	for i = 1, shown_count do
+		local action = visible[self.preview_offset + i]
+		local action_id = action.id
+		local sx = inner_strip_x + (i - 1) * slot_w
+		local sw = (i == shown_count) and (inner_strip_w - (shown_count - 1) * slot_w) or slot_w
+		local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
+		local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, false) or nil
+		local text_w = nil
+		if not icon_w then
+			local lbl = (spec and spec.text) or (self.get_action_label and self.get_action_label(action)) or "?"
+			text_w = self:textw(lbl, self.f_badge, sw - S(6), black)
+		end
+		slots[i] = { x = sx, w = sw, icon_w = icon_w, text_w = text_w }
+		if self.on_open_inspector then
+			self:addHitBox(sx, strip_y, sw, strip_h, function()
+				self.on_open_inspector(action_id, self)
+			end)
+		end
+	end
+
+	local prev_tw, next_tw
+	if needs_scroll then
+		local can_prev = self.preview_offset > 0
+		local can_next = self.preview_offset < max_offset
+		prev_tw = self:textw("‹", self.f_title, arrow_w, can_prev and black or light_gray)
+		next_tw = self:textw("›", self.f_title, arrow_w, can_next and black or light_gray)
+		if can_prev then
+			self:addHitBox(strip_x, strip_y, arrow_w, strip_h, function()
+				self.preview_offset = math.max(0, self.preview_offset - 1)
+				self:rebuild()
+			end)
+		end
+		if can_next then
+			self:addHitBox(strip_x + strip_w - arrow_w, strip_y, arrow_w, strip_h, function()
+				self.preview_offset = math.min(max_offset, self.preview_offset + 1)
+				self:rebuild()
+			end)
+		end
+	end
+
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		paintRounded(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, white, r)
+		if needs_scroll then
+			local psz = prev_tw:getSize()
+			prev_tw:paintTo(bb, ox + strip_x + math.floor((arrow_w - psz.w) / 2), oy + strip_y + math.floor((strip_h - psz.h) / 2))
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + inner_strip_x, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
+			local rx = ox + strip_x + strip_w - arrow_w
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), rx, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
+			local nsz = next_tw:getSize()
+			next_tw:paintTo(bb, rx + math.floor((arrow_w - nsz.w) / 2), oy + strip_y + math.floor((strip_h - nsz.h) / 2))
+		end
+		for i, slot in ipairs(slots) do
+			if i > 1 then
+				paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + slot.x, oy + strip_y + S(8), thin, strip_h - S(16), light_gray)
+			end
+			if slot.icon_w then
+				slot.icon_w:paintTo(bb, ox + slot.x + math.floor((slot.w - icon_sz) / 2), oy + strip_y + math.floor((strip_h - icon_sz) / 2))
+			elseif slot.text_w then
+				local tsz = slot.text_w:getSize()
+				slot.text_w:paintTo(bb, ox + slot.x + math.floor((slot.w - tsz.w) / 2), oy + strip_y + math.floor((strip_h - tsz.h) / 2))
+			end
+		end
+		paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
+	end
+
+	return y + strip_h
+end
+
+function ButtonBarEditor:buildButtonsBody(y)
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local disabled_arrow = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_GRAY_9 or dark_gray
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+
+	-- Segmented 1: Button display (Icons | Text | Mixed)
+	local cur_display = self.get_button_display and self.get_button_display() or C.BUTTON_DISPLAY_ICONS
+	y = self:buildSegmented(y, self.seg_h, {
+		{
+			text = _("Icons"),
+			selected = cur_display == C.BUTTON_DISPLAY_ICONS,
+			on_tap = function()
+				if cur_display ~= C.BUTTON_DISPLAY_ICONS and self.set_button_display then
+					self.set_button_display(C.BUTTON_DISPLAY_ICONS)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Text"),
+			selected = cur_display == C.BUTTON_DISPLAY_TEXT,
+			on_tap = function()
+				if cur_display ~= C.BUTTON_DISPLAY_TEXT and self.set_button_display then
+					self.set_button_display(C.BUTTON_DISPLAY_TEXT)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Mixed"),
+			selected = cur_display == C.BUTTON_DISPLAY_MIXED,
+			on_tap = function()
+				if cur_display ~= C.BUTTON_DISPLAY_MIXED and self.set_button_display then
+					self.set_button_display(C.BUTTON_DISPLAY_MIXED)
+					self:rebuild()
+				end
+			end,
+		},
+	}, false) + S(6)
+
+	-- Segmented 2: Icon set (Line | Duotone | Custom)
+	local cur_set = self.get_icon_set and self.get_icon_set() or C.ICON_SET_LINE
+	local set_disabled = (cur_display == C.BUTTON_DISPLAY_TEXT)
+	y = self:buildSegmented(y, self.seg_h, {
+		{
+			text = _("Line"),
+			selected = cur_set == C.ICON_SET_LINE,
+			on_tap = function()
+				if cur_set ~= C.ICON_SET_LINE and self.set_icon_set then
+					self.set_icon_set(C.ICON_SET_LINE)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Duotone"),
+			selected = cur_set == C.ICON_SET_DUOTONE,
+			on_tap = function()
+				if cur_set ~= C.ICON_SET_DUOTONE and self.set_icon_set then
+					self.set_icon_set(C.ICON_SET_DUOTONE)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Custom"),
+			selected = cur_set == C.ICON_SET_CUSTOM,
+			on_tap = function()
+				local has_folder = self.has_custom_folder and self.has_custom_folder()
+				if not has_folder and self.on_pick_custom_folder then
+					self.on_pick_custom_folder(self)
+				elseif cur_set ~= C.ICON_SET_CUSTOM and self.set_icon_set then
+					self.set_icon_set(C.ICON_SET_CUSTOM)
+					self:rebuild()
+				end
+			end,
+		},
+	}, set_disabled) + S(8)
+
+	-- Live horizontal bar preview
+	y = self:buildPreviewStrip(y) + S(8)
+
+	-- Paginated compact list
+	local ordered = self:getOrdered()
+	local visible = self:getVisible()
+	local visible_pos_by_id = {}
+	for i, a in ipairs(visible) do
+		visible_pos_by_id[a.id] = i
+	end
+	local visible_total = #visible
+	local total_pages = math.max(1, math.ceil(#ordered / self.per_page))
+	self.buttons_page = math.max(1, math.min(total_pages, self.buttons_page))
+
+	local list_top = y
+	local start_idx = (self.buttons_page - 1) * self.per_page + 1
+	local end_idx = math.min(#ordered, start_idx + self.per_page - 1)
+
+	local check_col_w = S(44)
+	local check_sz = S(20)
+	local gutter = S(4)
+	local icon_col_w = S(36)
+	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(22), S(22))
+	local arrow_w = S(44)
+	local chevron_w = S(18)
+	local ext_enabled = self.is_external_enabled and self.is_external_enabled()
+
+	for idx = start_idx, end_idx do
+		local action = ordered[idx]
+		local action_id = action.id
+		local row_y = list_top + (idx - start_idx) * self.row_h
+		local is_checked = self.is_action_visible and self.is_action_visible(action_id) or false
+		local in_bar = self:isInBar(action)
+		local vis_pos = visible_pos_by_id[action_id]
+		local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
+		local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
+		local badge_tw = nil
+		if not icon_w then
+			local lbl = (spec and spec.text) or (self.get_action_label and self.get_action_label(action)) or "?"
+			badge_tw = self:textw(lbl, self.f_small, icon_col_w - S(8), in_bar and black or dark_gray)
+		end
+
+		local name_str = self.format_action_name and self.format_action_name(action) or (action.label or action_id)
+		if action.kind == "external_button" and not ext_enabled then
+			name_str = name_str .. " " .. _("(plugins off)")
+		end
+		if in_bar and vis_pos then
+			name_str = T("%1. %2", vis_pos, name_str)
+		end
+
+		local tap_x = self.pad + check_col_w + gutter
+		local right_controls_w = in_bar and (2 * arrow_w + gutter) or 0
+		local name_x = tap_x + icon_col_w
+		local name_w = math.max(S(40), self.inner_w - check_col_w - gutter - icon_col_w - chevron_w - right_controls_w - S(2))
+		local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
+		local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, dark_gray) or nil
+
+		-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter)
+		self:addHitBox(self.pad, row_y, check_col_w, self.row_h, function()
+			if self.set_action_visible then
+				self.set_action_visible(action_id, not is_checked)
+			end
+			self:followAction(action_id)
+			self:rebuild()
+		end)
+
+		-- Entire center zone (icon + name + chevron) opens mini-inspector
+		if self.on_open_inspector then
+			local tap_w = icon_col_w + name_w + chevron_w + S(2)
+			self:addHitBox(tap_x, row_y, tap_w, self.row_h, function()
+				self.on_open_inspector(action_id, self)
+			end)
+		end
+
+		local up_tw, down_tw
+		local can_up = in_bar and vis_pos and vis_pos > 1
+		local can_down = in_bar and vis_pos and vis_pos < visible_total
+		local up_x = self.pad + self.inner_w - 2 * arrow_w
+		local down_x = self.pad + self.inner_w - arrow_w
+		if in_bar then
+			up_tw = self:textw("↑", self.f_body, arrow_w, can_up and black or disabled_arrow)
+			down_tw = self:textw("↓", self.f_body, arrow_w, can_down and black or disabled_arrow)
+			if can_up then
+				self:addHitBox(up_x, row_y, arrow_w, self.row_h, function()
+					if self.move_visible_action then
+						self.move_visible_action(action_id, -1)
+					end
+					self:followAction(action_id)
+					self:rebuild()
+				end)
+			end
+			if can_down then
+				self:addHitBox(down_x, row_y, arrow_w, self.row_h, function()
+					if self.move_visible_action then
+						self.move_visible_action(action_id, 1)
+					end
+					self:followAction(action_id)
+					self:rebuild()
+				end)
+			end
+		end
+
+		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+			local ry = oy + row_y
+			paintCheckbox(
+				bb,
+				ox + self.pad + math.floor((check_col_w - check_sz) / 2),
+				ry + math.floor((self.row_h - check_sz) / 2),
+				check_sz,
+				is_checked,
+				black,
+				white,
+				dark_gray
+			)
+
+			local ix = ox + tap_x
+			if icon_w then
+				icon_w:paintTo(bb, ix + math.floor((icon_col_w - icon_sz) / 2), ry + math.floor((self.row_h - icon_sz) / 2))
+			elseif badge_tw then
+				local bsz = badge_tw:getSize()
+				local bw = math.min(icon_col_w - S(4), bsz.w + S(8))
+				local bh = S(24)
+				local bx = ix + math.floor((icon_col_w - bw) / 2)
+				local by = ry + math.floor((self.row_h - bh) / 2)
+				paintFrame(bb, bx, by, bw, bh, thin, in_bar and dark_gray or light_gray, S(4))
+				badge_tw:paintTo(bb, bx + math.floor((bw - bsz.w) / 2), by + math.floor((bh - bsz.h) / 2))
+			end
+
+			local nsz = name_tw:getSize()
+			name_tw:paintTo(bb, ox + name_x, ry + math.floor((self.row_h - nsz.h) / 2))
+
+			if chev_tw then
+				local csz = chev_tw:getSize()
+				chev_tw:paintTo(bb, ox + name_x + name_w + S(2), ry + math.floor((self.row_h - csz.h) / 2))
+			end
+
+			if in_bar then
+				local usz = up_tw:getSize()
+				local dsz = down_tw:getSize()
+				up_tw:paintTo(bb, ox + up_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((self.row_h - usz.h) / 2))
+				down_tw:paintTo(bb, ox + down_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((self.row_h - dsz.h) / 2))
+			end
+
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + self.row_h - 1, self.inner_w, 1, light_gray)
+		end
+	end
+
+	y = list_top + self.list_h
+	y = self:buildPager(y, self.buttons_page, total_pages)
+	return y
+end
+
+function ButtonBarEditor:buildFontBody(y)
+	local black = Blitbuffer.COLOR_BLACK
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local font_items = self:getFontList()
+	local rows_cap = self:getFontPageSize()
+	local pages_for_font = math.max(1, math.ceil(#font_items / rows_cap))
+	self.font_page = math.max(1, math.min(pages_for_font, self.font_page))
+
+	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
+	local list_top = y
+	local row_h = self.row_h
+	local start_idx = (self.font_page - 1) * rows_cap + 1
+	local end_idx = math.min(#font_items, start_idx + rows_cap - 1)
+	local radio_sz = S(18)
+	local radio_col_w = S(36)
+
+	for idx = start_idx, end_idx do
+		local item = font_items[idx]
+		local row_y = list_top + (idx - start_idx) * row_h
+		local label = item.text_func and item.text_func() or item.text or ""
+		local checked = item.checked_func and item.checked_func() and true or false
+		local label_tw = self:textw(label, self.f_body, self.inner_w - radio_col_w - S(6), black)
+
+		self:addHitBox(self.pad, row_y, self.inner_w, row_h, function()
+			if item.callback then
+				item.callback()
+			end
+			if self.on_font_selected then
+				self.on_font_selected(item, self)
+			end
+			self:rebuild()
+		end)
+
+		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+			local ry = oy + row_y
+			paintRadio(
+				bb,
+				ox + self.pad + math.floor((radio_col_w - radio_sz) / 2),
+				ry + math.floor((row_h - radio_sz) / 2),
+				radio_sz,
+				checked,
+				black,
+				dark_gray
+			)
+			local lsz = label_tw:getSize()
+			label_tw:paintTo(bb, ox + self.pad + radio_col_w, ry + math.floor((row_h - lsz.h) / 2))
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + row_h - 1, self.inner_w, 1, light_gray)
+		end
+	end
+
+	y = list_top + total_h
+	y = self:buildPager(y, self.font_page, pages_for_font)
+	return y
+end
+
+function ButtonBarEditor:buildPager(y, page, total_pages)
+	local black = Blitbuffer.COLOR_BLACK
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	if total_pages <= 1 then
+		return y + self.pager_h
+	end
+	local py = y + S(2)
+	local btn_w = S(56)
+	local btn_h = self.pager_h - S(4)
+	local can_prev = page > 1
+	local can_next = page < total_pages
+	local prev_tw = self:textw("‹", self.f_title, btn_w, can_prev and black or light_gray)
+	local next_tw = self:textw("›", self.f_title, btn_w, can_next and black or light_gray)
+	local page_tw = self:textw(string.format("%d / %d", page, total_pages), self.f_small, self.inner_w - 2 * btn_w, dark_gray)
+	local prev_x = self.pad
+	local next_x = self.pad + self.inner_w - btn_w
+
+	if can_prev then
+		self:addHitBox(prev_x, py, btn_w, btn_h, function() self:setPage(page - 1) end)
+	end
+	if can_next then
+		self:addHitBox(next_x, py, btn_w, btn_h, function() self:setPage(page + 1) end)
+	end
+
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		local psz = prev_tw:getSize()
+		local nsz = next_tw:getSize()
+		local csz = page_tw:getSize()
+		paintFrame(bb, ox + prev_x, oy + py, btn_w, btn_h, thin, can_prev and black or light_gray, S(6))
+		prev_tw:paintTo(bb, ox + prev_x + math.floor((btn_w - psz.w) / 2), oy + py + math.floor((btn_h - psz.h) / 2))
+		page_tw:paintTo(bb, ox + self.pad + math.floor((self.inner_w - csz.w) / 2), oy + py + math.floor((btn_h - csz.h) / 2))
+		paintFrame(bb, ox + next_x, oy + py, btn_w, btn_h, thin, can_next and black or light_gray, S(6))
+		next_tw:paintTo(bb, ox + next_x + math.floor((btn_w - nsz.w) / 2), oy + py + math.floor((btn_h - nsz.h) / 2))
+	end
+
+	return y + self.pager_h
+end
+
+function ButtonBarEditor:build()
+	self:freeWidgets()
+	self._hit_boxes = {}
+	self._draw_items = {}
+
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+
+	local y = self.pad
+
+	-- Header
+	local close_w = S(44)
+	local header_y = y
+	local title_tw = self:textw(self.title, self.f_title, self.inner_w - close_w - S(6), black)
+	local close_tw = self:textw("✕", self.f_body, close_w, black)
+	local header_line_y = header_y + self.header_h - 1
+	self:addHitBox(self.pad + self.inner_w - close_w, header_y, close_w, self.header_h, function()
+		self:onClose()
+	end)
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		local tsz = title_tw:getSize()
+		local csz = close_tw:getSize()
+		title_tw:paintTo(bb, ox + self.pad, oy + header_y + math.floor((self.header_h - tsz.h) / 2))
+		close_tw:paintTo(bb, ox + self.pad + self.inner_w - close_w + math.floor((close_w - csz.w) / 2), oy + header_y + math.floor((self.header_h - csz.h) / 2))
+		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, oy + header_line_y, self.inner_w, 1, light_gray)
+	end
+	y = header_y + self.header_h + S(6)
+
+	-- Optional Buttons | Font tab bar (card gear button entry point)
+	if self.show_font_tab then
+		y = self:buildSegmented(y, self.tab_h, {
+			{
+				text = _("Buttons"),
+				selected = self.current_tab == "buttons",
+				on_tap = function()
+					if self.current_tab ~= "buttons" then
+						self.current_tab = "buttons"
+						self:rebuild()
+					end
+				end,
+			},
+			{
+				text = _("Font"),
+				selected = self.current_tab == "font",
+				on_tap = function()
+					if self.current_tab ~= "font" then
+						self.current_tab = "font"
+						self.font_page = 1
+						self:rebuild()
+					end
+				end,
+			},
+		}, false) + self.tab_gap
+	end
+
+	-- Active tab body
+	if self.current_tab == "font" and self.show_font_tab then
+		y = self:buildFontBody(y)
+	else
+		y = self:buildButtonsBody(y)
+	end
+
+	-- Footer: [Other plugins checkbox] on left, [Done] primary button on right
+	local fy = y + S(6)
+	local fh = self.footer_h
+	local done_w = math.max(S(110), math.floor(self.inner_w * 0.34))
+	local done_x = self.pad + self.inner_w - done_w
+	local done_tw = self:textw(_("Done"), self.f_body, done_w - S(12), white)
+	self:addHitBox(done_x, fy, done_w, fh, function()
+		self:onClose()
+	end)
+
+	local ext_toggle_tw, ext_enabled, ext_sz, ext_x, ext_w
+	if self.current_tab == "buttons" and self.set_external_enabled then
+		ext_enabled = self.is_external_enabled and self.is_external_enabled() or false
+		ext_sz = S(18)
+		ext_x = self.pad
+		ext_w = done_x - self.pad - S(10)
+		ext_toggle_tw = self:textw(_("Other plugins"), self.f_small, ext_w - ext_sz - S(10), black)
+		self:addHitBox(ext_x, fy, ext_w, fh, function()
+			self.set_external_enabled(not ext_enabled)
+			self:rebuild()
+		end)
+	end
+
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		if ext_toggle_tw then
+			paintCheckbox(bb, ox + ext_x, oy + fy + math.floor((fh - ext_sz) / 2), ext_sz, ext_enabled, black, white, dark_gray)
+			local esz = ext_toggle_tw:getSize()
+			ext_toggle_tw:paintTo(bb, ox + ext_x + ext_sz + S(8), oy + fy + math.floor((fh - esz.h) / 2))
+		end
+		paintRounded(bb, ox + done_x, oy + fy, done_w, fh, black, S(8))
+		local dsz = done_tw:getSize()
+		done_tw:paintTo(bb, ox + done_x + math.floor((done_w - dsz.w) / 2), oy + fy + math.floor((fh - dsz.h) / 2))
+		-- Unused border token keeps frame symmetry if theme requires it
+		paintFrame(bb, ox + done_x, oy + fy, done_w, fh, thin, black, S(8))
+	end
+end
+
+function ButtonBarEditor:rebuild()
+	self:build()
+	UIManager:setDirty(self, function()
+		return "ui", self.card.dimen, true
+	end)
+end
+
+function ButtonBarEditor:paintTo(bb, x, y)
+	local ox = (x or 0) + self.ox
+	local oy = (y or 0) + self.oy
+	paintRounded(bb, ox, oy, self.W, self.H, Blitbuffer.COLOR_WHITE, C.CARD_RADIUS)
+	for _idx, draw_fn in ipairs(self._draw_items) do
+		draw_fn(bb, ox, oy)
+	end
+	paintFrame(bb, ox, oy, self.W, self.H, self.border_thickness, self.border_color, C.CARD_RADIUS)
+end
+
+function ButtonBarEditor:hitTest(ges)
+	local pos = ges and ges.pos
+	if not pos then
+		return nil, false
+	end
+	if self.card and self.card.dimen and pos:notIntersectWith(self.card.dimen) then
+		return nil, false
+	end
+	local lx = pos.x - self.ox
+	local ly = pos.y - self.oy
+	for idx = #self._hit_boxes, 1, -1 do
+		local b = self._hit_boxes[idx]
+		if lx >= b.x and lx < b.x + b.w and ly >= b.y and ly < b.y + b.h then
+			return b, true
+		end
+	end
+	return nil, true
+end
+
+function ButtonBarEditor:onTap(_arg, ges)
+	local box, inside = self:hitTest(ges)
+	if not inside then
+		return self:onClose()
+	end
+	if box and box.on_tap then
+		box.on_tap()
+	end
+	return true
+end
+
+function ButtonBarEditor:onSwipe(_arg, ges)
+	local inside = select(2, self:hitTest(ges))
+	if not inside then
+		return true
+	end
+	local dir = ges and ges.direction
+	if dir == "west" then
+		self:setPage((self.current_tab == "font" and self.font_page or self.buttons_page) + 1)
+	elseif dir == "east" then
+		self:setPage((self.current_tab == "font" and self.font_page or self.buttons_page) - 1)
+	end
+	return true
+end
+
+function ButtonBarEditor:onShow()
+	UIManager:setDirty(self, function()
+		return "ui", self.card.dimen
+	end)
+end
+
+function ButtonBarEditor:onClose()
+	self:close()
+	return true
+end
+
+function ButtonBarEditor:close()
+	if self._closed then
+		return
+	end
+	self._closed = true
+	flushSettings()
+	UIManager:close(self)
+	if self.on_close then
+		self.on_close()
+	end
+end
+
+function ButtonBarEditor:onCloseWidget()
+	self._closed = true
+	self:freeWidgets()
+	UIManager:setDirty(self, function()
+		return "partial", self.card.dimen
+	end)
+end
+
+return ButtonBarEditor

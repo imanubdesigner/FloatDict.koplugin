@@ -1074,3 +1074,21 @@ msgstr "Thickness"
 
 msgid "Use style"
 msgstr "Use style"
+
+msgid "Custom"
+msgstr "Custom"
+
+msgid "Done"
+msgstr "Done"
+
+msgid "Duotone"
+msgstr "Duotone"
+
+msgid "Line"
+msgstr "Line"
+
+msgid "Move %1 to position"
+msgstr "Move %1 to position"
+
+msgid "No buttons shown"
+msgstr "No buttons shown"

@@ -1074,3 +1074,21 @@ msgstr "Spessore"
 
 msgid "Use style"
 msgstr "Usa stile"
+
+msgid "Custom"
+msgstr "Person."
+
+msgid "Done"
+msgstr "Fatto"
+
+msgid "Duotone"
+msgstr "Duotono"
+
+msgid "Line"
+msgstr "Linea"
+
+msgid "Move %1 to position"
+msgstr "Sposta %1 alla posizione"
+
+msgid "No buttons shown"
+msgstr "Nessun pulsante visibile"

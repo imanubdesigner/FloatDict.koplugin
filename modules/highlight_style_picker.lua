@@ -1,6 +1,5 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
-local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
@@ -25,20 +24,15 @@ end
 
 local C = requireLocal("modules/constants")
 local L10n = requireLocal("l10n")
+local PickerUI = requireLocal("modules/picker_ui")
 local _ = L10n.gettext
 local Screen = Device.screen
 
-local function S(v)
-	return Screen:scaleBySize(v)
-end
-
-local function safeGetFace(name, size, fallback)
-	local face = Font:getFace(name, size)
-	if face then
-		return face
-	end
-	return Font:getFace(fallback or "cfont", size)
-end
+local S = PickerUI.S
+local safeGetFace = PickerUI.safeGetFace
+local paintFilledRect = PickerUI.paintFilledRect
+local paintRounded = PickerUI.paintRounded
+local paintFrame = PickerUI.paintFrame
 
 local COLS = 3
 local THICKNESS_STEP = 1
@@ -47,48 +41,6 @@ local DARKNESS_STEP = 0.1
 local function roundDarkness(value, min_v, max_v)
 	local clamped = math.max(min_v, math.min(max_v, value))
 	return math.floor(clamped * 10 + 0.5) / 10
-end
-
-local function paintFilledRect(bb, is_color8, x, y, w, h, color)
-	if w <= 0 or h <= 0 or not color then
-		return
-	end
-	if is_color8 then
-		bb:paintRect(x, y, w, h, color)
-	else
-		bb:paintRectRGB32(x, y, w, h, color)
-	end
-end
-
-local function paintRounded(bb, x, y, w, h, color, radius)
-	if w <= 0 or h <= 0 or not color then
-		return
-	end
-	local is_color8 = Blitbuffer.isColor8(color)
-	local r = math.min(radius or 0, math.floor(w / 2), math.floor(h / 2))
-	if r > 0 and is_color8 and bb.paintRoundedRect then
-		bb:paintRoundedRect(x, y, w, h, color, r)
-	elseif r > 0 and not is_color8 and bb.paintRoundedRectRGB32 then
-		bb:paintRoundedRectRGB32(x, y, w, h, color, r)
-	else
-		paintFilledRect(bb, is_color8, x, y, w, h, color)
-	end
-end
-
-local function paintFrame(bb, x, y, w, h, bw, color, radius)
-	if bw <= 0 or w <= 0 or h <= 0 or not color then
-		return
-	end
-	local r = math.min(radius or 0, math.floor(w / 2), math.floor(h / 2))
-	if bb.paintBorder then
-		bb:paintBorder(x, y, w, h, bw, color, r)
-	else
-		local is_color8 = Blitbuffer.isColor8(color)
-		paintFilledRect(bb, is_color8, x, y, w, bw, color)
-		paintFilledRect(bb, is_color8, x, y + h - bw, w, bw, color)
-		paintFilledRect(bb, is_color8, x, y, bw, h, color)
-		paintFilledRect(bb, is_color8, x + w - bw, y, bw, h, color)
-	end
 end
 
 -- Visual grid picker + inline Thickness/Darkness inspector for highlight styles.

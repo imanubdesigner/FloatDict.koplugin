@@ -1,0 +1,452 @@
+--[[--
+Tests for modules/picker_ui.lua and modules/button_bar_editor.lua:
+  - PickerUI safeGetFace fallback + strict LuaJIT FFI Color8/RGB32 guards
+  - Buttons & Icons row 3 opens ButtonBarEditor directly
+  - Inline segmented Button display (Icons | Text | Mixed) and Icon set
+    (Line | Duotone | Custom) with Text-mode disable & custom folder trigger
+  - Live bar preview renders real IconWidgets (via resolveIconFile), scrolls
+    with overflow arrows, and shows "No buttons shown" when empty
+  - Direct Shown checkbox toggle, inline ↑/↓ reorder skipping Hidden slots,
+    page following across boundaries, and in-place setDirty rebuild
+  - Mini-inspector ButtonDialog (Shown, Use icon, Icon, Reset icon, Text label,
+    Move to position... via SpinWidget)
+  - Shared Font tab via showButtonSettingsMenu(), live callback, cleanup,
+    and single flush on close
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+local ffi = require("ffi")
+local StrictColor8 = ffi.metatype("struct { uint8_t color8; }", {
+    __eq = function(a, b)
+        return a.color8 == b.color8
+    end,
+})
+local StrictColorRGB32 = ffi.metatype("struct { uint8_t r, g, b, a; }", {
+    __eq = function(a, b)
+        return a.r == b.r and a.g == b.g and a.b == b.b and a.a == b.a
+    end,
+})
+
+local bb_mod = package.loaded["ffi/blitbuffer"] or require("ffi/blitbuffer")
+bb_mod.COLOR_WHITE = StrictColor8(255)
+bb_mod.COLOR_GRAY_E = StrictColor8(238)
+bb_mod.COLOR_LIGHT_GRAY = StrictColor8(204)
+bb_mod.COLOR_GRAY_9 = StrictColor8(153)
+bb_mod.COLOR_GRAY_4 = StrictColor8(68)
+bb_mod.COLOR_DARK_GRAY = StrictColor8(102)
+bb_mod.COLOR_GRAY = StrictColor8(128)
+bb_mod.COLOR_BLACK = StrictColor8(0)
+bb_mod.isColor8 = function(c) return ffi.istype(StrictColor8, c) end
+bb_mod.Color8 = function(v) return StrictColor8(v) end
+bb_mod.ColorRGB32 = function(r, g, b, a) return StrictColorRGB32(r, g, b, a) end
+
+package.loaded["ffi/util"] = {
+    template = function(fmt, ...)
+        local args = { ... }
+        return (fmt:gsub("%%(%d+)", function(n)
+            return tostring(args[tonumber(n)] or "")
+        end))
+    end,
+    realpath = function(p) return p end,
+}
+
+package.loaded["ui/widget/container/inputcontainer"] = {
+    extend = function(base, t)
+        t = t or {}
+        setmetatable(t, { __index = base })
+        t.__index = t
+        return t
+    end,
+    new = function(cls, o)
+        o = o or {}
+        setmetatable(o, { __index = cls })
+        if o.init then o:init() end
+        return o
+    end,
+}
+
+local Geom = {}
+function Geom:new(o)
+    o = o or {}
+    o.x = o.x or 0
+    o.y = o.y or 0
+    o.w = o.w or 0
+    o.h = o.h or 0
+    setmetatable(o, { __index = self })
+    return o
+end
+function Geom:notIntersectWith(other)
+    return self.x < other.x or self.x >= other.x + other.w
+        or self.y < other.y or self.y >= other.y + other.h
+end
+package.loaded["ui/geometry"] = Geom
+package.loaded["ui/gesturerange"] = { new = function(_, o) return o end }
+package.loaded["ui/widget/horizontalgroup"] = { new = function(_, o) return o end }
+package.loaded["ui/widget/verticalgroup"] = { new = function(_, o) return o end }
+package.loaded["ui/widget/linewidget"] = { new = function(_, o) return o end }
+package.loaded["ui/widget/inputdialog"] = { new = function(_, o) o.onShowKeyboard = function() end; return o end }
+
+local Size = require("ui/size")
+Size.border = { thin = 1 }
+Size.line = { thin = 1, medium = 2, thick = 3 }
+Size.padding = { button = 4, default = 8 }
+
+local missing_font = false
+package.loaded["ui/font"] = {
+    getFace = function(_, name, size)
+        if name == "Noto Sans" then
+            error("invalid font name passed to Font:getFace")
+        end
+        if missing_font and name == "tfont" then
+            return nil
+        end
+        return { name = name, size = size }
+    end,
+}
+
+local freed_text = 0
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, o)
+        o.getSize = function() return { w = math.max(10, #(o.text or "") * 6), h = 16 } end
+        o.paintTo = function(self, bb, x, y)
+            if bb and bb.texts then
+                table.insert(bb.texts, { text = self.text, x = x, y = y })
+            end
+        end
+        o.free = function(self)
+            if not self._freed then
+                self._freed = true
+                freed_text = freed_text + 1
+            end
+        end
+        return o
+    end,
+}
+
+local created_icons = {}
+local freed_icons = 0
+local fail_icon_file = nil
+package.loaded["ui/widget/iconwidget"] = {
+    new = function(_, o)
+        if fail_icon_file and o.file == fail_icon_file then
+            error("corrupt svg")
+        end
+        table.insert(created_icons, o)
+        o.paintTo = function(_, bb, x, y)
+            if bb and bb.icons then
+                table.insert(bb.icons, { file = o.file, dim = o.dim, x = x, y = y })
+            end
+        end
+        o.free = function(self)
+            if not self._freed then
+                self._freed = true
+                freed_icons = freed_icons + 1
+            end
+        end
+        return o
+    end,
+}
+
+local resolved_paths = {}
+package.loaded["floatingdictionary.modules/button_widgets"] = {
+    PreviewButton = { new = function(_, o) return o end },
+    resolveIconFile = function(path)
+        table.insert(resolved_paths, path)
+        return path .. ".resolved"
+    end,
+}
+package.loaded["floatingdictionary.modules/overlay_widgets"] = {
+    FloatingDictionaryButtonSettingsPopup = { new = function(_, o) return o end },
+}
+
+local shown_widgets = {}
+local closed_widgets = {}
+local dirty_calls = {}
+package.loaded["ui/uimanager"] = {
+    show = function(_, w) table.insert(shown_widgets, w) end,
+    close = function(_, w)
+        table.insert(closed_widgets, w)
+        if w and w.onCloseWidget then w:onCloseWidget() end
+    end,
+    setDirty = function(_, w, mode) table.insert(dirty_calls, { widget = w, mode = mode }) end,
+}
+
+package.loaded["ui/widget/buttondialog"] = { new = function(_, o) return o end }
+package.loaded["ui/widget/spinwidget"] = {
+    new = function(_, o)
+        o._is_spin = true
+        return o
+    end,
+}
+package.loaded["libs/libkoreader-lfs"] = {
+    attributes = function(p, field)
+        if p == "/custom/my-icons" then
+            if field == "mode" then return "directory" end
+            return { mode = "directory" }
+        end
+        return nil
+    end,
+}
+
+local device = require("device")
+device.isTouchDevice = function() return true end
+device.hasKeys = function() return true end
+device.input = { group = { Back = "Back" } }
+
+local store = {}
+local flush_calls = 0
+G_reader_settings = {
+    readSetting = function(_, k) return store[k] end,
+    saveSetting = function(_, k, v) store[k] = v end,
+    delSetting = function(_, k) store[k] = nil end,
+    nilOrTrue = function(_, k) return store[k] ~= false end,
+    isTrue = function(_, k) return store[k] == true end,
+    flush = function() flush_calls = flush_calls + 1 end,
+}
+
+local C = dofile(T.plugin .. "/modules/constants.lua")
+package.loaded["floatingdictionary.modules/constants"] = C
+local U = dofile(T.plugin .. "/modules/utils.lua")
+package.loaded["floatingdictionary.modules/utils"] = U
+local PickerUI = dofile(T.plugin .. "/modules/picker_ui.lua")
+package.loaded["floatingdictionary.modules/picker_ui"] = PickerUI
+
+-- 1. PickerUI helpers & strict FFI color safety
+missing_font = true
+local fb_face = PickerUI.safeGetFace("tfont", 18, "cfont")
+T.check(fb_face and fb_face.name == "cfont", "safeGetFace falls back to cfont when alias returns nil")
+missing_font = false
+
+local paints = 0
+local fake_bb = {
+    paintRect = function() paints = paints + 1 end,
+    paintRectRGB32 = function() paints = paints + 1 end,
+    paintRoundedRect = function() paints = paints + 1 end,
+    paintRoundedRectRGB32 = function() paints = paints + 1 end,
+    paintBorder = function() paints = paints + 1 end,
+    texts = {},
+    icons = {},
+}
+PickerUI.paintFilledRect(fake_bb, true, 0, 0, 10, 10, StrictColor8(0))
+PickerUI.paintRounded(fake_bb, 0, 0, 20, 20, StrictColorRGB32(1, 2, 3, 255), 4)
+PickerUI.paintFrame(fake_bb, 0, 0, 20, 20, 1, StrictColor8(0), 4)
+PickerUI.paintCheckbox(fake_bb, 0, 0, 20, true, StrictColor8(0), StrictColor8(255), StrictColor8(102))
+PickerUI.paintCheckbox(fake_bb, 0, 0, 20, false, StrictColor8(0), StrictColor8(255), StrictColor8(102))
+PickerUI.paintRadio(fake_bb, 0, 0, 18, true, StrictColor8(0), StrictColor8(102))
+PickerUI.paintRadio(fake_bb, 0, 0, 18, false, StrictColor8(0), StrictColor8(102))
+T.check(paints > 10, "PickerUI draws rects, rounded frames, checkbox, and radio with StrictColor8/RGB32")
+
+-- 2. Wire real button_settings.lua onto plugin stub
+local ButtonSettings = dofile(T.plugin .. "/modules/button_settings.lua")
+local Plugin = {}
+Plugin.__index = Plugin
+ButtonSettings.attach(Plugin)
+
+local ext_actions = {
+    { id = "ext:ai", label = "AI Lookup", short_label = "AI", kind = "external_button", source_plugin = "AI_Dict" },
+}
+local font_picked = nil
+local plugin = setmetatable({
+    _ext_actions = ext_actions,
+    _ext_actions_by_id = { ["ext:ai"] = ext_actions[1] },
+    plugin_icon_cache = {},
+    getExternalActions = function(self) self._ext_actions = ext_actions; return ext_actions end,
+    isShowExternalButtonsEnabled = function() return store[C.SETTING_SHOW_EXTERNAL_BUTTONS] ~= false end,
+    setShowExternalButtonsEnabled = function(_, v) store[C.SETTING_SHOW_EXTERNAL_BUTTONS] = v and true or false end,
+    isExternalButtonVisible = function(_, k)
+        local m = store.ext_vis or {}
+        return m[k] == true
+    end,
+    setExternalButtonVisible = function(_, k, v)
+        store.ext_vis = store.ext_vis or {}
+        store.ext_vis[k] = v and true or false
+    end,
+    getDefaultCustomIconsDir = function() return "/default/floatingdictionary-images" end,
+    getPluginIconFile = function(_, action_id) return "/default/floatingdictionary-images/" .. action_id .. ".svg" end,
+    getPopupBorderThickness = function() return 1 end,
+    getPopupBorderColor = function() return StrictColor8(0) end,
+    genFontFamilyMenu = function()
+        local out = {}
+        for i = 1, 14 do
+            local fname = "Font " .. i
+            out[i] = {
+                text = fname,
+                checked_func = function() return font_picked == fname end,
+                callback = function() font_picked = fname end,
+            }
+        end
+        return out
+    end,
+    showCustomIconsFolderChooser = function(self, _, on_confirm)
+        self._folder_chooser_opened = true
+        if on_confirm then on_confirm("/custom/my-icons") end
+    end,
+}, Plugin)
+
+-- 3. genButtonsAndIconsMenu keeps 3 rows, row 3 opens ButtonBarEditor directly
+local bi_menu = plugin:genButtonsAndIconsMenu()
+T.check(#bi_menu == 3, "Buttons & Icons keeps 3 rows")
+T.check(type(bi_menu[3].callback) == "function" and bi_menu[3].sub_item_table_func == nil,
+    "Dictionary bar buttons row opens ButtonBarEditor directly")
+
+local tm_updates = 0
+local fake_tm = { item_table_stack = { { title = "Buttons & Icons" } }, updateItems = function() tm_updates = tm_updates + 1 end }
+shown_widgets = {}
+closed_widgets = {}
+dirty_calls = {}
+created_icons = {}
+resolved_paths = {}
+flush_calls = 0
+
+bi_menu[3].callback(fake_tm)
+local editor = shown_widgets[1]
+T.check(editor ~= nil and editor.show_font_tab == false, "Settings entry opens ButtonBarEditor without Font tab")
+T.check(editor.H <= math.floor(800 * 0.90), "ButtonBarEditor fits within 90% of 800dp height")
+T.check(editor.row_h >= 44 and editor.footer_h >= 44, "ButtonBarEditor touch targets >= 44dp")
+T.check(#created_icons > 0 and #resolved_paths > 0, "ButtonBarEditor renders real SVG IconWidgets via resolveIconFile")
+
+-- Corrupt SVG falls back cleanly to text badge without crashing
+fail_icon_file = "/default/floatingdictionary-images/" .. plugin:getVisibleActions()[1].id .. ".svg.resolved"
+editor:rebuild()
+T.check(not editor._closed, "corrupt SVG icon falls back cleanly without crashing")
+fail_icon_file = nil
+
+-- Segmented Button display: Icons -> Text -> Mixed (in-place setDirty, zero close/reopen)
+local function tapBoxAt(ed, x, y)
+    ed:onTap(nil, { pos = Geom:new({ x = ed.ox + x, y = ed.oy + y }) })
+end
+
+local disp_y = editor.pad + editor.header_h + 6 + 10
+local set_y = disp_y + editor.seg_h + 6
+local seg_mid_w = math.floor(editor.inner_w / 3)
+local closes_before = #closed_widgets
+dirty_calls = {}
+tapBoxAt(editor, editor.pad + seg_mid_w + 10, disp_y) -- "Text"
+T.check(plugin:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT, "segmented Text sets BUTTON_DISPLAY_TEXT")
+T.check(#closed_widgets == closes_before and #dirty_calls == 1, "segmented change repaints in-place without close/reopen")
+
+-- Icon set segmented is disabled in Text mode
+tapBoxAt(editor, editor.pad + seg_mid_w + 10, set_y) -- "Duotone" while disabled
+T.check(plugin:getIconSet() == C.ICON_SET_LINE, "Icon set segmented ignored while Button display is Text")
+
+-- Switch back to Icons, then tap Custom (triggers folder chooser)
+tapBoxAt(editor, editor.pad + 10, disp_y)
+T.check(plugin:getButtonDisplay() == C.BUTTON_DISPLAY_ICONS, "segmented Icons restores Icons mode")
+tapBoxAt(editor, editor.pad + 2 * seg_mid_w + 10, set_y)
+T.check(plugin._folder_chooser_opened == true, "tapping Custom without folder opens folder chooser")
+T.check(plugin:getIconSet() == C.ICON_SET_CUSTOM, "folder chooser confirms and activates Custom icon set")
+
+-- Paint smoke check (live preview + rows + StrictColor8/RGB32)
+fake_bb.texts = {}
+fake_bb.icons = {}
+editor:paintTo(fake_bb, 0, 0)
+T.check(#fake_bb.icons > 0 and #fake_bb.texts > 0, "ButtonBarEditor paints real SVG icons and text labels")
+
+-- Direct checkbox toggle hides first visible action in 1 tap
+local first_vis_before = plugin:getVisibleActions()[1].id
+local list_top = editor.pad + editor.header_h + 6 + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h + 8
+
+-- Verify disabled ↑ arrow contrast on row 1 (mid-gray, not faint GRAY_E)
+local first_row_up_fg = nil
+for _i, w in ipairs(editor._widgets) do
+    if w.text == "↑" then
+        first_row_up_fg = w.fgcolor
+        break
+    end
+end
+T.check(first_row_up_fg and first_row_up_fg.color8 == bb_mod.COLOR_GRAY.color8,
+    "disabled ↑ arrow uses higher-contrast COLOR_GRAY on e-ink")
+
+-- Verify non-overlapping checkbox, center inspector (icon + name), ↑, and ↓ hit-boxes on row 1
+local row1_boxes = {}
+for _i, b in ipairs(editor._hit_boxes) do
+    if b.y == list_top and b.h == editor.row_h then
+        table.insert(row1_boxes, b)
+    end
+end
+table.sort(row1_boxes, function(a, b) return a.x < b.x end)
+T.check(#row1_boxes == 3, "row 1 exposes checkbox, center inspector, and ↓ hit-boxes (↑ disabled)")
+T.check(row1_boxes[1].x + row1_boxes[1].w < row1_boxes[2].x
+    and row1_boxes[2].x + row1_boxes[2].w < row1_boxes[3].x,
+    "checkbox, center inspector, and ↓ hit-boxes are cleanly separated")
+shown_widgets = {}
+tapBoxAt(editor, row1_boxes[2].x + 8, list_top + 12) -- icon side of center area
+T.check(#shown_widgets == 1 and type(shown_widgets[1].buttons) == "table",
+    "tapping icon inside center row opens mini-inspector")
+shown_widgets = {}
+tapBoxAt(editor, row1_boxes[2].x + row1_boxes[2].w - 8, list_top + 12) -- name/chevron side
+T.check(#shown_widgets == 1 and type(shown_widgets[1].buttons) == "table",
+    "tapping name/chevron inside center row opens mini-inspector")
+
+tapBoxAt(editor, editor.pad + 12, list_top + 12)
+T.check(plugin:isActionVisible(first_vis_before) == false, "row checkbox hides button in 1 tap")
+-- Restore it immediately
+tapBoxAt(editor, editor.pad + 12, list_top + 12)
+T.check(plugin:isActionVisible(first_vis_before) == true, "second checkbox tap shows button again")
+
+-- Inline reorder ↓ shifts first visible action to slot 2
+local vis_before_move = plugin:getVisibleActions()
+local id1, id2 = vis_before_move[1].id, vis_before_move[2].id
+local down_x = editor.pad + editor.inner_w - 22
+tapBoxAt(editor, down_x, list_top + 12)
+local vis_after_move = plugin:getVisibleActions()
+T.check(vis_after_move[1].id == id2 and vis_after_move[2].id == id1, "inline ↓ swaps first two visible buttons")
+
+-- Mini-inspector ButtonDialog + Move to position... via SpinWidget
+shown_widgets = {}
+local inspector = plugin:openButtonInspector(id1, editor)
+T.check(inspector ~= nil and type(inspector.buttons) == "table", "openButtonInspector shows ButtonDialog")
+local move_btn
+for _i, row in ipairs(inspector.buttons) do
+    for _j, btn in ipairs(row) do
+        if btn.text == "Move to position..." then move_btn = btn end
+    end
+end
+T.check(move_btn ~= nil, "mini-inspector exposes Move to position...")
+shown_widgets = {}
+move_btn.callback()
+T.check(#shown_widgets == 1 and shown_widgets[1]._is_spin == true, "Move to position... opens SpinWidget")
+shown_widgets[1].callback({ value = 1 })
+T.check(plugin:getVisibleActions()[1].id == id1, "SpinWidget Move to position... moves button back to slot 1")
+
+-- Preview strip shows empty state when all actions are hidden
+local saved_vis = {}
+for _i, a in ipairs(plugin:getVisibleActions()) do
+    saved_vis[#saved_vis + 1] = a.id
+    plugin:setActionVisible(a.id, false)
+end
+editor:rebuild()
+fake_bb.texts = {}
+editor:paintTo(fake_bb, 0, 0)
+local saw_empty = false
+for _i, t in ipairs(fake_bb.texts) do
+    if t.text == "No buttons shown" then saw_empty = true end
+end
+T.check(saw_empty, "live preview strip shows 'No buttons shown' when all buttons hidden")
+for _i, id in ipairs(saved_vis) do plugin:setActionVisible(id, true) end
+
+-- Closing flushes once, frees widgets, and refreshes touchmenu
+local ft_before, fi_before = freed_text, freed_icons
+flush_calls = 0
+tm_updates = 0
+editor:onClose()
+T.check(flush_calls == 1, "closing ButtonBarEditor flushes settings once")
+T.check(tm_updates == 1, "closing ButtonBarEditor refreshes parent touchmenu")
+T.check(freed_text > ft_before and freed_icons > fi_before, "onCloseWidget frees TextWidgets and IconWidgets")
+
+-- 4. Card gear button entry point includes Font tab with live callback
+local card_refreshes = 0
+shown_widgets = {}
+local gear_editor = plugin:showButtonSettingsMenu(function() card_refreshes = card_refreshes + 1 end)
+T.check(gear_editor.show_font_tab == true, "showButtonSettingsMenu enables Font tab")
+local tab_y = gear_editor.pad + gear_editor.header_h + 6 + 10
+tapBoxAt(gear_editor, gear_editor.pad + math.floor(gear_editor.inner_w * 0.75), tab_y)
+T.check(gear_editor.current_tab == "font", "tapping Font tab switches to Font view")
+local font_y = gear_editor.pad + gear_editor.header_h + 6 + gear_editor.tab_h + gear_editor.tab_gap + 10
+tapBoxAt(gear_editor, gear_editor.pad + 30, font_y)
+T.check(font_picked == "Font 1" and card_refreshes == 1, "selecting font updates setting and refreshes card live")
+gear_editor:onClose()
+
+T.finish("test_button_bar_editor")
