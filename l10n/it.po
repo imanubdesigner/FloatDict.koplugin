@@ -1098,3 +1098,21 @@ msgstr "I dizionari in alto compaiono per primi."
 
 msgid "Selected (%1/%2)"
 msgstr "Selezionati (%1/%2)"
+
+msgid "%1 pt"
+msgstr "%1 pt"
+
+msgid "Border darkness"
+msgstr "Intensità bordo"
+
+msgid "Border thickness"
+msgstr "Spessore bordo"
+
+msgid "Customize appearance"
+msgstr "Personalizza aspetto"
+
+msgid "Font size"
+msgstr "Dimensione testo"
+
+msgid "n. words of a language"
+msgstr "s.m. parole di una lingua"

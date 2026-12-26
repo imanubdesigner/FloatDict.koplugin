@@ -1098,3 +1098,21 @@ msgstr "Higher dictionaries appear first."
 
 msgid "Selected (%1/%2)"
 msgstr "Selected (%1/%2)"
+
+msgid "%1 pt"
+msgstr "%1 pt"
+
+msgid "Border darkness"
+msgstr "Border darkness"
+
+msgid "Border thickness"
+msgstr "Border thickness"
+
+msgid "Customize appearance"
+msgstr "Customize appearance"
+
+msgid "Font size"
+msgstr "Font size"
+
+msgid "n. words of a language"
+msgstr "n. words of a language"

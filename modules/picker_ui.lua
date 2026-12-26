@@ -11,13 +11,19 @@ function M.S(v)
 end
 
 -- Always resolve UI font faces through KOReader fontmap aliases or valid font
--- paths, falling back safely if a font file is missing on the device.
-function M.safeGetFace(name, size, fallback)
-	local face = Font:getFace(name, size)
-	if face then
-		return face
+-- paths, falling back safely if a font file is missing or fails to load.
+function M.safeGetFace(name, size, fallback, faceindex)
+	if name then
+		local ok, face = pcall(Font.getFace, Font, name, size, faceindex)
+		if ok and face then
+			return face
+		end
 	end
-	return Font:getFace(fallback or "cfont", size)
+	local ok_fb, fb_face = pcall(Font.getFace, Font, fallback or "cfont", size)
+	if ok_fb and fb_face then
+		return fb_face
+	end
+	return nil
 end
 
 -- Never compare Blitbuffer cdata colors with `== nil` / `~= nil`: in LuaJIT

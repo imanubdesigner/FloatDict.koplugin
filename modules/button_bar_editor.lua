@@ -65,6 +65,7 @@ local ButtonBarEditor = InputContainer:extend({
 	name = "floatingdictionary_button_bar_editor",
 	title = nil,
 	show_font_tab = false,
+	font_only = false,
 	get_button_display = nil,
 	set_button_display = nil,
 	get_icon_set = nil,
@@ -109,7 +110,7 @@ function ButtonBarEditor:init()
 
 	self.border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
 	self.border_color = self.border_color or Blitbuffer.COLOR_BLACK
-	self.title = self.title or (self.show_font_tab and _("Floating Dictionary settings") or _("Dictionary bar buttons"))
+	self.title = self.title or (self.font_only and _("Preview font") or (self.show_font_tab and _("Floating Dictionary settings") or _("Dictionary bar buttons")))
 
 	self.f_title = safeGetFace("tfont", 19, "cfont")
 	self.f_body = safeGetFace("cfont", 16, "smallinfofont")
@@ -122,7 +123,7 @@ function ButtonBarEditor:init()
 	self._hit_boxes = {}
 	self._draw_items = {}
 
-	self.current_tab = "buttons"
+	self.current_tab = self.font_only and "font" or "buttons"
 	self.buttons_page = 1
 	self.font_page = 1
 	self.preview_offset = 0
@@ -132,8 +133,9 @@ function ButtonBarEditor:init()
 	self.inner_w = self.W - 2 * self.pad
 
 	self.header_h = S(40)
-	self.tab_h = self.show_font_tab and S(38) or 0
-	self.tab_gap = self.show_font_tab and S(8) or 0
+	local has_tab_bar = self.show_font_tab and not self.font_only
+	self.tab_h = has_tab_bar and S(38) or 0
+	self.tab_gap = has_tab_bar and S(8) or 0
 	self.seg_h = S(36)
 	self.preview_h = S(48)
 	self.row_h = math.max(S(44), S(48))
@@ -243,7 +245,7 @@ function ButtonBarEditor:isInBar(action)
 end
 
 function ButtonBarEditor:getFontList()
-	if not (self.show_font_tab and self.get_font_items) then
+	if not ((self.show_font_tab or self.font_only) and self.get_font_items) then
 		return {}
 	end
 	return self.get_font_items() or {}
@@ -261,7 +263,8 @@ end
 
 function ButtonBarEditor:getFontPageSize()
 	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
-	return math.max(self.per_page, math.floor(total_h / self.row_h))
+	local banner_h = self.preview_h + S(8)
+	return math.max(4, math.floor((total_h - banner_h) / self.row_h))
 end
 
 function ButtonBarEditor:setPage(page)
@@ -689,15 +692,45 @@ end
 
 function ButtonBarEditor:buildFontBody(y)
 	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
 	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
 	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
 	local font_items = self:getFontList()
 	local rows_cap = self:getFontPageSize()
 	local pages_for_font = math.max(1, math.ceil(#font_items / rows_cap))
 	self.font_page = math.max(1, math.min(pages_for_font, self.font_page))
 
+	-- Live sample banner rendered in the currently selected font face (safe fallback to cfont).
+	local active_item = font_items[1]
+	for _i, item in ipairs(font_items) do
+		if item.checked_func and item.checked_func() then
+			active_item = item
+			break
+		end
+	end
+	local active_label = active_item and (active_item.text_func and active_item.text_func() or active_item.text) or ""
+	local preview_face = safeGetFace(
+		active_item and active_item._font_filename or "cfont",
+		20,
+		"cfont",
+		active_item and active_item._font_faceindex or nil
+	)
+	local banner_y = y
+	local banner_h = self.preview_h
+	local sample_tw = self:textw(_("lexicon"), preview_face, math.floor(self.inner_w * 0.45), black)
+	local caption_tw = self:textw(active_label, self.f_small, math.floor(self.inner_w * 0.50), dark_gray)
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		paintRounded(bb, ox + self.pad, oy + banner_y, self.inner_w, banner_h, white, S(8))
+		paintFrame(bb, ox + self.pad, oy + banner_y, self.inner_w, banner_h, thin, dark_gray, S(8))
+		local ssz = sample_tw:getSize()
+		sample_tw:paintTo(bb, ox + self.pad + S(12), oy + banner_y + math.floor((banner_h - ssz.h) / 2))
+		local csz = caption_tw:getSize()
+		caption_tw:paintTo(bb, ox + self.pad + self.inner_w - S(12) - csz.w, oy + banner_y + math.floor((banner_h - csz.h) / 2))
+	end
+
 	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
-	local list_top = y
+	local list_top = y + banner_h + S(8)
 	local row_h = self.row_h
 	local start_idx = (self.font_page - 1) * rows_cap + 1
 	local end_idx = math.min(#font_items, start_idx + rows_cap - 1)
@@ -738,7 +771,7 @@ function ButtonBarEditor:buildFontBody(y)
 		end
 	end
 
-	y = list_top + total_h
+	y = y + total_h
 	y = self:buildPager(y, self.font_page, pages_for_font)
 	return y
 end
@@ -815,7 +848,7 @@ function ButtonBarEditor:build()
 	y = header_y + self.header_h + S(6)
 
 	-- Optional Buttons | Font tab bar (card gear button entry point)
-	if self.show_font_tab then
+	if self.show_font_tab and not self.font_only then
 		y = self:buildSegmented(y, self.tab_h, {
 			{
 				text = _("Buttons"),
@@ -842,7 +875,7 @@ function ButtonBarEditor:build()
 	end
 
 	-- Active tab body
-	if self.current_tab == "font" and self.show_font_tab then
+	if self.current_tab == "font" and (self.show_font_tab or self.font_only) then
 		y = self:buildFontBody(y)
 	else
 		y = self:buildButtonsBody(y)

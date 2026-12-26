@@ -444,9 +444,16 @@ T.check(gear_editor.show_font_tab == true, "showButtonSettingsMenu enables Font 
 local tab_y = gear_editor.pad + gear_editor.header_h + 6 + 10
 tapBoxAt(gear_editor, gear_editor.pad + math.floor(gear_editor.inner_w * 0.75), tab_y)
 T.check(gear_editor.current_tab == "font", "tapping Font tab switches to Font view")
-local font_y = gear_editor.pad + gear_editor.header_h + 6 + gear_editor.tab_h + gear_editor.tab_gap + 10
+local font_y = gear_editor.pad + gear_editor.header_h + 6 + gear_editor.tab_h + gear_editor.tab_gap + gear_editor.preview_h + 8 + 10
 tapBoxAt(gear_editor, gear_editor.pad + 30, font_y)
 T.check(font_picked == "Font 1" and card_refreshes == 1, "selecting font updates setting and refreshes card live")
+fake_bb.texts = {}
+gear_editor:paintTo(fake_bb, 0, 0)
+local saw_font_sample = false
+for _i, t in ipairs(fake_bb.texts) do
+    if t.text == "lexicon" then saw_font_sample = true end
+end
+T.check(saw_font_sample, "Font tab renders live 'lexicon' sample banner")
 gear_editor:onClose()
 
 T.finish("test_button_bar_editor")
