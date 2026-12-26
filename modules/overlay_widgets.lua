@@ -204,7 +204,6 @@ function FloatingActionMenu:init()
 	local border_thickness = self.border_thickness or C.POPUP_BORDER_THICKNESS_DEFAULT
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	local font_size = self.font_size or C.UI_FONT_SIZE
-	local row_height = Screen:scaleBySize(46 * (font_size / C.UI_FONT_SIZE) * (layout.button_height_scale or 1))
 	-- Small horizontal margin only, on top of the padding PreviewButton
 	-- already bakes into label_width below -- this menu should hug the
 	-- longest label (e.g. "Highlight") rather than pad it out with extra
@@ -238,15 +237,31 @@ function FloatingActionMenu:init()
 	-- little extra breathing room) here so the measured width and the
 	-- button's actual available text width always agree.
 	local label_width = 0
+	local label_height = 0
 	for _, action in ipairs(self.actions or {}) do
 		local probe = TextWidget:new({ text = action.text or "", face = face })
-		local w = probe:getSize().w or 0
+		local sz = probe:getSize()
 		probe:free()
+		local w = (sz and sz.w) or 0
+		local h = (sz and sz.h) or 0
 		if w > label_width then
 			label_width = w
 		end
+		if h > label_height then
+			label_height = h
+		end
 	end
 	label_width = label_width + 2 * Size.padding.button + Screen:scaleBySize(2)
+
+	-- Match preview.lua's damped row scaling, keep an integer touch floor
+	-- on small fonts and Kobo's compact scale, and never shrink below the
+	-- measured label height (this menu uses the full popup font size).
+	local button_scale = font_size / C.UI_FONT_SIZE
+	local row_scale = math.max(0.9, math.min(1.2, 1 + (button_scale - 1) * 0.5))
+	local scaled_row_height = math.floor(Screen:scaleBySize(46 * row_scale) * (layout.button_height_scale or 1) + 0.5)
+	local min_touch_height = math.floor(Screen:scaleBySize(44) + 0.5)
+	local min_label_height = label_height > 0 and math.ceil(label_height + 2 * Size.padding.button) or 0
+	local row_height = math.max(scaled_row_height, min_touch_height, min_label_height)
 
 	local row_width = math.max(min_row_width, label_width)
 	row_width = math.min(row_width, max_card_width - 2 * row_padding_h - 2 * border_thickness)

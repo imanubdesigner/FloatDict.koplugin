@@ -391,6 +391,34 @@ do
         "small menu does NOT cover the looked-up word (y=" .. tostring(placed_y) .. ")")
     T.check(placed_y + menu_h <= 500,
         "small menu does NOT overlap the dictionary card")
+
+    -- 3b. FloatingActionMenu row height: damped, integer-rounded, touch floor >= 44, never clips tall labels
+    local function menuRowHeight(style_id, font_size, text_h)
+        local orig_new = package.loaded["ui/widget/textwidget"].new
+        package.loaded["ui/widget/textwidget"].new = function(_, o)
+            o = o or {}
+            o.getSize = function() return { w = 40, h = text_h } end
+            o.free = function() end
+            return o
+        end
+        local ok, m = pcall(OverlayWidgets.FloatingActionMenu.new, OverlayWidgets.FloatingActionMenu, {
+            actions = { { text = "Highlight", callback = function() end } },
+            style_id = style_id,
+            font_size = font_size,
+            border_thickness = 1,
+            border_color = 1,
+        })
+        package.loaded["ui/widget/textwidget"].new = orig_new
+        assert(ok, m)
+        return m.card[1][1][2].height
+    end
+    T.check(menuRowHeight("kobo", 12, 15) == 44, "kobo 12pt keeps 44px touch floor")
+    T.check(menuRowHeight("kobo", 18, 22) == 44, "kobo 18pt keeps 44px touch floor")
+    T.check(menuRowHeight("classic", 14, 18) == 44, "classic 14pt keeps 44px touch floor")
+    T.check(menuRowHeight("classic", 20, 25) == 46, "classic 20pt stays at 46px")
+    T.check(menuRowHeight("classic", 24, 30) == 51, "classic 24pt scales damped and rounded to 51px")
+    T.check(menuRowHeight("kobo", 44, 58) == 66, "kobo 44pt grows to fit tall label plus padding")
+    T.check(menuRowHeight("classic", 44, 58) == 66, "classic 44pt grows to fit tall label plus padding")
 end
 
 -- 4. Edit word conveniences: Find in definition + Search with preset
