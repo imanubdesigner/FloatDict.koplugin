@@ -993,4 +993,45 @@ do
     G_reader_settings = prev_settings
 end
 
+-- 11. Classic justify footer scales proportionally on overflow (never exceeds available width)
+do
+    local actions = {}
+    for i = 1, 10 do
+        table.insert(actions, {
+            spec = { text = "VeryLongButtonLabel_" .. i },
+            callback = noop,
+        })
+    end
+    local p_over = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = actions,
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local width = 300
+    local row = p_over:makeButtons(width, actions)
+    local sep_w = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC).button_row_separator_width
+    local expected_avail = width - sep_w * (#actions - 1)
+    local sum_w = 0
+    local count_btn = 0
+    local all_truncatable = true
+    for _, child in ipairs(row) do
+        if child.text and child.width then
+            sum_w = sum_w + child.width
+            count_btn = count_btn + 1
+            if child.no_truncate ~= false then
+                all_truncatable = false
+            end
+        end
+    end
+    T.check(count_btn == #actions, "justify overflow rendered all buttons")
+    T.check(sum_w == expected_avail,
+        string.format("justify overflow sum(width) %d == available %d", sum_w, expected_avail))
+    T.check(all_truncatable, "justify overflow allows ellipsis (no_truncate == false)")
+end
+
 T.finish("test_popup_layout")

@@ -562,6 +562,67 @@ local ok_all, run_err = pcall(function()
 
     io.open = orig_io_open
     package.loaded["libs/libkoreader-lfs"].attributes = orig_file_exists_check
+
+    -- 7. showButtonSettingsMenu paginates the Buttons tab on 800dp screens
+    local screen = package.loaded["device"].screen
+    local orig_h = screen.getHeight
+    screen.getHeight = function() return 800 end
+    local actions = {}
+    for i = 1, 15 do
+        actions[i] = { id = "act_" .. i, label = "Action " .. i }
+    end
+    local paged_plugin = setmetatable({
+        getOrderedActions = function() return actions end,
+        getActionById = function(_, id)
+            for _, a in ipairs(actions) do
+                if a.id == id then return a end
+            end
+        end,
+        getActionButtonLabel = function(_, a) return a.id end,
+        isActionVisible = function() return true end,
+        setActionVisible = function() end,
+        moveAction = function(_, id, delta)
+            for i, a in ipairs(actions) do
+                if a.id == id then
+                    local j = i + delta
+                    if j >= 1 and j <= #actions then
+                        actions[i], actions[j] = actions[j], actions[i]
+                    end
+                    return
+                end
+            end
+        end,
+        genFontFamilyMenu = function() return {} end,
+        getPopupBorderThickness = function() return 1 end,
+        getPopupBorderColor = function() return 0 end,
+    }, Plugin)
+
+    local function findChipText(target)
+        for _, c in ipairs(created_chips) do
+            if c.text == target then return c end
+        end
+    end
+
+    created_chips = {}
+    paged_plugin:showButtonSettingsMenu()
+    T.check(findChipText("1 / 2") ~= nil, "Buttons tab paginates 15 actions to page 1 / 2 at 800dp")
+    created_chips = {}
+    T.check(last_popup.on_swipe("west") == true, "swipe west advances Buttons tab page")
+    T.check(findChipText("2 / 2") ~= nil, "Buttons tab shows page 2 / 2 after swipe west")
+    local move_up_row9 = nil
+    for _, c in ipairs(created_chips) do
+        if c.text == "↑" then
+            move_up_row9 = c
+            break
+        end
+    end
+    T.check(move_up_row9 ~= nil, "first item on page 2 keeps move-up arrow")
+    created_chips = {}
+    move_up_row9.callback()
+    T.check(findChipText("1 / 2") ~= nil, "moving row 9 up follows it back to page 1 / 2")
+    T.check(last_popup.on_swipe("east") == false, "swipe east is a no-op on page 1")
+
+    screen.getHeight = orig_h
 end)
 
 cleanup()

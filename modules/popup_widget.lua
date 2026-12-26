@@ -1383,31 +1383,43 @@ function FloatingDictionaryPopup:makeButtons(width)
 	end
 
 	local use_min_widths = total_min <= available_button_width
-	local per_button_extra, extra_remainder, fallback_button_width, fallback_remainder
+	local button_widths = {}
 	if use_min_widths then
 		local extra = available_button_width - total_min
-		per_button_extra = math.floor(extra / button_count)
-		extra_remainder = extra - per_button_extra * button_count
+		local per_button_extra = math.floor(extra / button_count)
+		local extra_remainder = extra - per_button_extra * button_count
+		for index = 1, button_count do
+			button_widths[index] = min_widths[index] + per_button_extra + (index <= extra_remainder and 1 or 0)
+		end
 	else
-		-- Ni siquiera cabe el texto mínimo: reparto proporcional al ancho
-		-- disponible, nunca por debajo del mínimo calculado para cada
-		-- botón (así el texto personalizado nunca queda cortado "de
-		-- gratis", y en el peor caso el widget aún tiene margen para
-		-- mostrar el texto completo).
-		fallback_button_width = math.floor(available_button_width / button_count)
-		fallback_remainder = available_button_width - (fallback_button_width * button_count)
+		-- Not enough room for every natural label: scale widths proportionally
+		-- to fit inside available_button_width without overflowing the card,
+		-- and allow TextWidget ellipsis in this branch only.
+		local allocated = 0
+		for index = 1, button_count do
+			local w = math.max(1, math.floor(available_button_width * min_widths[index] / total_min))
+			button_widths[index] = w
+			allocated = allocated + w
+		end
+		local remainder = available_button_width - allocated
+		local idx = 1
+		while remainder > 0 do
+			button_widths[idx] = button_widths[idx] + 1
+			remainder = remainder - 1
+			idx = (idx % button_count) + 1
+		end
+		idx = button_count
+		while remainder < 0 and button_count < available_button_width do
+			if button_widths[idx] > 1 then
+				button_widths[idx] = button_widths[idx] - 1
+				remainder = remainder + 1
+			end
+			idx = idx > 1 and (idx - 1) or button_count
+		end
 	end
 
 	local function getButtonWidth(index)
-		if use_min_widths then
-			local w = min_widths[index] + per_button_extra
-			if index <= extra_remainder then
-				w = w + 1
-			end
-			return w
-		end
-		local w = fallback_button_width + (index <= fallback_remainder and 1 or 0)
-		return math.max(w, min_widths[index] or 0)
+		return button_widths[index]
 	end
 
 	local function makeButton(spec, callback, hold_callback, index)
@@ -1419,7 +1431,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 			face = self.button_face,
 			disabled = spec.disabled,
 			width = getButtonWidth(index),
-			no_truncate = true,
+			no_truncate = use_min_widths,
 			height = button_height,
 			icon_width = icon_size,
 			icon_height = icon_size,

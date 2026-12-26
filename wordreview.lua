@@ -282,7 +282,7 @@ local function buildWordRow(row, box_w, box_h, dimmed, callback, hold_callback)
 		mark = TextWidget:new({
 			text = "✓",
 			face = Font:getFace("cfont", UI_FONT_SIZE - 4),
-			fgcolor = COLOR_MUTED,
+			fgcolor = dimmed and Blitbuffer.COLOR_BLACK or COLOR_MUTED,
 		})
 		mark_w = mark:getSize().w + Screen:scaleBySize(10)
 	end
@@ -291,7 +291,7 @@ local function buildWordRow(row, box_w, box_h, dimmed, callback, hold_callback)
 	local label = TextWidget:new({
 		text = fitWordInBox(row.word, label_face, label_max_w),
 		face = label_face,
-		fgcolor = dimmed and COLOR_MUTED or Blitbuffer.COLOR_BLACK,
+		fgcolor = Blitbuffer.COLOR_BLACK,
 	})
 
 	local content

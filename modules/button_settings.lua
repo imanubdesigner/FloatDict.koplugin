@@ -2542,9 +2542,13 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 	-- Which of the two tabs is currently shown. Persists only for the
 	-- lifetime of this popup (not saved), so it always opens on "buttons".
 	local current_tab = "buttons"
-	-- Current page within the Font tab's list (reset to 1 every time the
-	-- Font tab is entered). Paginated, rather than scrollable, so the
-	-- popup's box is always exactly the same size as the Buttons tab.
+	-- Paginate both tabs to fit comfortably on 800dp (and shorter) screens,
+	-- matching showActionCustomIconPicker's height budget.
+	local row_step = ROW_HEIGHT + C.BUTTON_SEPARATOR_WIDTH
+	local max_body_height = math.floor(Screen:getHeight() * 0.78)
+	local chrome_height = 3 * row_step + Screen:scaleBySize(24)
+	local per_page = math.max(4, math.min(8, math.floor((max_body_height - chrome_height) / row_step)))
+	local buttons_page = 1
 	local font_page = 1
 
 	local function closePopup()
@@ -2591,16 +2595,46 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 		return HorizontalGroup:new({ makeChip("", POPUP_WIDTH, nil, "left") })
 	end
 
-	-- Number of rows the Buttons tab shows (fixed for a given install: all
-	-- actions plus the two nav arrows and the external-plugins group).
-	-- Used as the Font tab's page size too, so both tabs always render the
-	-- exact same box size.
-	local function getButtonsTabRowCount()
-		local ordered_actions = self:getOrderedActions()
-		return #ordered_actions
+	local function getButtonsTotalPages()
+		local count = #self:getOrderedActions()
+		return math.max(1, math.ceil(count / per_page))
 	end
 
 	local rebuild -- forward declaration, referenced by row callbacks below
+
+	local function makePagerRow(page, total_pages, set_page)
+		return HorizontalGroup:new({
+			makeChip("<<", JUMP_WIDTH, function()
+				if page > 1 then
+					set_page(1)
+					rebuild()
+				end
+			end, "center", false, page <= 1),
+			makeIconChip(C.ICON_PREVIOUS, ARROW_WIDTH, function()
+				if page > 1 then
+					set_page(page - 1)
+					rebuild()
+				end
+			end),
+			makeChip(
+				string.format("%d / %d", page, total_pages),
+				POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
+				nil
+			),
+			makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
+				if page < total_pages then
+					set_page(page + 1)
+					rebuild()
+				end
+			end),
+			makeChip(">>", JUMP_WIDTH, function()
+				if page < total_pages then
+					set_page(total_pages)
+					rebuild()
+				end
+			end, "center", false, page >= total_pages),
+		})
+	end
 
 	-- Header ("Floating Dictionary buttons" + close) plus the two-tab bar
 	-- used by both tabs' content.
@@ -2646,7 +2680,13 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 			table.insert(visible_ids, action.id)
 		end
 
-		for list_pos, action_id in ipairs(visible_ids) do
+		local total_pages = math.max(1, math.ceil(#visible_ids / per_page))
+		buttons_page = math.max(1, math.min(total_pages, buttons_page))
+		local start_idx = (buttons_page - 1) * per_page + 1
+		local end_idx = math.min(#visible_ids, start_idx + per_page - 1)
+
+		for list_pos = start_idx, end_idx do
+			local action_id = visible_ids[list_pos]
 			local action = self:getActionById(action_id)
 			local initial = self:getActionButtonLabel(action)
 			local is_first = list_pos == 1
@@ -2673,12 +2713,14 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 			if not is_first then
 				table.insert(row_widgets, makeChip("↑", ARROW_WIDTH, function()
 					self:moveAction(action.id, -1)
+					buttons_page = math.floor((list_pos - 2) / per_page) + 1
 					rebuild()
 				end))
 			end
 			if not is_last then
 				table.insert(row_widgets, makeChip("↓", ARROW_WIDTH, function()
 					self:moveAction(action.id, 1)
+					buttons_page = math.floor(list_pos / per_page) + 1
 					rebuild()
 				end))
 			end
@@ -2687,18 +2729,27 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 			table.insert(rows, makeSeparatorLine())
 		end
 
+		local shown = math.max(0, end_idx - start_idx + 1)
+		for _ = shown + 1, per_page do
+			table.insert(rows, makeBlankRow())
+			table.insert(rows, makeSeparatorLine())
+		end
+
+		if total_pages > 1 then
+			table.insert(rows, makePagerRow(buttons_page, total_pages, function(p)
+				buttons_page = p
+			end))
+		end
+
 		return rows
 	end
 
 	-- Reuses genFontFamilyMenu()'s items (built for the native KOReader
 	-- menu) so the font list logic only lives in one place; here we just
 	-- render each item as a full-width tappable row instead. Paginated to
-	-- exactly getButtonsTabRowCount() rows per page (blank rows pad out a
-	-- short last page), so this tab is always the same box size as Buttons.
-	-- Shared by buildFontRows() and the swipe handler so both agree on how
-	-- many pages the Font tab currently has.
+	-- `per_page` rows per page (blank rows pad out a short last page), so
+	-- both tabs always render at the same height.
 	local function getFontTotalPages()
-		local per_page = math.max(1, getButtonsTabRowCount())
 		local count = #self:genFontFamilyMenu()
 		return math.max(1, math.ceil(count / per_page))
 	end
@@ -2706,11 +2757,8 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 	local function buildFontRows()
 		local rows = {}
 		local font_items = self:genFontFamilyMenu()
-		local per_page = math.max(1, getButtonsTabRowCount())
-		local total_pages = getFontTotalPages()
-		if font_page > total_pages then
-			font_page = total_pages
-		end
+		local total_pages = math.max(1, math.ceil(#font_items / per_page))
+		font_page = math.max(1, math.min(total_pages, font_page))
 
 		local start_idx = (font_page - 1) * per_page + 1
 		local end_idx = math.min(#font_items, start_idx + per_page - 1)
@@ -2753,37 +2801,9 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 		end
 
 		if total_pages > 1 then
-			table.insert(rows, HorizontalGroup:new({
-				makeChip("<<", JUMP_WIDTH, function()
-					if font_page > 1 then
-						font_page = 1
-						rebuild()
-					end
-				end, "center", false, font_page <= 1),
-				makeIconChip(C.ICON_PREVIOUS, ARROW_WIDTH, function()
-					if font_page > 1 then
-						font_page = font_page - 1
-						rebuild()
-					end
-				end),
-				makeChip(
-					string.format("%d / %d", font_page, total_pages),
-					POPUP_WIDTH - 2 * ARROW_WIDTH - 2 * JUMP_WIDTH,
-					nil
-				),
-				makeIconChip(C.ICON_NEXT, ARROW_WIDTH, function()
-					if font_page < total_pages then
-						font_page = font_page + 1
-						rebuild()
-					end
-				end),
-				makeChip(">>", JUMP_WIDTH, function()
-					if font_page < total_pages then
-						font_page = total_pages
-						rebuild()
-					end
-				end, "center", false, font_page >= total_pages),
-			}))
+			table.insert(rows, makePagerRow(font_page, total_pages, function(p)
+				font_page = p
+			end))
 		end
 
 		return rows
@@ -2810,21 +2830,26 @@ function FloatingDictionary:showButtonSettingsMenu(on_close)
 			close_callback = on_close,
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),
-			-- West/east swipe pages the Font list, same convention the
-			-- dictionary popup uses to flip between results. Only wired up
-			-- while the Font tab is showing; ignored on the Buttons tab.
+			-- West/east swipe pages both Buttons and Font lists, matching
+			-- the dictionary popup convention.
 			on_swipe = function(direction)
-				if current_tab ~= "font" then
-					return false
-				end
-
-				local total_pages = getFontTotalPages()
-				if direction == "west" and font_page < total_pages then
-					font_page = font_page + 1
+				local is_font = current_tab == "font"
+				local page = is_font and font_page or buttons_page
+				local total_pages = is_font and getFontTotalPages() or getButtonsTotalPages()
+				if direction == "west" and page < total_pages then
+					if is_font then
+						font_page = page + 1
+					else
+						buttons_page = page + 1
+					end
 					rebuild()
 					return true
-				elseif direction == "east" and font_page > 1 then
-					font_page = font_page - 1
+				elseif direction == "east" and page > 1 then
+					if is_font then
+						font_page = page - 1
+					else
+						buttons_page = page - 1
+					end
 					rebuild()
 					return true
 				end
