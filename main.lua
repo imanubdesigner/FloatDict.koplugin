@@ -1,3 +1,4 @@
+local Dispatcher = require("dispatcher")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
@@ -90,6 +91,7 @@ function FloatingDictionary:init()
 	-- however many times that happens during one reading session.
 	self.word_review_shown_for_this_book = false
 
+	self:onDispatcherRegisterActions()
 	if self.ui and self.ui.menu then
 		self.ui.menu:registerToMainMenu(self)
 	end
@@ -391,7 +393,43 @@ local function buildAboutUpdatesMenu()
 	}
 end
 
-function FloatingDictionary:addToMainMenu(menu_items)
+function FloatingDictionary:onDispatcherRegisterActions()
+	Dispatcher:registerAction("floatdict_open_menu", {
+		category = "none",
+		event = "FloatDictOpenMenu",
+		title = _("Open FloatDict menu"),
+		-- Keep only general = true: Dispatcher:isActionEnabled disables actions
+		-- in FileManager when reader/rolling/paging is set alongside general.
+		general = true,
+	})
+end
+
+local function findMenuItemById(items, target_id, path)
+	if type(items) ~= "table" then
+		return nil
+	end
+	for idx, item in ipairs(items) do
+		if type(item) == "table" then
+			if item.id == target_id then
+				return item, idx, path
+			end
+			-- Inspect static sub_item_table only; avoid invoking lazy
+			-- sub_item_table_func on unrelated menus during lookup.
+			local sub = item.sub_item_table
+			if type(sub) == "table" then
+				local found, found_idx, found_path = findMenuItemById(sub, target_id, path)
+				if found then
+					local label = item.text or (item.text_func and item.text_func()) or ""
+					table.insert(found_path, 1, { idx = idx, text = label, sub_count = #sub })
+					return found, found_idx, found_path
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function FloatingDictionary:_buildMainMenuEntry()
 	if not (self.ui and self.ui.document) then
 		-- Docless (file browser) context: a much simpler menu than the full
 		-- reader one below -- just the two entries requested, both opening
@@ -404,7 +442,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 		-- per reading session, so a plain `text = _(...)` would freeze on
 		-- whatever language was active the first time the menu was built,
 		-- even after switching languages from the settings menu.
-		menu_items.floatingdictionary = {
+		return {
 			text_func = function() return _("Floating Dictionary") end,
 			sorting_hint = "setting",
 			sub_item_table = {
@@ -422,7 +460,6 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				},
 			},
 		}
-		return
 	end
 
 	-- Every label below uses text_func rather than a static text string for
@@ -432,7 +469,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 	-- language the user currently has selected -- the same approach already
 	-- used by each sub_item_table_func submenu's own dynamic entries (e.g.
 	-- the "Language: %1" row in genAppearanceMenu).
-	menu_items.floatingdictionary = {
+	return {
 		text_func = function() return _("Floating Dictionary") end,
 		sorting_hint = "setting",
 		sub_item_table = {
@@ -490,6 +527,84 @@ function FloatingDictionary:addToMainMenu(menu_items)
 			},
 		},
 	}
+end
+
+function FloatingDictionary:addToMainMenu(menu_items)
+	menu_items.floatingdictionary = self:_buildMainMenuEntry()
+end
+
+function FloatingDictionary:onFloatDictOpenMenu()
+	local menu = self.ui and self.ui.menu
+	if menu and menu.onShowMenu then
+		if menu.menu_container then
+			if menu.onCloseReaderMenu then
+				menu:onCloseReaderMenu()
+			elseif menu.onCloseFileManagerMenu then
+				menu:onCloseFileManagerMenu()
+			else
+				UIManager:close(menu.menu_container)
+				menu.menu_container = nil
+			end
+		end
+		if menu.tab_item_table == nil and menu.setUpdateItemTable then
+			menu:setUpdateItemTable()
+		end
+		local target_tab, target_item, target_idx, target_path
+		if type(menu.tab_item_table) == "table" then
+			for tab_idx, tab_items in ipairs(menu.tab_item_table) do
+				local found, found_idx, found_path = findMenuItemById(tab_items, "floatingdictionary", {})
+				if found then
+					target_tab = tab_idx
+					target_item = found
+					target_idx = found_idx
+					target_path = found_path
+					break
+				end
+			end
+		end
+		if target_item then
+			menu:onShowMenu(target_tab, true)
+			local container = menu.menu_container
+			local touch_menu = container and container[1]
+			if touch_menu then
+				if #target_path > 0 then
+					touch_menu:restoreState(target_path, 1)
+				end
+				target_item.idx = target_idx
+				touch_menu:onMenuSelect(target_item)
+				touch_menu.is_fresh = true
+			end
+			if container then
+				UIManager:show(container)
+			end
+			return true
+		end
+	end
+
+	-- Fallback when hidden via KOMenu:disabled or host menu lacks onShowMenu.
+	local CenterContainer = require("ui/widget/container/centercontainer")
+	local Screen = require("device").screen
+	local TouchMenu = require("ui/widget/touchmenu")
+	local entry = self:_buildMainMenuEntry()
+	local tab_items = entry.sub_item_table or {}
+	tab_items.icon = "appbar.settings"
+	local container = CenterContainer:new({
+		covers_header = true,
+		ignore = "height",
+		dimen = Screen:getSize(),
+	})
+	local touch_menu = TouchMenu:new({
+		width = Screen:getWidth(),
+		last_index = 1,
+		tab_item_table = { tab_items },
+		show_parent = container,
+		close_callback = function()
+			UIManager:close(container)
+		end,
+	})
+	container[1] = touch_menu
+	UIManager:show(container)
+	return true
 end
 
 function FloatingDictionary:destroy()

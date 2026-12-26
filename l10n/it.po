@@ -1116,3 +1116,6 @@ msgstr "Dimensione testo"
 
 msgid "n. words of a language"
 msgstr "s.m. parole di una lingua"
+
+msgid "Open FloatDict menu"
+msgstr "Apri menu FloatDict"

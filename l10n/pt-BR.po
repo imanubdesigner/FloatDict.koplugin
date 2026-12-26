@@ -1116,3 +1116,6 @@ msgstr "Tamanho da fonte"
 
 msgid "n. words of a language"
 msgstr "s. palavras de uma língua"
+
+msgid "Open FloatDict menu"
+msgstr "Abrir menu do FloatDict"
