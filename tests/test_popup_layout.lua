@@ -1059,4 +1059,90 @@ do
     T.check(all_truncatable, "justify overflow allows ellipsis (no_truncate == false)")
 end
 
+-- Memoization check for Styles.buildFontFaceCss / Styles.getDocFontFace
+do
+    local cre_calls = 0
+    local orig_credoc = package.loaded["document/credocument"]
+    local orig_font_get = package.loaded["ui/font"].getFace
+    package.loaded["document/credocument"] = {
+        engineInit = function()
+            return {
+                getFontFaceFilenameAndFaceIndex = function(family, bold, italic)
+                    cre_calls = cre_calls + 1
+                    local suffix = (bold and "b" or "") .. (italic and "i" or "")
+                    return "/fonts/" .. family .. suffix .. ".ttf", 0
+                end,
+            }
+        end,
+    }
+    package.loaded["ui/font"].getFace = function(_, path, sz, idx)
+        return { path = path, size = sz, idx = idx }
+    end
+    local fake_plugin = { ui = { font = { font_face = "MemoTestFont" } } }
+
+    local css1 = Styles.buildFontFaceCss("MemoTestFont")
+    local calls_after_css1 = cre_calls
+    local css2 = Styles.buildFontFaceCss("MemoTestFont")
+    T.check(css1 ~= nil and css1 == css2, "buildFontFaceCss returns identical memoized CSS")
+    T.check(cre_calls == calls_after_css1, "buildFontFaceCss cache hit skips CRE calls")
+
+    local f1, ex1 = Styles.getDocFontFace(fake_plugin, 22, true, false)
+    local calls_after_f1 = cre_calls
+    local f2, ex2 = Styles.getDocFontFace(fake_plugin, 22, true, false)
+    T.check(f1 == f2 and ex1 == true and ex2 == true, "getDocFontFace returns memoized face and exact flag")
+    T.check(cre_calls == calls_after_f1, "getDocFontFace cache hit skips CRE calls")
+
+    package.loaded["document/credocument"] = orig_credoc
+    package.loaded["ui/font"].getFace = orig_font_get
+end
+
+-- Parity check for highlight_styles wavy LUT (period 14) + Color8 caching
+do
+    local color8_calls = 0
+    local painted = {}
+    local orig_rv = package.loaded["apps/reader/modules/readerview"]
+    local orig_rh = package.loaded["apps/reader/modules/readerhighlight"]
+    local orig_bb = package.loaded["ffi/blitbuffer"]
+    local orig_uim = package.loaded["ui/uimanager"]
+    local orig_flag = orig_uim._floatingdictionary_highlight_styles_patched
+    orig_uim._floatingdictionary_highlight_styles_patched = nil
+    local rv = { drawHighlightRect = function() end }
+    local rh = { getHighlightStyles = function() return {} end }
+    package.loaded["apps/reader/modules/readerview"] = rv
+    package.loaded["apps/reader/modules/readerhighlight"] = rh
+    orig_bb.isColor8 = function() return true end
+    local orig_color8 = orig_bb.Color8
+    orig_bb.Color8 = function(v)
+        color8_calls = color8_calls + 1
+        return v
+    end
+    dofile(T.plugin .. "/modules/highlight_styles.lua")
+
+    local bb = {
+        paintRect = function(_, x, y, w, h, c)
+            table.insert(painted, { x = x, y = y, w = w, h = h, c = c })
+        end,
+    }
+    local fake_self = { highlight = {} }
+    rv.drawHighlightRect(fake_self, bb, 0, 0, { x = 10, y = 20, w = 28, h = 16 }, "wavy_underline", 0, nil)
+    T.check(#painted == 28, "wavy_underline draws one segment per horizontal pixel")
+    local lut_ok = true
+    for i = 0, 27 do
+        local expected_dy = math.floor(math.sin(i / 7 * math.pi) * 4 + 0.5)
+        if painted[i + 1].y ~= (20 + 16 - 2 + expected_dy) then
+            lut_ok = false
+            break
+        end
+    end
+    T.check(lut_ok, "wavy_underline LUT matches math.sin(i / 7 * pi) * 4 across two full periods")
+    local calls_first = color8_calls
+    rv.drawHighlightRect(fake_self, bb, 0, 0, { x = 10, y = 20, w = 28, h = 16 }, "wavy_underline", 0, nil)
+    T.check(color8_calls == calls_first, "drawHighlightRect reuses cached Blitbuffer.Color8 per style_id")
+
+    orig_bb.Color8 = orig_color8
+    orig_uim._floatingdictionary_highlight_styles_patched = orig_flag
+    package.loaded["apps/reader/modules/readerview"] = orig_rv
+    package.loaded["apps/reader/modules/readerhighlight"] = orig_rh
+end
+
 T.finish("test_popup_layout")

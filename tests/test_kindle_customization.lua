@@ -133,6 +133,18 @@ package.loaded["ffi/util"] = {
     end,
 }
 package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+package.loaded["libs/libkoreader-lfs"] = {
+    attributes = function(path, field)
+        if not T.fileExists(path) then
+            return nil
+        end
+        if field == "mode" then
+            return "file"
+        end
+        return { mode = "file" }
+    end,
+    dir = function() return function() return nil end end,
+}
 
 local noop = function() end
 local proxy_mt = { __index = function() return noop end }

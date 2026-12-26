@@ -246,4 +246,90 @@ do
     T.rmrf(tmp_dir)
 end
 
+-- 7. O(1) random-seek fallback lookup (.idx > 8 KiB) + cached .ifo index scan
+do
+    local tmp_dir = "/tmp/floatdict_wr_idx_test_" .. tostring(math.random(100000, 999999))
+    local small_dir = tmp_dir .. "/small"
+    local large_dir = tmp_dir .. "/large"
+    os.execute('mkdir -p "' .. small_dir .. '" "' .. large_dir .. '"')
+
+    local function writeIdx(dir, bookname, count)
+        local ifo = assert(io.open(dir .. "/d.ifo", "wb"))
+        ifo:write("StarDict's dict ifo file\nbookname=" .. bookname .. "\nwordcount=" .. count .. "\n")
+        ifo:close()
+        local idx = assert(io.open(dir .. "/d.idx", "wb"))
+        local tail = "\0\0\0\0\1\0\0\0\12" -- NUL terminator + 4-byte offset + 4-byte size (with NUL bytes)
+        for i = 1, count do
+            idx:write("word_" .. string.format("%04d", i) .. tail)
+        end
+        idx:close()
+        return dir .. "/d.idx"
+    end
+
+    local small_idx = writeIdx(small_dir, "SmallDict", 10)
+    local large_idx = writeIdx(large_dir, "LargeDict", 1200) -- > 20 KiB (> 8 KiB threshold)
+
+    local dir_scans = 0
+    local lfs_mod = package.loaded["libs/libkoreader-lfs"]
+    local orig_attr, orig_dir = lfs_mod.attributes, lfs_mod.dir
+    local files = {
+        [small_dir .. "/d.ifo"] = true,
+        [small_idx] = true,
+        [large_dir .. "/d.ifo"] = true,
+        [large_idx] = true,
+    }
+    local sizes = {}
+    for p in pairs(files) do
+        local d = T.readFile(p)
+        sizes[p] = d and #d or 0
+    end
+    lfs_mod.attributes = function(p, field)
+        local mode = nil
+        if p == small_dir or p == large_dir then
+            mode = "directory"
+        elseif files[p] then
+            mode = "file"
+        end
+        if not mode then return nil end
+        if field == "mode" then return mode end
+        if field == "size" then return sizes[p] or 0 end
+        if field == "modification" then return 12345 end
+        return { mode = mode, size = sizes[p] or 0, modification = 12345 }
+    end
+    lfs_mod.dir = function(p)
+        dir_scans = dir_scans + 1
+        local list = (p == small_dir or p == large_dir) and { "d.ifo", "d.idx" } or {}
+        local i = 0
+        return function()
+            i = i + 1
+            return list[i]
+        end
+    end
+
+    local function make_fb_plugin(dir, name)
+        return {
+            ui = { dictionary = { data_dir = dir } },
+            getActiveDictionaryNames = function() return { name } end,
+        }
+    end
+
+    local s_pick = WordReview:pickFallbackWord(make_fb_plugin(small_dir, "SmallDict"))
+    T.check(s_pick and s_pick.word and s_pick.word:match("^word_%d%d%d%d$") ~= nil,
+        "small .idx fallback returns a valid headword")
+
+    dir_scans = 0
+    local l_pick1 = WordReview:pickFallbackWord(make_fb_plugin(large_dir, "LargeDict"))
+    T.check(l_pick1 and l_pick1.word and l_pick1.word:match("^word_%d%d%d%d$") ~= nil,
+        "large .idx (>8 KiB) random-seek fallback returns a valid headword despite NUL tails")
+    T.check(dir_scans == 1, "large .idx fallback scans data_dir only once (got " .. dir_scans .. ")")
+
+    local l_pick2 = WordReview:pickFallbackWord(make_fb_plugin(large_dir, "LargeDict"))
+    T.check(l_pick2 and l_pick2.word and l_pick2.word:match("^word_%d%d%d%d$") ~= nil,
+        "second large .idx fallback returns a valid headword")
+    T.check(dir_scans == 1, "cached .ifo index avoids rescanning data_dir on second call (got " .. dir_scans .. ")")
+
+    lfs_mod.attributes, lfs_mod.dir = orig_attr, orig_dir
+    T.rmrf(tmp_dir)
+end
+
 T.finish("test_wordreview")

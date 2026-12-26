@@ -237,8 +237,13 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 		local DOUBLE_UNDERLINE_GAP = 3
 
 		-- Size of one wave cycle for "Wavy underline"/"Wavy fill", in
-		-- pixels (width, height)
+		-- pixels (width, height). Full sine period is 2 * WAVY_SIZE.w.
 		local WAVY_SIZE = { w = 7, h = 4 }
+		local WAVY_PERIOD = WAVY_SIZE.w * 2
+		local WAVY_DY_LUT = {}
+		for i = 0, WAVY_PERIOD - 1 do
+			WAVY_DY_LUT[i] = math.floor(math.sin(i / WAVY_SIZE.w * math.pi) * WAVY_SIZE.h + 0.5)
+		end
 		-- Vertical gap between wave cycles when filling a band (Wavy fill)
 		local WAVY_FILL_ROW_GAP = 4
 		-- ─────────────────────────────────────────────────────────────────
@@ -284,6 +289,83 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 			wavy_fill = true,
 		}
 
+		local LINE_COLOR_CACHE = {}
+
+		local function paintColor(bb, is_color8, px, py, pw, ph, use_color)
+			if is_color8 then
+				bb:paintRect(px, py, pw, ph, use_color)
+			else
+				bb:paintRectRGB32(px, py, pw, ph, use_color)
+			end
+		end
+
+		local function lineColor(is_color8, color, style_id)
+			if not is_color8 then
+				return color
+			end
+			local darkness = LINE_DARKNESS[style_id]
+			if type(darkness) ~= "number" then
+				darkness = 1.0
+			end
+			local cached = LINE_COLOR_CACHE[style_id]
+			if cached and cached.darkness == darkness then
+				return cached.color
+			end
+			local level = math.floor((1 - darkness) * 255 + 0.5)
+			level = math.max(0, math.min(255, level))
+			local c = Blitbuffer.Color8(level)
+			LINE_COLOR_CACHE[style_id] = { darkness = darkness, color = c }
+			return c
+		end
+
+		local function paintBorder(bb, is_color8, bx, by, bw, bh, thick, use_color)
+			if bb.paintBorder then
+				bb:paintBorder(bx, by, bw, bh, thick, use_color)
+			else
+				paintColor(bb, is_color8, bx, by, bw, thick, use_color)                     -- top
+				paintColor(bb, is_color8, bx, by + bh - thick, bw, thick, use_color)         -- bottom
+				paintColor(bb, is_color8, bx, by, thick, bh, use_color)                      -- left
+				paintColor(bb, is_color8, bx + bw - thick, by, thick, bh, use_color)         -- right
+			end
+		end
+
+		local function paintBlend(bb, is_color8, color, px, py, pw, ph, stripe_gap)
+			for row = 0, ph - 1, stripe_gap do
+				paintColor(bb, is_color8, px, py + row, pw, 1, color)
+			end
+		end
+
+		local function paintDiagonalHatch(bb, is_color8, x, y, w, h, spacing, thick, use_color)
+			local half = math.floor(thick / 2)
+			for offset = -h, w, spacing do
+				for i = 0, h - 1 do
+					local px = x + offset + i
+					local py = y + h - 1 - i
+					if px >= x and px < x + w then
+						paintColor(bb, is_color8, px - half, py, thick, 1, use_color)
+					end
+				end
+			end
+		end
+
+		local function paintGrid(bb, is_color8, x, y, w, h, spacing, thick, use_color)
+			for gy = 0, h, spacing do
+				paintColor(bb, is_color8, x, y + math.min(gy, h - thick), w, thick, use_color)
+			end
+			for gx = 0, w, spacing do
+				paintColor(bb, is_color8, x + math.min(gx, w - thick), y, thick, h, use_color)
+			end
+		end
+
+		local function paintDots(bb, is_color8, x, y, w, h, spacing, dot_size, use_color)
+			local half_spacing = math.floor(spacing / 2)
+			for gy = half_spacing, h, spacing do
+				for gx = half_spacing, w, spacing do
+					paintColor(bb, is_color8, x + gx, y + gy, dot_size, dot_size, use_color)
+				end
+			end
+		end
+
 		ReaderView.drawHighlightRect = function(self, bb, orig_x, orig_y, rect, drawer, color, draw_note_mark)
 			if not custom_drawers[drawer] then
 				-- Not one of ours: fall back to KOReader's normal drawing
@@ -296,231 +378,111 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 			color = color or Blitbuffer.COLOR_BLACK
 			local is_color8 = Blitbuffer.isColor8(color)
 
-			-- Paints with an explicit color instead of the closured "color"
-			-- above; paint() below is just this with "color" as the
-			-- default, kept so every solid-fill style's call sites don't
-			-- need to change. Used directly by the LINE_STYLE_IDS styles so
-			-- each one can be painted in its own user-configured darkness
-			-- (see lineColor below) without touching the highlight's own
-			-- assigned color for anything else (the solid fills, the note
-			-- mark indicator, ...).
-			local function paintColor(px, py, pw, ph, use_color)
-				if is_color8 then
-					bb:paintRect(px, py, pw, ph, use_color)
-				else
-					bb:paintRectRGB32(px, py, pw, ph, use_color)
-				end
-			end
-
-			local function paint(px, py, pw, ph)
-				paintColor(px, py, pw, ph, color)
-			end
-
-			-- Maps a style's user-configured 0.0-1.0 darkness (see
-			-- LINE_DARKNESS / getLineDarkness/setLineDarkness further down)
-			-- to an actual paint color for that line/dot style: 1.0 ->
-			-- solid black, 0.0 -> white/invisible, same formula as
-			-- getPopupBorderColor uses for the popup border darkness
-			-- setting. Grayscale (Color8) screens only -- the vast majority
-			-- of e-ink devices -- since blending would need a different,
-			-- color-specific formula on RGB32 screens; there, the
-			-- highlight's own assigned color is used unmodified so color
-			-- highlighting keeps working exactly as before.
-			local function lineColor(style_id)
-				if not is_color8 then
-					return color
-				end
-				local darkness = LINE_DARKNESS[style_id]
-				if type(darkness) ~= "number" then
-					darkness = 1.0
-				end
-				local level = math.floor((1 - darkness) * 255 + 0.5)
-				level = math.max(0, math.min(255, level))
-				return Blitbuffer.Color8(level)
-			end
-
-			-- Outline-drawing helper for Rectangle: draws a border "thick"
-			-- pixels wide using the same paintColor() used everywhere else,
-			-- so it works on both color8 and RGB32 buffers. use_color
-			-- defaults to the highlight's own color, but callers pass a
-			-- lineColor() result to make the border darkness-adjustable.
-			local function paintBorder(bx, by, bw, bh, thick, use_color)
-				use_color = use_color or color
-				if bb.paintBorder then
-					bb:paintBorder(bx, by, bw, bh, thick, use_color)
-				else
-					paintColor(bx, by, bw, thick, use_color)                     -- top
-					paintColor(bx, by + bh - thick, bw, thick, use_color)         -- bottom
-					paintColor(bx, by, thick, bh, use_color)                      -- left
-					paintColor(bx + bw - thick, by, thick, bh, use_color)         -- right
-				end
-			end
-
-			-- Fills (px,py,pw,ph) with "color" so the covered text stays
-			-- legible, used by the three solid-fill styles. KOReader's
-			-- Blitbuffer has no blendRect/opacity-aware paintRect (calling
-			-- those crashes the native reader instead of raising a Lua
-			-- error), so instead of faking translucency we vary how dense
-			-- the paint is: darker styles use closer-packed horizontal
-			-- strokes, lighter styles use sparser ones. Same paint()/color
-			-- path as every other style here, just a different density.
-			local function paintBlend(px, py, pw, ph, stripe_gap)
-				for row = 0, ph - 1, stripe_gap do
-					paint(px, py + row, pw, 1)
-				end
-			end
-
-			-- Draws a full diagonal hatch (single direction, bottom-left to
-			-- top-right) across the whole highlight rect. "spacing" is the
-			-- perpendicular distance between line centers; "thick" is line
-			-- thickness. Lines are drawn as 1px-wide diagonal steps, offset
-			-- across the box width, so it works identically on color8 and
-			-- RGB32 buffers without needing a native line primitive.
-			-- use_color defaults to the highlight's own color; callers pass
-			-- a lineColor() result to make the hatch darkness-adjustable.
-			local function paintDiagonalHatch(spacing, thick, use_color)
-				use_color = use_color or color
-				local half = math.floor(thick / 2)
-				for offset = -h, w, spacing do
-					for i = 0, h - 1 do
-						local px = x + offset + i
-						local py = y + h - 1 - i
-						if px >= x and px < x + w then
-							paintColor(px - half, py, thick, 1, use_color)
-						end
-					end
-				end
-			end
-
-			-- Draws an evenly-spaced grid (horizontal + vertical lines)
-			-- across the whole highlight rect. use_color as above.
-			local function paintGrid(spacing, thick, use_color)
-				use_color = use_color or color
-				for gy = 0, h, spacing do
-					paintColor(x, y + math.min(gy, h - thick), w, thick, use_color)
-				end
-				for gx = 0, w, spacing do
-					paintColor(x + math.min(gx, w - thick), y, thick, h, use_color)
-				end
-			end
-
-			-- Draws an evenly-spaced field of small square dots across the
-			-- whole highlight rect. use_color as above.
-			local function paintDots(spacing, dot_size, use_color)
-				use_color = use_color or color
-				for gy = math.floor(spacing / 2), h, spacing do
-					for gx = math.floor(spacing / 2), w, spacing do
-						paintColor(x + gx, y + gy, dot_size, dot_size, use_color)
-					end
-				end
-			end
-
 			if drawer == "solid_medium" then
-				paintBlend(x, y, w, h, SOLID_MEDIUM_GAP)
+				paintBlend(bb, is_color8, color, x, y, w, h, SOLID_MEDIUM_GAP)
 
 			elseif drawer == "solid_light" then
-				paintBlend(x, y, w, h, SOLID_LIGHT_GAP)
+				paintBlend(bb, is_color8, color, x, y, w, h, SOLID_LIGHT_GAP)
 
 			elseif drawer == "dotted_fill" then
 				local thick = LINE_THICKNESS.dotted_fill
-				paintDots(DOTTED_FILL_SPACING, thick, lineColor("dotted_fill"))
+				paintDots(bb, is_color8, x, y, w, h, DOTTED_FILL_SPACING, thick, lineColor(is_color8, color, "dotted_fill"))
 
 			elseif drawer == "diagonal" then
 				local thick = LINE_THICKNESS.diagonal
-				paintDiagonalHatch(DIAGONAL_SPACING, thick, lineColor("diagonal"))
+				paintDiagonalHatch(bb, is_color8, x, y, w, h, DIAGONAL_SPACING, thick, lineColor(is_color8, color, "diagonal"))
 
 			elseif drawer == "grid" then
 				local thick = LINE_THICKNESS.grid
-				paintGrid(GRID_SPACING, thick, lineColor("grid"))
+				paintGrid(bb, is_color8, x, y, w, h, GRID_SPACING, thick, lineColor(is_color8, color, "grid"))
 
 			elseif drawer == "outline_thick" then
 				local thick = LINE_THICKNESS.outline_thick
-				paintBorder(x, y, w, h, thick, lineColor("outline_thick"))
+				paintBorder(bb, is_color8, x, y, w, h, thick, lineColor(is_color8, color, "outline_thick"))
 
 			elseif drawer == "crosshatch" then
 				local thick = LINE_THICKNESS.crosshatch
-				local c_color = lineColor("crosshatch")
-				paintDiagonalHatch(CROSSHATCH_SPACING, thick, c_color)
+				local half = math.floor(thick / 2)
+				local c_color = lineColor(is_color8, color, "crosshatch")
+				paintDiagonalHatch(bb, is_color8, x, y, w, h, CROSSHATCH_SPACING, thick, c_color)
 				-- Second pass, mirrored, to cross the first set of lines.
 				for offset = -h, w, CROSSHATCH_SPACING do
 					for i = 0, h - 1 do
 						local px = x + offset + i
 						local py = y + i
 						if px >= x and px < x + w then
-							local half = math.floor(thick / 2)
-							paintColor(px - half, py, thick, 1, c_color)
+							paintColor(bb, is_color8, px - half, py, thick, 1, c_color)
 						end
 					end
 				end
 
 			elseif drawer == "plain_underline" then
 				local thick = LINE_THICKNESS.plain_underline
-				local u_color = lineColor("plain_underline")
-				paintColor(x, y + h - thick, w, thick, u_color)
+				local u_color = lineColor(is_color8, color, "plain_underline")
+				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
 
 			elseif drawer == "dash_underline" then
 				local thick = LINE_THICKNESS.dash_underline
-				local u_color = lineColor("dash_underline")
+				local u_color = lineColor(is_color8, color, "dash_underline")
 				local dash_len, gap_len = DASH_UNDERLINE_SIZE.dash, DASH_UNDERLINE_SIZE.gap
 				for i = 0, w, dash_len + gap_len do
 					local dw = math.min(dash_len, w - i)
 					if dw > 0 then
-						paintColor(x + i, y + h - thick, dw, thick, u_color)
+						paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
 					end
 				end
 
 			elseif drawer == "thick_underline" then
 				local thick = LINE_THICKNESS.thick_underline
-				local u_color = lineColor("thick_underline")
-				paintColor(x, y + h - thick, w, thick, u_color)
+				local u_color = lineColor(is_color8, color, "thick_underline")
+				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
 
 			elseif drawer == "dotted_underline" then
 				local thick = LINE_THICKNESS.dotted_underline
-				local u_color = lineColor("dotted_underline")
+				local u_color = lineColor(is_color8, color, "dotted_underline")
 				local dot_len, gap_len = DOTTED_UNDERLINE_SIZE.dot, DOTTED_UNDERLINE_SIZE.gap
 				for i = 0, w, dot_len + gap_len do
 					local dw = math.min(dot_len, w - i)
 					if dw > 0 then
-						paintColor(x + i, y + h - thick, dw, thick, u_color)
+						paintColor(bb, is_color8, x + i, y + h - thick, dw, thick, u_color)
 					end
 				end
 
 			elseif drawer == "double_underline" then
 				local thick = LINE_THICKNESS.double_underline
-				local u_color = lineColor("double_underline")
+				local u_color = lineColor(is_color8, color, "double_underline")
 				-- Bottom line flush with the text baseline, same as the
 				-- other underline styles; the second line sits directly
 				-- above it, separated by a small fixed gap.
-				paintColor(x, y + h - thick, w, thick, u_color)
-				paintColor(x, y + h - thick - DOUBLE_UNDERLINE_GAP - thick, w, thick, u_color)
+				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
+				paintColor(bb, is_color8, x, y + h - thick - DOUBLE_UNDERLINE_GAP - thick, w, thick, u_color)
 
 			elseif drawer == "fine_underline" then
 				local thick = LINE_THICKNESS.fine_underline
-				local u_color = lineColor("fine_underline")
-				paintColor(x, y + h - thick, w, thick, u_color)
+				local u_color = lineColor(is_color8, color, "fine_underline")
+				paintColor(bb, is_color8, x, y + h - thick, w, thick, u_color)
 
 			elseif drawer == "wavy_underline" then
 				local thick = LINE_THICKNESS.wavy_underline
-				local u_color = lineColor("wavy_underline")
-				local wave_w, wave_h = WAVY_SIZE.w, WAVY_SIZE.h
+				local u_color = lineColor(is_color8, color, "wavy_underline")
 				local cy = y + h - 2
 				for i = 0, w - 1 do
-					local dy = math.floor(math.sin(i / wave_w * math.pi) * wave_h + 0.5)
-					paintColor(x + i, cy + dy, 1, thick, u_color)
+					local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
+					paintColor(bb, is_color8, x + i, cy + dy, 1, thick, u_color)
 				end
 
 			elseif drawer == "wavy_fill" then
 				local thick = LINE_THICKNESS.wavy_fill
-				local wf_color = lineColor("wavy_fill")
-				local wave_w, wave_h = WAVY_SIZE.w, WAVY_SIZE.h
+				local wf_color = lineColor(is_color8, color, "wavy_fill")
+				local wave_h = WAVY_SIZE.h
 				local row = 0
 				while row < h do
 					local cy = y + row + wave_h
 					for i = 0, w - 1 do
-						local dy = math.floor(math.sin(i / wave_w * math.pi) * wave_h + 0.5)
+						local dy = WAVY_DY_LUT[i % WAVY_PERIOD]
 						local py = cy + dy
 						if py < y + h then
-							paintColor(x + i, py, 1, thick, wf_color)
+							paintColor(bb, is_color8, x + i, py, 1, thick, wf_color)
 						end
 					end
 					row = row + wave_h * 2 + WAVY_FILL_ROW_GAP
@@ -531,7 +493,7 @@ if not UIManager._floatingdictionary_highlight_styles_patched then
 			-- highlight has an attached note, so that still works normally.
 			if self.highlight.note_mark ~= nil and draw_note_mark ~= nil then
 				if self.highlight.note_mark == "underline" then
-					paint(x, y + h - 1, w, Size.line.medium)
+					paintColor(bb, is_color8, x, y + h - 1, w, Size.line.medium, color)
 				end
 			end
 		end

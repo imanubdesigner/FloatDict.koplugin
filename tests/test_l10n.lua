@@ -237,4 +237,25 @@ for _, code in ipairs({ "es", "it", "pt", "pt-BR" }) do
     end
 end
 
+-- 4. language code is cached across gettext() calls and invalidated by setLanguage()
+do
+    local read_count = 0
+    local orig_read = G_reader_settings.readSetting
+    G_reader_settings.readSetting = function(self, ...)
+        read_count = read_count + 1
+        return orig_read(self, ...)
+    end
+    L.setLanguage("it")
+    local first_it = L.gettext("Highlight")
+    local before = read_count
+    for _ = 1, 50 do
+        T.check(L.gettext("Highlight") == first_it, "cached gettext keeps Italian translation")
+    end
+    T.check(read_count == before, "repeated gettext() calls do not re-read settings")
+    L.setLanguage("en")
+    T.check(L.getLanguage() == "en", "setLanguage updates cached language immediately")
+    T.check(L.gettext("Highlight") == "Highlight", "gettext switches to English after setLanguage('en')")
+    G_reader_settings.readSetting = orig_read
+end
+
 T.finish("test_l10n")

@@ -664,4 +664,77 @@ do
     package.loaded["ui/widget/scrollhtmlwidget"].new = orig_shw_new
 end
 
+-- 5. getInstalledDictionaryNames caches disk scan and invalidates on data_dir change / manual call
+do
+    local Dicts = dofile(T.plugin .. "/modules/dictionaries.lua")
+    local tmp_dir = "/tmp/floatdict_dicts_cache_" .. tostring(math.random(100000, 999999))
+    local dir_a = tmp_dir .. "/a"
+    local dir_b = tmp_dir .. "/b"
+    os.execute('mkdir -p "' .. dir_a .. '" "' .. dir_b .. '"')
+    local fa = assert(io.open(dir_a .. "/alpha.ifo", "wb"))
+    fa:write("StarDict's dict ifo file\nbookname=AlphaDict\n")
+    fa:close()
+    local fb = assert(io.open(dir_b .. "/beta.ifo", "wb"))
+    fb:write("StarDict's dict ifo file\nbookname=BetaDict\n")
+    fb:close()
+
+    local dir_scans = 0
+    local mtimes = { [dir_a] = 100, [dir_b] = 200 }
+    local orig_lfs = package.loaded["libs/libkoreader-lfs"]
+    package.loaded["libs/libkoreader-lfs"] = {
+        attributes = function(p, field)
+            if p == dir_a or p == dir_b then
+                if field == "modification" then return mtimes[p] end
+                if field == "mode" then return "directory" end
+                return { mode = "directory", modification = mtimes[p] }
+            elseif p == dir_a .. "/alpha.ifo" or p == dir_b .. "/beta.ifo" then
+                if field == "mode" then return "file" end
+                return { mode = "file" }
+            end
+            return nil
+        end,
+        dir = function(p)
+            dir_scans = dir_scans + 1
+            local list = (p == dir_a) and { "alpha.ifo" } or ((p == dir_b) and { "beta.ifo" } or {})
+            local i = 0
+            return function()
+                i = i + 1
+                return list[i]
+            end
+        end,
+    }
+    -- Re-load dictionaries module against the mocked lfs.
+    package.loaded["floatingdictionary.modules/dictionaries"] = nil
+    local MockedDicts = dofile(T.plugin .. "/modules/dictionaries.lua")
+    local P = {}
+    MockedDicts.attach(P)
+    local inst = setmetatable({ ui = { dictionary = { data_dir = dir_a, enabled_dict_names = { "LiveOnly" } } } }, { __index = P })
+
+    local r1 = inst:getInstalledDictionaryNames()
+    T.check(#r1 == 2 and r1[1] == "AlphaDict" and r1[2] == "LiveOnly",
+        "initial scan merges disk dict and live enabled_dict_names")
+    local scans_after_first = dir_scans
+    T.check(scans_after_first >= 1, "initial call scanned disk")
+
+    inst.ui.dictionary.enabled_dict_names = { "SwitchedProfileDict" }
+    local r2 = inst:getInstalledDictionaryNames()
+    T.check(dir_scans == scans_after_first, "second call reuses cached disk scan")
+    T.check(#r2 == 2 and r2[1] == "AlphaDict" and r2[2] == "SwitchedProfileDict",
+        "cached disk scan still merges live enabled_dict_names")
+
+    inst:invalidateInstalledDictionariesCache()
+    inst:getInstalledDictionaryNames()
+    T.check(dir_scans > scans_after_first, "invalidateInstalledDictionariesCache triggers rescan")
+    local scans_after_manual = dir_scans
+
+    inst.ui.dictionary.data_dir = dir_b
+    local r3 = inst:getInstalledDictionaryNames()
+    T.check(dir_scans > scans_after_manual, "changing data_dir invalidates cache")
+    T.check(r3[1] == "BetaDict", "new data_dir returns BetaDict")
+
+    package.loaded["libs/libkoreader-lfs"] = orig_lfs
+    package.loaded["floatingdictionary.modules/dictionaries"] = Dicts
+    T.rmrf(tmp_dir)
+end
+
 T.finish("test_dict_compat_and_nav")

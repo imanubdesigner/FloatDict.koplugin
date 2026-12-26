@@ -33,7 +33,62 @@ local Screen = Device.screen
 -- gray (#808080). For any .svg file containing `currentColor`, write a cached
 -- copy with `currentColor` replaced by `#000000` so icons render crisp black
 -- without modifying the user's original file.
+-- Bounded LRU cache (avoids unbounded growth across large icon packs while
+-- skipping repeated FAT32 reads/rewrites for active toolbar icons).
+local SVG_CACHE_MAX_ENTRIES = 128
 local svg_resolve_cache = {}
+local svg_cache_count = 0
+local svg_cache_seq = 0
+local cached_lfs
+local cached_svg_cache_dir
+local svg_cache_dir_ready = false
+
+local function getLfs()
+	local loaded = package.loaded["libs/libkoreader-lfs"]
+	if loaded ~= nil then
+		return loaded
+	end
+	if cached_lfs == nil then
+		local ok, mod = pcall(require, "libs/libkoreader-lfs")
+		cached_lfs = (ok and type(mod) == "table" and mod) or false
+	end
+	return cached_lfs
+end
+
+local function svgCacheGet(key)
+	local entry = svg_resolve_cache[key]
+	if entry then
+		svg_cache_seq = svg_cache_seq + 1
+		entry.seq = svg_cache_seq
+		return entry.path
+	end
+	return nil
+end
+
+local function svgCacheSet(key, path)
+	svg_cache_seq = svg_cache_seq + 1
+	local existing = svg_resolve_cache[key]
+	if existing then
+		existing.path = path
+		existing.seq = svg_cache_seq
+		return
+	end
+	if svg_cache_count >= SVG_CACHE_MAX_ENTRIES then
+		local oldest_key, oldest_seq
+		for k, entry in pairs(svg_resolve_cache) do
+			if not oldest_seq or entry.seq < oldest_seq then
+				oldest_key = k
+				oldest_seq = entry.seq
+			end
+		end
+		if oldest_key ~= nil then
+			svg_resolve_cache[oldest_key] = nil
+			svg_cache_count = svg_cache_count - 1
+		end
+	end
+	svg_resolve_cache[key] = { path = path, seq = svg_cache_seq }
+	svg_cache_count = svg_cache_count + 1
+end
 
 local function hashString(s)
 	local h = 5381
@@ -49,14 +104,18 @@ local function getSvgCacheDir()
 		and (DataStorage:getDataDir() .. "/cache")
 		or "/tmp"
 	local dir = base .. "/floatdict-svg"
-	local ok_u, util = pcall(require, "util")
-	if ok_u and util and type(util.makePath) == "function" then
-		pcall(util.makePath, dir)
-	else
-		local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
-		if ok_lfs and lfs and type(lfs.mkdir) == "function" then
-			pcall(lfs.mkdir, dir)
+	if cached_svg_cache_dir ~= dir or not svg_cache_dir_ready then
+		local ok_u, util = pcall(require, "util")
+		if ok_u and util and type(util.makePath) == "function" then
+			pcall(util.makePath, dir)
+		else
+			local lfs = getLfs()
+			if lfs and type(lfs.mkdir) == "function" then
+				pcall(lfs.mkdir, dir)
+			end
 		end
+		cached_svg_cache_dir = dir
+		svg_cache_dir_ready = true
 	end
 	return dir
 end
@@ -66,12 +125,13 @@ local function resolveIconFile(path)
 		return path
 	end
 
-	local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
-	local attr = (ok_lfs and lfs and type(lfs.attributes) == "function") and lfs.attributes(path) or nil
+	local lfs = getLfs()
+	local attr = (lfs and type(lfs.attributes) == "function") and lfs.attributes(path) or nil
 	local stamp = attr and (tostring(attr.modification or 0) .. ":" .. tostring(attr.size or 0)) or ""
 	local cache_key = path .. "|" .. stamp
-	if svg_resolve_cache[cache_key] then
-		return svg_resolve_cache[cache_key]
+	local cached = svgCacheGet(cache_key)
+	if cached then
+		return cached
 	end
 
 	local fh = io.open(path, "rb")
@@ -82,17 +142,23 @@ local function resolveIconFile(path)
 	fh:close()
 
 	if not raw or not raw:lower():find("currentcolor", 1, true) then
-		svg_resolve_cache[cache_key] = path
+		svgCacheSet(cache_key, path)
 		return path
 	end
 
 	local fixed = raw:gsub("[cC][uU][rR][rR][eE][nN][tT][cC][oO][lL][oO][rR]", "#000000")
 	local out_path = getSvgCacheDir() .. "/" .. hashString(cache_key) .. ".svg"
-	local out_attr = (ok_lfs and lfs and type(lfs.attributes) == "function") and lfs.attributes(out_path) or nil
+	local out_attr = (lfs and type(lfs.attributes) == "function") and lfs.attributes(out_path) or nil
 	if not (out_attr and out_attr.mode == "file" and (out_attr.size == nil or out_attr.size > 0)) then
 		local out = io.open(out_path, "wb")
 		if not out then
-			return path
+			-- Cache directory may have been cleared externally; retry mkdir once.
+			svg_cache_dir_ready = false
+			out_path = getSvgCacheDir() .. "/" .. hashString(cache_key) .. ".svg"
+			out = io.open(out_path, "wb")
+			if not out then
+				return path
+			end
 		end
 		local ok_w = out:write(fixed)
 		local ok_c = out:close()
@@ -102,7 +168,7 @@ local function resolveIconFile(path)
 		end
 	end
 
-	svg_resolve_cache[cache_key] = out_path
+	svgCacheSet(cache_key, out_path)
 	return out_path
 end
 

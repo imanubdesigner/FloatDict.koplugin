@@ -58,9 +58,16 @@ L.DEFAULT_LANGUAGE = "en"
 
 local SETTING_LANGUAGE = "floatingdictionary_language"
 
+local VALID_LANGUAGES = {}
+for _, lang in ipairs(L.AVAILABLE_LANGUAGES) do
+	VALID_LANGUAGES[lang.code] = true
+end
+
 -- Populated lazily by loadLanguage(). Keyed by language code, each value a
 -- table of { [msgid] = msgstr }.
 local catalog_cache = {}
+local cached_language
+local cached_settings_ref
 
 -- Directory this module lives in (the plugin's own folder), so .po files
 -- are found regardless of KOReader's current working directory.
@@ -163,25 +170,36 @@ local function loadLanguage(code)
 	return catalog
 end
 
--- Returns the currently selected language code, falling back to the
--- default if nothing has been chosen yet or the saved choice is no longer
--- shipped with the plugin.
-function L.getLanguage()
-	local code = G_reader_settings and G_reader_settings:readSetting(SETTING_LANGUAGE)
-	if not code then
-		return L.DEFAULT_LANGUAGE
-	end
-	for _, lang in ipairs(L.AVAILABLE_LANGUAGES) do
-		if lang.code == code then
-			return code
-		end
+local function resolveLanguageCode(code)
+	if code and VALID_LANGUAGES[code] then
+		return code
 	end
 	return L.DEFAULT_LANGUAGE
+end
+
+-- Returns the currently selected language code, cached in memory and updated
+-- via L.setLanguage() so every gettext() call avoids settings reads and table scans.
+function L.getLanguage()
+	if cached_language ~= nil and cached_settings_ref == G_reader_settings then
+		return cached_language
+	end
+	local code = G_reader_settings and G_reader_settings:readSetting(SETTING_LANGUAGE)
+	local resolved = resolveLanguageCode(code)
+	if G_reader_settings then
+		cached_language = resolved
+		cached_settings_ref = G_reader_settings
+	end
+	return resolved
 end
 
 function L.setLanguage(code)
 	if G_reader_settings then
 		G_reader_settings:saveSetting(SETTING_LANGUAGE, code)
+		cached_language = resolveLanguageCode(code)
+		cached_settings_ref = G_reader_settings
+	else
+		cached_language = nil
+		cached_settings_ref = nil
 	end
 end
 

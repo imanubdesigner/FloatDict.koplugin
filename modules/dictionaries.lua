@@ -466,6 +466,25 @@ function FloatingDictionary:getTranslationDictionaries(word)
 	return ordered
 end
 
+-- In-memory cache for disk-scanned .ifo booknames, invalidated when data_dir
+-- changes, root directory mtime changes, or invalidateInstalledDictionariesCache()
+-- is called (e.g. when the user explicitly opens the Dictionary order menu).
+-- Kept separate from enabled_dict_names so profile/preset switches always show
+-- live enabled dictionaries without rescanning FAT32.
+local installed_dicts_cache = {
+	data_dir = nil,
+	mtime = nil,
+	ext_mtime = nil,
+	names = nil,
+}
+
+function FloatingDictionary:invalidateInstalledDictionariesCache()
+	installed_dicts_cache.data_dir = nil
+	installed_dicts_cache.mtime = nil
+	installed_dicts_cache.ext_mtime = nil
+	installed_dicts_cache.names = nil
+end
+
 -- Scans the StarDict data directories (same layout ReaderDictionary uses)
 -- for installed dictionaries' display names, so the settings menu can list
 -- them as checkable options without the user typing anything by hand.
@@ -487,34 +506,58 @@ function FloatingDictionary:getInstalledDictionaryNames()
 		or (os.getenv("STARDICT_DATA_DIR"))
 		or (DataStorage:getDataDir() .. "/data/dict")
 
-	local function scanDir(path)
-		local ok, iter, dir_obj = pcall(lfs.dir, path)
-		if ok then
-			for name in iter, dir_obj do
-				if name ~= "." and name ~= ".." and name ~= "res" then
-					local fullpath = path .. "/" .. name
-					local attr = lfs.attributes(fullpath)
-					if attr and attr.mode == "directory" then
-						scanDir(fullpath)
-					elseif attr and attr.mode == "file" and fullpath:match("%.ifo$") then
-						local f = io.open(fullpath, "r")
-						if f then
-							local content = f:read("*all")
-							f:close()
-							local dictname = content:match("\nbookname=(.-)\r?\n") or content:match("^bookname=(.-)\r?\n")
-							if dictname and not seen[dictname] then
-								table.insert(names, dictname)
-								seen[dictname] = true
+	local mtime = lfs.attributes(data_dir, "modification")
+	local ext_mtime = lfs.attributes(data_dir .. "_ext", "modification")
+	local cached_names
+	if installed_dicts_cache.names
+		and installed_dicts_cache.data_dir == data_dir
+		and installed_dicts_cache.mtime == mtime
+		and installed_dicts_cache.ext_mtime == ext_mtime then
+		cached_names = installed_dicts_cache.names
+	else
+		cached_names = {}
+		local scanned_seen = {}
+		local function scanDir(path)
+			local ok, iter, dir_obj = pcall(lfs.dir, path)
+			if ok then
+				for name in iter, dir_obj do
+					if name ~= "." and name ~= ".." and name ~= "res" then
+						local fullpath = path .. "/" .. name
+						local attr = lfs.attributes(fullpath)
+						if attr and attr.mode == "directory" then
+							scanDir(fullpath)
+						elseif attr and attr.mode == "file" and fullpath:match("%.ifo$") then
+							local f = io.open(fullpath, "r")
+							if f then
+								local content = f:read("*all")
+								f:close()
+								local dictname = content:match("\nbookname=(.-)\r?\n") or content:match("^bookname=(.-)\r?\n")
+								if dictname and not scanned_seen[dictname] then
+									table.insert(cached_names, dictname)
+									scanned_seen[dictname] = true
+								end
 							end
 						end
 					end
 				end
 			end
 		end
+
+		scanDir(data_dir)
+		scanDir(data_dir .. "_ext")
+		installed_dicts_cache.data_dir = data_dir
+		installed_dicts_cache.mtime = mtime
+		installed_dicts_cache.ext_mtime = ext_mtime
+		installed_dicts_cache.names = cached_names
 	end
 
-	scanDir(data_dir)
-	scanDir(data_dir .. "_ext")
+	for _, dictname in ipairs(cached_names) do
+		if not seen[dictname] then
+			table.insert(names, dictname)
+			seen[dictname] = true
+		end
+	end
+
 	table.sort(names)
 	return names
 end

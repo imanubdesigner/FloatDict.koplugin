@@ -349,6 +349,31 @@ local function getDocFontFamily(plugin)
 	return nil
 end
 
+local DOC_FONT_FACE_CACHE_MAX = 64
+local FONT_FACE_CSS_CACHE_MAX = 32
+local doc_font_face_cache = {}
+local doc_font_face_count = 0
+local font_face_css_cache = {}
+local font_face_css_count = 0
+local cached_cre_engine
+
+local function getCreEngine()
+	local loaded_credoc = package.loaded["document/credocument"]
+	if cached_cre_engine and (loaded_credoc == nil or cached_cre_engine._credoc == loaded_credoc) then
+		return cached_cre_engine.cre
+	end
+	local ok, credoc = pcall(require, "document/credocument")
+	if not ok or not credoc or not credoc.engineInit then
+		return nil
+	end
+	local ok2, cre = pcall(credoc.engineInit, credoc)
+	if not ok2 or not cre or not cre.getFontFaceFilenameAndFaceIndex then
+		return nil
+	end
+	cached_cre_engine = { _credoc = credoc, cre = cre }
+	return cre
+end
+
 -- Resolves the book's font family to an actual Font face object, for widgets
 -- that need a real bitmap face (e.g. TextWidget-based buttons) rather than a
 -- CSS font-family string. Mirrors the getFontSafe() approach in xray_ui.lua.
@@ -356,29 +381,39 @@ local function getDocFontFace(plugin, size, bold, italic)
 	local font_family = getDocFontFamily(plugin)
 
 	if font_family and font_family ~= "" then
-		local ok, credoc = pcall(require, "document/credocument")
-		if ok and credoc and credoc.engineInit then
-			local ok2, cre = pcall(credoc.engineInit, credoc)
-			if ok2 and cre and cre.getFontFaceFilenameAndFaceIndex then
-				local filename, faceindex
-				local exact_variant = false
-				if bold or italic then
-					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, bold and true or false, italic and true or false)
-					if filename then
-						exact_variant = true
-					end
-				end
-				if not filename then
-					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family)
-				end
-				if not filename then
-					filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, nil, true)
-				end
+		local cache_key = font_family .. "|" .. tostring(size)
+			.. "|" .. (bold and "1" or "0") .. "|" .. (italic and "1" or "0")
+		local cached = doc_font_face_cache[cache_key]
+		if cached then
+			return cached.face, cached.exact
+		end
+
+		local cre = getCreEngine()
+		if cre then
+			local filename, faceindex
+			local exact_variant = false
+			if bold or italic then
+				filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, bold and true or false, italic and true or false)
 				if filename then
-					local face_ok, face = pcall(Font.getFace, Font, filename, size, faceindex)
-					if face_ok and face then
-						return face, exact_variant
+					exact_variant = true
+				end
+			end
+			if not filename then
+				filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family)
+			end
+			if not filename then
+				filename, faceindex = cre.getFontFaceFilenameAndFaceIndex(font_family, nil, true)
+			end
+			if filename then
+				local face_ok, face = pcall(Font.getFace, Font, filename, size, faceindex)
+				if face_ok and face then
+					if doc_font_face_count >= DOC_FONT_FACE_CACHE_MAX then
+						doc_font_face_cache = {}
+						doc_font_face_count = 0
 					end
+					doc_font_face_cache[cache_key] = { face = face, exact = exact_variant }
+					doc_font_face_count = doc_font_face_count + 1
+					return face, exact_variant
 				end
 			end
 		end
@@ -403,12 +438,13 @@ local function buildFontFaceCss(font_family)
 		return nil
 	end
 
-	local ok, credoc = pcall(require, "document/credocument")
-	if not ok or not credoc or not credoc.engineInit then
-		return nil
+	local cached = font_face_css_cache[font_family]
+	if cached then
+		return cached
 	end
-	local ok2, cre = pcall(credoc.engineInit, credoc)
-	if not ok2 or not cre or not cre.getFontFaceFilenameAndFaceIndex then
+
+	local cre = getCreEngine()
+	if not cre then
 		return nil
 	end
 
@@ -439,6 +475,13 @@ local function buildFontFaceCss(font_family)
 			css = css .. "@font-face { font-family: '" .. FONT_FACE_ALIAS .. "'; src: url('" .. path .. "')" .. v.style .. " }\n"
 		end
 	end
+
+	if font_face_css_count >= FONT_FACE_CSS_CACHE_MAX then
+		font_face_css_cache = {}
+		font_face_css_count = 0
+	end
+	font_face_css_cache[font_family] = css
+	font_face_css_count = font_face_css_count + 1
 
 	return css
 end

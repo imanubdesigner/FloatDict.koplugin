@@ -518,6 +518,53 @@ local ok_all, run_err = pcall(function()
     T.check(T.readFile(tabler_svg) == tabler_content,
         "original user SVG file is never modified")
 
+    -- 8b. U.fileExists uses lfs.attributes(..., "mode") == "file" without io.open,
+    --     and resolveIconFile bounds its in-memory LRU cache to 128 entries.
+    do
+        local U_mod = dofile(T.plugin .. "/modules/utils.lua")
+        local lfs_tbl = package.loaded["libs/libkoreader-lfs"]
+        local orig_attr_fn = lfs_tbl.attributes
+        local orig_open_fn = io.open
+        local io_calls, attr_calls = 0, 0
+        io.open = function(...)
+            io_calls = io_calls + 1
+            return orig_open_fn(...)
+        end
+        lfs_tbl.attributes = function(p, field)
+            attr_calls = attr_calls + 1
+            if p == black_svg then
+                return field == "mode" and "file" or { mode = "file", modification = 1, size = 10 }
+            end
+            return nil
+        end
+        T.check(U_mod.fileExists(black_svg) == true, "U.fileExists returns true via lfs")
+        T.check(U_mod.fileExists(hidden_icons_dir .. "/missing-file.svg") == false, "U.fileExists returns false via lfs")
+        T.check(io_calls == 0 and attr_calls == 2, "U.fileExists skips io.open when lfs.attributes is available")
+
+        io.open = orig_open_fn
+        lfs_tbl.attributes = orig_attr_fn
+
+        local lru_dir = hidden_icons_dir .. "/lru"
+        os.execute('mkdir -p "' .. lru_dir .. '"')
+        local first_svg = lru_dir .. "/icon_001.svg"
+        for i = 1, 135 do
+            writeStubFile(lru_dir .. string.format("/icon_%03d.svg", i), '<svg stroke="#000"/>')
+        end
+        -- Populate 135 entries so icon_001 is evicted (max cache size = 128).
+        for i = 1, 135 do
+            RealButtonWidgets.resolveIconFile(lru_dir .. string.format("/icon_%03d.svg", i))
+        end
+        -- Re-checking icon_001 must re-read from disk (not served from cache).
+        local reopened = false
+        io.open = function(p, mode)
+            if p == first_svg then reopened = true end
+            return orig_open_fn(p, mode)
+        end
+        RealButtonWidgets.resolveIconFile(first_svg)
+        io.open = orig_open_fn
+        T.check(reopened == true, "resolveIconFile evicts oldest entry beyond 128-entry LRU cap")
+    end
+
     -- 9. Relative self.path (Kindle / Kobo / Android: "plugins/FloatDict.koplugin")
     --    must strip the relative default_dir prefix on save and resolve cleanly
     --    without doubling the path.

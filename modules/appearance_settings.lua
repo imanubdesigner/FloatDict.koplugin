@@ -287,6 +287,7 @@ function FloatingDictionary:genDictionaryMenu()
 		{
 			text = _("Dictionary order"),
 			sub_item_table_func = function()
+				self:invalidateInstalledDictionariesCache()
 				return self:genDictionaryOrderMenu()
 			end,
 			separator = true,

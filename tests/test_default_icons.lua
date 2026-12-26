@@ -26,7 +26,15 @@ package.loaded["ui/widget/spinwidget"] = { new = function(_, o) return o or {} e
 package.loaded["ui/widget/notification"] = { new = function(_, o) return o or {} end }
 package.loaded["fontlist"] = {}
 package.loaded["libs/libkoreader-lfs"] = {
-    attributes = function() return nil end,
+    attributes = function(path, field)
+        if not T.fileExists(path) then
+            return nil
+        end
+        if field == "mode" then
+            return "file"
+        end
+        return { mode = "file" }
+    end,
     dir = function() return function() return nil end end,
 }
 package.loaded["logger"] = { dbg = noop, info = noop, warn = noop, err = noop }
@@ -772,7 +780,7 @@ do
             end
         end
         if not mode then
-            return nil
+            return orig_attr(path, field)
         end
         if field == "mode" then
             return mode

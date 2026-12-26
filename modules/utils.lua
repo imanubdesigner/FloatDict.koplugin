@@ -200,9 +200,28 @@ local function shouldAnchorTop(boxes)
 	return selection_bottom > (Screen:getHeight() / 2)
 end
 
+local cached_lfs
+
+local function getLfs()
+	local loaded = package.loaded["libs/libkoreader-lfs"]
+	if loaded ~= nil then
+		return loaded
+	end
+	if cached_lfs == nil then
+		local ok, mod = pcall(require, "libs/libkoreader-lfs")
+		cached_lfs = (ok and type(mod) == "table" and mod) or false
+	end
+	return cached_lfs
+end
+
 local function fileExists(path)
 	if not path or path == "" then
 		return false
+	end
+
+	local lfs = getLfs()
+	if lfs and type(lfs.attributes) == "function" then
+		return lfs.attributes(path, "mode") == "file"
 	end
 
 	local file = io.open(path, "rb")

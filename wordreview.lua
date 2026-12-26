@@ -985,26 +985,51 @@ function WordReview:pickFromHistory(history)
 	return entries[#entries], keys[#entries]
 end
 
--- Locates the on-disk .ifo file for a given dictionary display name (the
--- same "bookname=" value getInstalledDictionaryNames reads), by scanning the
--- same data directories that function already knows about. Kept here as a
--- small, self-contained scan using only lfs/io, rather than reusing any
--- internal FastDict engine state this module has no visibility into.
-local function findIfoFileForDictionary(data_dirs, wanted_bookname)
+-- Indexes on-disk .ifo files by StarDict bookname across `data_dirs`, cached
+-- in memory and invalidated when `data_dirs` or any root directory mtime
+-- changes. Avoids repeated recursive lfs.dir + .ifo reads during fallback
+-- sampling.
+local ifo_index_cache = {
+	key = nil,
+	mtimes = nil,
+	map = nil,
+}
+
+local function buildIfoIndexKey(data_dirs)
+	local parts = {}
+	local mtimes = {}
+	for i, dir in ipairs(data_dirs) do
+		parts[i] = tostring(dir or "")
+		mtimes[i] = dir and lfs.attributes(dir, "modification") or false
+	end
+	return table.concat(parts, "\0"), mtimes
+end
+
+local function mtimesMatch(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
+	return true
+end
+
+local function buildIfoIndex(data_dirs)
+	local map = {}
 	local function scanDir(path)
 		local ok, iter, dir_obj = pcall(lfs.dir, path)
 		if not ok then
-			return nil
+			return
 		end
 		for name in iter, dir_obj do
 			if name ~= "." and name ~= ".." and name ~= "res" then
 				local fullpath = path .. "/" .. name
 				local attr = lfs.attributes(fullpath)
 				if attr and attr.mode == "directory" then
-					local found = scanDir(fullpath)
-					if found then
-						return found
-					end
+					scanDir(fullpath)
 				elseif attr and attr.mode == "file" and fullpath:match("%.ifo$") then
 					local f = io.open(fullpath, "r")
 					if f then
@@ -1012,37 +1037,107 @@ local function findIfoFileForDictionary(data_dirs, wanted_bookname)
 						f:close()
 						local bookname = content:match("\nbookname=(.-)\r?\n")
 							or content:match("^bookname=(.-)\r?\n")
-						if bookname == wanted_bookname then
-							return fullpath
+						if bookname and not map[bookname] then
+							map[bookname] = fullpath
 						end
 					end
 				end
 			end
 		end
-		return nil
 	end
 
 	for _, dir in ipairs(data_dirs) do
-		local found = scanDir(dir)
-		if found then
-			return found
-		end
+		scanDir(dir)
 	end
-	return nil
+	return map
+end
+
+local function findIfoFileForDictionary(data_dirs, wanted_bookname)
+	local key, mtimes = buildIfoIndexKey(data_dirs)
+	if ifo_index_cache.key ~= key or not mtimesMatch(ifo_index_cache.mtimes, mtimes) or not ifo_index_cache.map then
+		ifo_index_cache.key = key
+		ifo_index_cache.mtimes = mtimes
+		ifo_index_cache.map = buildIfoIndex(data_dirs)
+	end
+	local path = ifo_index_cache.map[wanted_bookname]
+	if path and lfs.attributes(path, "mode") ~= "file" then
+		-- Cached file disappeared (e.g. FAT32 subdir change without root mtime bump).
+		ifo_index_cache.map = buildIfoIndex(data_dirs)
+		path = ifo_index_cache.map[wanted_bookname]
+	end
+	return path
 end
 
 -- Reads a random headword straight out of an *uncompressed* StarDict .idx
--- file (format: repeated [word]\0[offset:4 bytes][size:4 bytes], per the
--- StarDict file format spec). Only handles this one, common, uncompressed
--- layout deliberately -- compressed .idx.gz indexes or 64-bit-offset
--- variants are simply skipped (return nil) rather than guessed at, since
--- getting the binary layout wrong would silently produce garbage "words".
--- This only ever needs to return *a* plausible word to look up through the
--- normal, already-robust startSdcv path below, so skipping unsupported
--- variants in favor of trying the next dictionary is perfectly safe.
+-- file (format: repeated [word]\0[offset:4 bytes][size:4 bytes]) in O(1) RAM:
+--   1. Fast path: if a valid FastDict sidecar cache (.fdx) sits beside the
+--      .idx file, pick a random entry directly with 2 seeks (8 bytes RAM).
+--   2. Streaming fallback: walk .idx forward in 64 KiB chunks until reaching
+--      a random byte target, keeping zero entry table in RAM while staying
+--      100% aligned on real StarDict entry boundaries (never clips words on
+--      binary NUL bytes inside the 8-byte offset/size tails).
+local IDX_CHUNK_BYTES = 65536
+
+local function u32le(s, pos)
+	local a, b, c, d = s:byte(pos, pos + 3)
+	if not d then
+		return nil
+	end
+	return a + b * 256 + c * 65536 + d * 16777216
+end
+
+local function randomWordFromFdx(fdx_path, idx_f, idx_size, idx_mtime)
+	local cf = io.open(fdx_path, "rb")
+	if not cf then
+		return nil
+	end
+	local hdr = cf:read(32)
+	if not hdr or #hdr < 32 or hdr:sub(1, 4) ~= "FDX1" then
+		cf:close()
+		return nil
+	end
+	local version = u32le(hdr, 5)
+	local cached_size = u32le(hdr, 9)
+	local cached_mtime = u32le(hdr, 13)
+	local n_idx = u32le(hdr, 25)
+	if version ~= 1 or cached_size ~= idx_size or not n_idx or n_idx < 2 then
+		cf:close()
+		return nil
+	end
+	if idx_mtime and cached_mtime ~= idx_mtime then
+		cf:close()
+		return nil
+	end
+	local wordcount = n_idx - 1
+	local idx = math.random(0, wordcount - 1)
+	cf:seek("set", 32 + idx * 4)
+	local pair = cf:read(8)
+	cf:close()
+	if not pair or #pair < 8 then
+		return nil
+	end
+	local off = u32le(pair, 1)
+	local next_off = u32le(pair, 5)
+	if not off or not next_off or next_off <= off + 9 or next_off > idx_size then
+		return nil
+	end
+	idx_f:seek("set", off)
+	local raw = idx_f:read(next_off - off)
+	if not raw then
+		return nil
+	end
+	local nul_pos = raw:find("\0", 1, true)
+	if not nul_pos or nul_pos <= 1 or nul_pos - 1 > 512 then
+		return nil
+	end
+	return raw:sub(1, nul_pos - 1)
+end
+
 local function randomWordFromIdx(ifo_path)
-	local idx_path = ifo_path:gsub("%.ifo$", ".idx")
-	if lfs.attributes(idx_path, "mode") ~= "file" then
+	local base = ifo_path:gsub("%.ifo$", "")
+	local idx_path = base .. ".idx"
+	local attr = lfs.attributes(idx_path)
+	if not attr or attr.mode ~= "file" then
 		return nil -- likely a compressed .idx.gz variant; not handled here
 	end
 
@@ -1050,54 +1145,75 @@ local function randomWordFromIdx(ifo_path)
 	if not f then
 		return nil
 	end
-	local data = f:read("*all")
-	f:close()
-	if not data or #data == 0 then
+
+	local fsize = attr.size
+	if type(fsize) ~= "number" then
+		fsize = f:seek("end")
+	end
+	if not fsize or fsize <= 0 then
+		f:close()
 		return nil
 	end
 
-	-- Collect the byte offset of the start of every entry's word string, by
-	-- scanning for word\0 followed by 8 more bytes (offset+size) and
-	-- advancing past each entry as we go. Bails out (returns nil) on any
-	-- unexpected structure rather than risking a runaway loop or reading
-	-- past the end of the buffer.
-	local positions = {}
-	local pos = 1
-	local len = #data
+	local from_fdx = randomWordFromFdx(base .. ".fdx", f, fsize, attr.modification)
+	if from_fdx and from_fdx ~= "" then
+		f:close()
+		return from_fdx
+	end
+
+	-- Stream forward in fixed 64 KiB chunks to a random byte offset.
+	-- Carry only the single unfinished word prefix across chunk boundaries.
+	local target = math.random(0, fsize - 1)
+	local base_off = 0
+	local skip = 0
+	local carry = ""
 	local guard = 0
-	while pos <= len do
-		guard = guard + 1
-		if guard > 2000000 then
-			break -- sanity cap; should never trigger on a real dictionary
-		end
-		local nul_pos = data:find("\0", pos, true)
-		if not nul_pos then
+	f:seek("set", 0)
+	while true do
+		local chunk = f:read(IDX_CHUNK_BYTES)
+		if not chunk or #chunk == 0 then
 			break
 		end
-		local word_len = nul_pos - pos
-		if word_len <= 0 or word_len > 512 then
-			-- Not a plausible headword length for this format; treat the
-			-- whole file as unsupported/unrecognized rather than guessing.
-			return nil
+		local clen = #chunk
+		local pos = skip + 1
+		skip = 0
+		while pos <= clen do
+			guard = guard + 1
+			if guard > 2000000 then
+				f:close()
+				return nil
+			end
+			local nul_pos = chunk:find("\0", pos, true)
+			if not nul_pos then
+				carry = carry .. chunk:sub(pos)
+				if #carry > 512 then
+					f:close()
+					return nil
+				end
+				break
+			end
+			local word = carry .. chunk:sub(pos, nul_pos - 1)
+			local word_len = #word
+			carry = ""
+			if word_len <= 0 or word_len > 512 then
+				f:close()
+				return nil
+			end
+			local entry_end = base_off + nul_pos + 8
+			if entry_end >= target then
+				f:close()
+				return word
+			end
+			pos = nul_pos + 1 + 8 -- skip NUL + 4-byte offset + 4-byte size
+			if pos > clen then
+				skip = pos - clen - 1
+			end
 		end
-		table.insert(positions, pos)
-		pos = nul_pos + 1 + 8 -- skip the NUL + 4-byte offset + 4-byte size
+		base_off = base_off + clen
 	end
 
-	if #positions == 0 then
-		return nil
-	end
-
-	local chosen_pos = positions[math.random(1, #positions)]
-	local nul_pos = data:find("\0", chosen_pos, true)
-	if not nul_pos then
-		return nil
-	end
-	local word = data:sub(chosen_pos, nul_pos - 1)
-	if not word or word == "" then
-		return nil
-	end
-	return word
+	f:close()
+	return nil
 end
 
 -- First-run / empty-history fallback: picks a genuinely random headword out
