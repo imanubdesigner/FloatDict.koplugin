@@ -194,6 +194,7 @@ function FloatingDictionary:genAppearanceMenu()
 			checked_func = function()
 				return self:isCardHeightFixed()
 			end,
+			separator = true,
 			callback = function()
 				self:setCardHeightFixed(not self:isCardHeightFixed())
 			end,
@@ -328,7 +329,8 @@ function FloatingDictionary:genAppearanceMenu()
 end
 
 -- Dictionary: the lookup engine itself -- which installed dictionaries are
--- consulted and in what order, plus the FastDict fast-lookup toggle.
+-- consulted and in what order, FastDict fast-lookup toggle, and optional
+-- X-Ray integration.
 function FloatingDictionary:genDictionaryMenu()
 	return {
 		{
@@ -350,6 +352,106 @@ function FloatingDictionary:genDictionaryMenu()
 			sub_item_table_func = function()
 				return self:genFastDictMenu()
 			end,
+			separator = true,
+		},
+		{
+			text_func = function()
+				if not self:isXRayPluginAvailable() then
+					return _("X-Ray integration: unavailable")
+				elseif self:isXRayIntegrationEnabled() then
+					return _("X-Ray integration: on")
+				end
+				return _("X-Ray integration: off")
+			end,
+			help_text = _("Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."),
+			sub_item_table_func = function()
+				return self:genXRayIntegrationMenu()
+			end,
+		},
+	}
+end
+
+function FloatingDictionary:isXRayPluginAvailable()
+	local XRayBridge = requireLocal("modules/xray_bridge")
+	return XRayBridge.isAvailable(self)
+end
+
+function FloatingDictionary:isXRayIntegrationEnabled()
+	return G_reader_settings:nilOrTrue(C.SETTING_XRAY_INTEGRATION_ENABLED)
+end
+
+function FloatingDictionary:setXRayIntegrationEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_XRAY_INTEGRATION_ENABLED, enabled and true or false)
+end
+
+function FloatingDictionary:getXRayResultPosition()
+	local saved = G_reader_settings:readSetting(C.SETTING_XRAY_RESULT_POSITION)
+	if type(saved) == "string" and C.VALID_XRAY_POSITIONS[saved] then
+		return saved
+	end
+	return C.XRAY_POSITION_FIRST
+end
+
+function FloatingDictionary:setXRayResultPosition(position)
+	if not C.VALID_XRAY_POSITIONS[position] then
+		position = C.XRAY_POSITION_FIRST
+	end
+	G_reader_settings:saveSetting(C.SETTING_XRAY_RESULT_POSITION, position)
+	return position
+end
+
+function FloatingDictionary:genXRayIntegrationMenu()
+	local available = self:isXRayPluginAvailable()
+	local unavailable_help = _("X-Ray plugin (xray.koplugin) is not active for this book.")
+	return {
+		{
+			text = _("Show X-Ray entries"),
+			help_text = available
+				and _("Include matching X-Ray entities as an \"X-Ray\" card alongside dictionary results (follows X-Ray's spoiler settings).")
+				or unavailable_help,
+			enabled_func = function()
+				return self:isXRayPluginAvailable()
+			end,
+			checked_func = function()
+				return self:isXRayIntegrationEnabled()
+			end,
+			callback = function()
+				self:setXRayIntegrationEnabled(not self:isXRayIntegrationEnabled())
+			end,
+		},
+		{
+			text_func = function()
+				local label = self:getXRayResultPosition() == C.XRAY_POSITION_LAST
+					and _("After dictionaries")
+					or _("Before dictionaries")
+				return T(_("X-Ray position: %1"), label)
+			end,
+			help_text = (not available) and unavailable_help or nil,
+			enabled_func = function()
+				return self:isXRayPluginAvailable() and self:isXRayIntegrationEnabled()
+			end,
+			sub_item_table = {
+				{
+					text = _("Before dictionaries"),
+					radio = true,
+					checked_func = function()
+						return self:getXRayResultPosition() == C.XRAY_POSITION_FIRST
+					end,
+					callback = function()
+						self:setXRayResultPosition(C.XRAY_POSITION_FIRST)
+					end,
+				},
+				{
+					text = _("After dictionaries"),
+					radio = true,
+					checked_func = function()
+						return self:getXRayResultPosition() == C.XRAY_POSITION_LAST
+					end,
+					callback = function()
+						self:setXRayResultPosition(C.XRAY_POSITION_LAST)
+					end,
+				},
+			},
 		},
 	}
 end

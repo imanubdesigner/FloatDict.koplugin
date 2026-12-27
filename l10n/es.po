@@ -1140,3 +1140,48 @@ msgstr "Usar siempre la altura máxima configurada en lugar de encoger la tarjet
 
 msgid "Close popup"
 msgstr "Cerrar ventana"
+
+msgid "Character"
+msgstr "Personaje"
+
+msgid "Historical figure"
+msgstr "Figura histórica"
+
+msgid "Location"
+msgstr "Lugar"
+
+msgid "Term"
+msgstr "Término"
+
+msgid "Aliases: %1"
+msgstr "Alias: %1"
+
+msgid "X-Ray integration: on"
+msgstr "Integración X-Ray: activada"
+
+msgid "X-Ray integration: off"
+msgstr "Integración X-Ray: desactivada"
+
+msgid "X-Ray integration: unavailable"
+msgstr "Integración X-Ray: no disponible"
+
+msgid "Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."
+msgstr "Muestra las entidades coincidentes de xray.koplugin como una tarjeta \"X-Ray\" junto a los diccionarios."
+
+msgid "X-Ray plugin (xray.koplugin) is not active for this book."
+msgstr "El plugin X-Ray (xray.koplugin) no está activo para este libro."
+
+msgid "Show X-Ray entries"
+msgstr "Mostrar entradas de X-Ray"
+
+msgid "Include matching X-Ray entities as an \"X-Ray\" card alongside dictionary results (follows X-Ray's spoiler settings)."
+msgstr "Incluye las entidades coincidentes de X-Ray como una tarjeta \"X-Ray\" junto a los diccionarios (respeta los ajustes anti-spoiler de X-Ray)."
+
+msgid "X-Ray position: %1"
+msgstr "Posición de X-Ray: %1"
+
+msgid "Before dictionaries"
+msgstr "Antes de los diccionarios"
+
+msgid "After dictionaries"
+msgstr "Después de los diccionarios"

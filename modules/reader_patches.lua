@@ -14,8 +14,10 @@ local function requireLocal(name)
 	return package.loaded[key]
 end
 
+local C = requireLocal("modules/constants")
 local U = requireLocal("modules/utils")
 local ExternalPlugins = requireLocal("modules/external_plugins")
+local XRayBridge = requireLocal("modules/xray_bridge")
 
 -- Monotonic clock in seconds, used to time how long the final hold of a
 -- text selection lasted (see patchHoldRelease / issue #16).
@@ -52,6 +54,29 @@ local function hasDefinition(results)
 		end
 	end
 	return false
+end
+
+local function mergeXRayEntry(plugin, word, results)
+	if type(plugin.isXRayIntegrationEnabled) ~= "function" or not plugin:isXRayIntegrationEnabled() then
+		return results, nil
+	end
+	local xray_entry = XRayBridge.lookupEntry(plugin, word)
+	if not xray_entry then
+		return results, nil
+	end
+	local merged = {}
+	for _, entry in ipairs(results or {}) do
+		if entry and not entry.no_result then
+			table.insert(merged, entry)
+		end
+	end
+	if type(plugin.getXRayResultPosition) == "function"
+		and plugin:getXRayResultPosition() == C.XRAY_POSITION_LAST then
+		table.insert(merged, xray_entry)
+	else
+		table.insert(merged, 1, xray_entry)
+	end
+	return merged, xray_entry
 end
 
 local M = {}
@@ -148,10 +173,15 @@ function FloatingDictionary:patchDictionary()
 		end
 
 		-- No dictionary match for what is (now confirmed) a single-word/
-		-- single-token selection: nothing for the floating preview to show,
-		-- fall back to KOReader's normal handling (which will show its own
-		-- "not found" message or a suggestion list, as appropriate).
-		if not results or not results[1] then
+		-- single-token selection: still check X-Ray before falling back to
+		-- KOReader's normal "not found" handling.
+		local preview_input = results
+		local xray_entry = nil
+		if not plugin.native_dict_popup_active then
+			preview_input, xray_entry = mergeXRayEntry(plugin, word, results)
+		end
+
+		if (not preview_input or not preview_input[1]) and (not results or not results[1]) then
 			plugin.pending_cascade_step = false
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
@@ -167,7 +197,10 @@ function FloatingDictionary:patchDictionary()
 		end
 
 		plugin:rememberSelection(dict_self)
-		plugin:maybeAutoSaveLookup(word, results, is_root_selection)
+		-- Auto-save only receives original dictionary results (never X-Ray).
+		if results and results[1] then
+			plugin:maybeAutoSaveLookup(word, results, is_root_selection)
+		end
 
 		if dict_self.dismissLookupInfo then
 			pcall(function()
@@ -175,7 +208,8 @@ function FloatingDictionary:patchDictionary()
 			end)
 		end
 
-		return plugin:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
+		local final_results = xray_entry and preview_input or results
+		return plugin:showPreview(dict_self, word, final_results, boxes, link, dict_close_callback)
 	end
 
 	dictionary._floatingdictionary_patched = true

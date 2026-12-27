@@ -191,7 +191,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 	-- empty string) when there's no real match, so addSelectionToWordReview
 	-- falls back to its own captured context instead.
 	local review_definition = nil
-	if results and results[1] and not results[1].no_result and results[1].definition then
+	if results and results[1] and not results[1].no_result and not results[1]._is_xray and results[1].definition then
 		review_definition = U.htmlToPlainText(results[1].definition, 500)
 	end
 
@@ -546,12 +546,12 @@ function FloatingDictionary:maybeAutoSaveLookup(word, results, is_root_selection
 		return false
 	end
 
-	-- Ignore no-result placeholder entries so failed/mis-selected lookups are
-	-- never auto-saved.
+	-- Ignore no-result placeholder and synthetic X-Ray entries so failed or
+	-- narrative entity lookups are never auto-saved.
 	local has_real_result = false
 	if type(results) == "table" then
 		for _, entry in ipairs(results) do
-			if entry and not entry.no_result then
+			if entry and not entry.no_result and not entry._is_xray then
 				has_real_result = true
 				break
 			end

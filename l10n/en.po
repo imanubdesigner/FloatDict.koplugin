@@ -1140,3 +1140,48 @@ msgstr "Always use the full configured card height instead of shrinking to fit s
 
 msgid "Close popup"
 msgstr "Close popup"
+
+msgid "Character"
+msgstr "Character"
+
+msgid "Historical figure"
+msgstr "Historical figure"
+
+msgid "Location"
+msgstr "Location"
+
+msgid "Term"
+msgstr "Term"
+
+msgid "Aliases: %1"
+msgstr "Aliases: %1"
+
+msgid "X-Ray integration: on"
+msgstr "X-Ray integration: on"
+
+msgid "X-Ray integration: off"
+msgstr "X-Ray integration: off"
+
+msgid "X-Ray integration: unavailable"
+msgstr "X-Ray integration: unavailable"
+
+msgid "Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."
+msgstr "Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."
+
+msgid "X-Ray plugin (xray.koplugin) is not active for this book."
+msgstr "X-Ray plugin (xray.koplugin) is not active for this book."
+
+msgid "Show X-Ray entries"
+msgstr "Show X-Ray entries"
+
+msgid "Include matching X-Ray entities as an \"X-Ray\" card alongside dictionary results (follows X-Ray's spoiler settings)."
+msgstr "Include matching X-Ray entities as an \"X-Ray\" card alongside dictionary results (follows X-Ray's spoiler settings)."
+
+msgid "X-Ray position: %1"
+msgstr "X-Ray position: %1"
+
+msgid "Before dictionaries"
+msgstr "Before dictionaries"
+
+msgid "After dictionaries"
+msgstr "After dictionaries"

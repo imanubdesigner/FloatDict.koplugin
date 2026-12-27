@@ -177,6 +177,18 @@ Constants.SETTING_FONT_FAMILY = "floatingdictionary_font_family"
 -- FastDict: whether instant (in-process) lookups are enabled.
 Constants.SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
 
+-- X-Ray integration (optional; uses active xray.koplugin via self.ui.xray).
+Constants.SETTING_XRAY_INTEGRATION_ENABLED = "floatingdictionary_xray_integration_enabled"
+Constants.SETTING_XRAY_RESULT_POSITION = "floatingdictionary_xray_result_position"
+Constants.XRAY_POSITION_FIRST = "first"
+Constants.XRAY_POSITION_LAST = "last"
+Constants.VALID_XRAY_POSITIONS = {
+	[Constants.XRAY_POSITION_FIRST] = true,
+	[Constants.XRAY_POSITION_LAST] = true,
+}
+Constants.XRAY_MAX_RESULTS = 3
+Constants.XRAY_MIN_FALLBACK_SCORE = 95
+
 -- Updater settings -----------------------------------------------------------
 Constants.SETTING_UPDATE_DEV_BRANCH = "floatingdictionary_update_dev_branch"
 Constants.SETTING_UPDATE_INSTALL_SOURCE = "floatingdictionary_update_install_source"

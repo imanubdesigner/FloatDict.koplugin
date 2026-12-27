@@ -23,6 +23,7 @@ local FloatingDictAnim = requireLocal("modules/animation")
 local Styles = requireLocal("modules/styles")
 local FloatingDictionaryPopup = requireLocal("modules/popup_widget")
 local Dictionaries = requireLocal("modules/dictionaries")
+local XRayBridge = requireLocal("modules/xray_bridge")
 local Screen = Device.screen
 
 -- Builds the ordered list of preview entries to display from KOReader's raw
@@ -37,7 +38,7 @@ local Screen = Device.screen
 -- FloatDict "Dictionary order"), entries are stable-sorted by ascending rank
 -- with KOReader's original order as tie-breaker and for unranked dictionaries.
 -- `translation_first` is kept only for backward compatibility.
-local function buildPreviewResults(results, translation_first, rank_map)
+local function buildPreviewResults(results, translation_first, rank_map, xray_position)
 	local preview_results = {}
 
 	if type(results) ~= "table" then
@@ -88,6 +89,30 @@ local function buildPreviewResults(results, translation_first, rank_map)
 			end
 			return a.fallback_pos < b.fallback_pos
 		end)
+	end
+
+	-- Keep synthetic X-Ray entries pinned according to X-Ray position setting
+	-- even when a custom Dictionary order rank_map is active.
+	if xray_position == C.XRAY_POSITION_FIRST or xray_position == C.XRAY_POSITION_LAST then
+		local xray_entries = {}
+		local dict_entries = {}
+		for _, entry in ipairs(preview_results) do
+			if entry.result and entry.result._is_xray then
+				table.insert(xray_entries, entry)
+			else
+				table.insert(dict_entries, entry)
+			end
+		end
+		if #xray_entries > 0 then
+			preview_results = {}
+			if xray_position == C.XRAY_POSITION_FIRST then
+				for _, entry in ipairs(xray_entries) do table.insert(preview_results, entry) end
+				for _, entry in ipairs(dict_entries) do table.insert(preview_results, entry) end
+			else
+				for _, entry in ipairs(dict_entries) do table.insert(preview_results, entry) end
+				for _, entry in ipairs(xray_entries) do table.insert(preview_results, entry) end
+			end
+		end
 	end
 
 	-- When no dictionary matched, keep a single placeholder preview so the user
@@ -478,14 +503,20 @@ function FloatingDictionary:getResolvedLookupWord(word, results)
 		self:getDictionaryRankMap()
 	)
 
-	if ok and preview_results and preview_results[1] and preview_results[1].result then
-		local headword = preview_results[1].result.word
-		if headword and tostring(headword) ~= "" then
-			return self:getSearchText(headword, preview_results[1].result)
+	if ok and preview_results then
+		for _, entry in ipairs(preview_results) do
+			local res = entry and entry.result
+			if res and not res._is_xray and res.word and tostring(res.word) ~= "" then
+				return self:getSearchText(res.word, res)
+			end
 		end
 	end
 
-	return self:getSearchText(word, results and results[1])
+	local fallback = results and results[1]
+	if fallback and fallback._is_xray then
+		fallback = nil
+	end
+	return self:getSearchText(word, fallback)
 end
 
 -- Entry point called by the patched ReaderDictionary:showDict, for *every*
@@ -645,7 +676,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 	local preview_results = buildPreviewResults(
 		results,
 		false,
-		self:getDictionaryRankMap()
+		self:getDictionaryRankMap(),
+		type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil
 	)
 	local anchor_top = self.cascade_anchor_top
 	local preview_count = #preview_results
@@ -723,10 +755,24 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		popup = nil
 
 		local preview_index = U.normalizeResultIndex(index or current_index, preview_count)
+		local active_entry = preview_results[preview_index] and preview_results[preview_index].result
+		self.cascade_history = {}
+		if active_entry and active_entry._is_xray and XRayBridge.openNativeResult(self, active_entry) then
+			return true
+		end
+
 		local source_index = preview_results[preview_index] and preview_results[preview_index].source_index or 1
 		local selected_results = U.reorderResultsFromIndex(results, source_index)
-		self.cascade_history = {}
-		return self:showOriginalDictionaryPopup(dict_self, word, selected_results, boxes, link, dict_close_callback)
+		local filtered_results = {}
+		for _, entry in ipairs(selected_results or {}) do
+			if entry and not entry._is_xray then
+				table.insert(filtered_results, entry)
+			end
+		end
+		if #filtered_results == 0 then
+			return true
+		end
+		return self:showOriginalDictionaryPopup(dict_self, word, filtered_results, boxes, link, dict_close_callback)
 	end
 
 	-- Fired by the card's own tap-outside/swipe/Back dismissal. Pops just
@@ -916,10 +962,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 
 		local visible_actions = preview_payload.minimal and {} or self:getVisibleActions()
 		local needs_nearby = false
-		for _, action in ipairs(visible_actions) do
-			if action.kind == "word_prev" or action.kind == "word_next" then
-				needs_nearby = true
-				break
+		if not result._is_xray then
+			for _, action in ipairs(visible_actions) do
+				if action.kind == "word_prev" or action.kind == "word_next" then
+					needs_nearby = true
+					break
+				end
 			end
 		end
 		local nearby = needs_nearby and self:getNearbyDictionaryWords(dict_self, result, word) or nil
@@ -1010,8 +1058,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 					})
 				end
 			else
+				local spec = self:getActionIconSpec(action.id)
+				if action.id == C.ACTION_VOCABULARY and result._is_xray then
+					spec.disabled = true
+				end
 				table.insert(action_specs, {
-					spec = self:getActionIconSpec(action.id),
+					spec = spec,
 					-- Told to onActionButton below so it can hold off closing
 					-- this card until NetworkMgr:runWhenOnline confirms the
 					-- lookup can actually happen (see runAction).
@@ -1167,7 +1219,8 @@ function FloatingDictionary:showReviewPopup(word, results)
 	local preview_results = buildPreviewResults(
 		results,
 		false,
-		self:getDictionaryRankMap()
+		self:getDictionaryRankMap(),
+		type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil
 	)
 	local preview_count = #preview_results
 	if preview_count <= 0 then
