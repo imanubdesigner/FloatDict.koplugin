@@ -1476,4 +1476,94 @@ do
     G_reader_settings = orig_settings
 end
 
+-- =========================================================================
+-- 11. Word to review popup: full-bleed docked Kindle & centered Classic/Kobo
+-- =========================================================================
+do
+    local closed = 0
+
+    -- Kindle Word to review (screen_edge -> bottom, full-bleed, single top rule, proportional Close)
+    local p_rk_bot = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Review definition.</p>",
+        center_on_screen = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        custom_title = "Word to review",
+        actions = {},
+        close_preview_callback = function() closed = closed + 1; return true end,
+    })
+    T.check(p_rk_bot.width == SCREEN_W and p_rk_bot.container:getSize().w == SCREEN_W,
+        "Kindle review card stays full-bleed across screen width")
+    T.check(p_rk_bot.container.bordersize == 0,
+        "Kindle review card uses single-rule border (bordersize=0)")
+    T.check(p_rk_bot.card_y == SCREEN_H - p_rk_bot.height,
+        "Kindle review card (screen_edge) docks flush to bottom")
+    T.check(p_rk_bot._close_button ~= nil,
+        "Kindle review card shows Close button in title bar even at 40% height")
+    T.check(p_rk_bot._close_button.icon_width <= 20 * SCALE
+        and p_rk_bot._close_button:getSize().w >= 40 * SCALE,
+        "Kindle review Close icon is proportioned to title with >=40dp touch width")
+    p_rk_bot._close_button.callback()
+    T.check(closed == 1, "Kindle review Close button triggers close_preview_callback")
+    local bot_first = p_rk_bot.container[1] and p_rk_bot.container[1][1]
+    T.check(bot_first and bot_first.dimen and bot_first.dimen.w == SCREEN_W and bot_first.dimen.h == 2,
+        "Bottom-docked Kindle review card has single top separator rule")
+
+    -- Kindle Word to review pinned to TOP: full-bleed top, single bottom rule
+    local p_rk_top = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Review definition.</p>",
+        center_on_screen = false,
+        popup_position_mode = C.POPUP_POSITION_TOP,
+        custom_title = "Word to review",
+        actions = {},
+    })
+    T.check(p_rk_top.width == SCREEN_W and p_rk_top.container.bordersize == 0
+        and p_rk_top.card_y == 0 and p_rk_top.anchor_top == true,
+        "Top-pinned Kindle review card docks flush to top, full-bleed, single rule")
+    local top_last = p_rk_top.container[1] and p_rk_top.container[1][#p_rk_top.container[1]]
+    T.check(top_last and top_last.dimen and top_last.dimen.w == SCREEN_W and top_last.dimen.h == 2,
+        "Top-pinned Kindle review card has single bottom separator rule")
+
+    -- Classic, Kobo, Kobo Compact keep centered 4-sided card with header Close button
+    for _, style_id in ipairs({ C.POPUP_STYLE_CLASSIC, C.POPUP_STYLE_KOBO, C.POPUP_STYLE_KOBO_COMPACT }) do
+        local layout = Styles.getPopupStyleLayout(style_id)
+        local p_rs = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.40,
+            html_body = "<p>Review definition.</p>",
+            header_word = "lexicon",
+            center_on_screen = true,
+            custom_title = "Word to review",
+            actions = {},
+        })
+        T.check(p_rs._close_button ~= nil,
+            style_id .. " centered review card shows Close button in title bar")
+        T.check(p_rs.width == SCREEN_W - 2 * layout.card_outer_side_margin
+            and p_rs.container:getSize().w == p_rs.width
+            and p_rs.container.bordersize == 2,
+            style_id .. " centered review card preserves style margins and full 4-sided border")
+    end
+
+    -- Normal docked Kindle lookup remains full-bleed with top_only border and no Close button at 40%
+    local p_kd = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Normal lookup.</p>",
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_kd.width == SCREEN_W and p_kd.container.bordersize == 0,
+        "Normal docked Kindle lookup stays full-bleed with bordersize=0")
+    T.check(p_kd._close_button == nil,
+        "Normal docked Kindle lookup at 40% has no Close button")
+end
+
 T.finish("test_popup_layout")

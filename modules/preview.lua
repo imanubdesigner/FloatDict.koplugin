@@ -1334,6 +1334,8 @@ function FloatingDictionary:showReviewPopup(word, results)
 
 		closeReviewPopup()
 
+		local is_kindle_review = (preview_payload.style_id == C.POPUP_STYLE_KINDLE)
+		local review_pos_mode = is_kindle_review and self:getPopupPositionMode() or nil
 		review_popup = FloatingDictionaryPopup:new({
 			html_body = preview_payload.html_body,
 			css = preview_payload.css,
@@ -1359,7 +1361,8 @@ function FloatingDictionary:showReviewPopup(word, results)
 			result_count = preview_count,
 			initial_scroll_to_bottom = scroll_to_bottom and true or false,
 			anchor_top = false,
-			center_on_screen = true,
+			popup_position_mode = review_pos_mode,
+			center_on_screen = not is_kindle_review,
 			custom_title = _("Word to review"),
 			actions = action_specs,
 			lookup_word_callback = function(text)

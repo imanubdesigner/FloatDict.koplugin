@@ -216,7 +216,8 @@ function FloatingDictionaryPopup:init()
 	local bottom_margin = edge_margin
 	-- Minimal mode keeps the tall card's top clearance above, but not its
 	-- Close button: tapping outside, swiping or Back still dismiss it.
-	local has_close_button = show_close_button and not self.minimal
+	-- Titled review cards (Word to review) always offer a header Close button.
+	local has_close_button = (show_close_button or self.custom_title ~= nil) and not self.minimal
 	local max_available_height = math.max(1, screen_height - top_margin - bottom_margin)
 	local max_popup_height = math.min(
 		math.max(1, math.floor(screen_height * height_ratio) - bottom_margin),
@@ -306,7 +307,13 @@ function FloatingDictionaryPopup:init()
 			local close_icon_size = math.min(base_close_icon, Screen:scaleBySize(24))
 			top_close_w = math.max(Screen:scaleBySize(44), close_icon_size + Size.padding.button)
 		else
-			top_close_btn = self:makeCloseButton()
+			local title_icon_size = self.custom_title
+				and math.max(Screen:scaleBySize(14), math.min(Screen:scaleBySize(20), Screen:scaleBySize(layout.breadcrumb_font_size + 4)))
+				or nil
+			local title_btn_h = self.custom_title
+				and math.max(Screen:scaleBySize(28), title_icon_size + Screen:scaleBySize(8))
+				or nil
+			top_close_btn = self:makeCloseButton(title_btn_h, title_icon_size)
 			local csz = top_close_btn:getSize()
 			top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
 			top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
