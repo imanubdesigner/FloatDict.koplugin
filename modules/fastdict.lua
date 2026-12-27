@@ -202,9 +202,48 @@ function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
 	}
 end
 
+local function findUpvalue(fn, target_name)
+	if type(fn) ~= "function" then
+		return nil
+	end
+	for i = 1, 200 do
+		local name, value = debug.getupvalue(fn, i)
+		if not name then
+			break
+		end
+		if name == target_name then
+			return value
+		end
+	end
+	return nil
+end
+
+local function findAvailableIfo(rd, dict_name)
+	if type(dict_name) ~= "string" or dict_name == "" then
+		return nil
+	end
+	local rd_mod = (rd and rd.class) or package.loaded["apps/reader/modules/readerdictionary"]
+	if type(rd_mod) ~= "table" then
+		return nil
+	end
+	local ifos = findUpvalue(rd_mod.init, "available_ifos")
+		or findUpvalue(rd_mod.sortAvailableIfos, "available_ifos")
+		or findUpvalue(rd_mod.updateSdcvDictNamesOptions, "available_ifos")
+	if type(ifos) ~= "table" then
+		return nil
+	end
+	for _, ifo in ipairs(ifos) do
+		if ifo and ifo.name == dict_name then
+			return ifo
+		end
+	end
+	return nil
+end
+
 -- Looks up an exact headword inside one StarDict dictionary via FastDict,
 -- preserving dictionary CSS / resource directory metadata from the previous
--- result when staying in the same dictionary.
+-- result when staying in the same dictionary, and running the dictionary's
+-- optional .lua HTML fixer with the same error handling as KOReader.
 function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_result)
 	if not self:isFastDictEnabled() or fastdict_shared.session_disabled then
 		return nil
@@ -226,13 +265,23 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 		return nil
 	end
 	local same_dict = template_result and template_result.dict == dict_name
-	if same_dict then
-		for _, entry in ipairs(entries) do
+	local ifo = findAvailableIfo(rd, dict_name)
+	local dict_path = ifo and ifo.file and util.splitFilePathName(ifo.file) or nil
+	for _, entry in ipairs(entries) do
+		if same_dict then
 			if template_result.css ~= nil then
 				entry.css = template_result.css
 			end
 			if template_result.dictionary_resource_directory ~= nil then
 				entry.dictionary_resource_directory = template_result.dictionary_resource_directory
+			end
+		end
+		if ifo and ifo.is_html and ifo.fix_html_func then
+			local ok_fix, fixed_definition = pcall(ifo.fix_html_func, entry.definition, dict_path)
+			if ok_fix then
+				entry.definition = fixed_definition
+			else
+				logger.warn("Dict's user provided function failed:", fixed_definition)
 			end
 		end
 	end
