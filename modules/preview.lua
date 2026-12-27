@@ -1025,7 +1025,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				local spec = self:getActionIconSpec(action.id)
 				local prev_word = nearby and nearby.prev_word or nil
 				local target_dict = nearby and nearby.dict or nil
-				spec.disabled = not prev_word
+				spec.disabled = not (prev_word and target_dict)
 				table.insert(action_specs, {
 					spec = spec,
 					callback = function()
@@ -1038,7 +1038,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				local spec = self:getActionIconSpec(action.id)
 				local next_word = nearby and nearby.next_word or nil
 				local target_dict = nearby and nearby.dict or nil
-				spec.disabled = not next_word
+				spec.disabled = not (next_word and target_dict)
 				table.insert(action_specs, {
 					spec = spec,
 					callback = function()
@@ -1073,6 +1073,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 					spec.disabled = true
 				end
 				table.insert(action_specs, {
+					id = action.id,
 					spec = spec,
 					-- Told to onActionButton below so it can hold off closing
 					-- this card until NetworkMgr:runWhenOnline confirms the

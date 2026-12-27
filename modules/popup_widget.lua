@@ -30,6 +30,7 @@ local function requireLocal(name)
 end
 
 local C = requireLocal("modules/constants")
+local U = requireLocal("modules/utils")
 local Styles = requireLocal("modules/styles")
 local ButtonWidgets = requireLocal("modules/button_widgets")
 local PreviewButton = ButtonWidgets.PreviewButton
@@ -318,6 +319,7 @@ function FloatingDictionaryPopup:init()
 			top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
 			top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
 			self._close_button = top_close_btn
+			self._top_close_button = top_close_btn
 		end
 	end
 
@@ -349,6 +351,7 @@ function FloatingDictionaryPopup:init()
 		top_close_w = (csz and csz.w) or top_close_w
 		top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
 		self._close_button = top_close_btn
+		self._top_close_button = top_close_btn
 	end
 
 	if buttons_in_header then
@@ -981,6 +984,23 @@ end
 -- leave little or no outside-tap area on e-ink. Flush-right aligned with
 -- padding_right = 0 so the "×" lines up optically with the content's right
 -- margin (text and divider lines), while the >=44dp touch area extends inward.
+local BUNDLED_ICONS_DIR = ((debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or "")
+	.. C.CUSTOM_ICONS_DIR_NAME
+
+local function getDefaultCloseIconFile()
+	local icon_set = G_reader_settings and G_reader_settings:readSetting(C.SETTING_ICON_SET) or nil
+	local candidates = icon_set == C.ICON_SET_DUOTONE
+		and { "Close (Duotone).svg", "Close.svg" }
+		or { "Close.svg" }
+	for _, filename in ipairs(candidates) do
+		local path = BUNDLED_ICONS_DIR .. "/" .. filename
+		if U.fileExists(path) then
+			return path
+		end
+	end
+	return nil
+end
+
 function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size, icon_offset_y)
 	local base_icon = explicit_icon_size
 		or self._kindle_tab_icon_size
@@ -990,9 +1010,10 @@ function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size,
 	local min_touch = Screen:scaleBySize(44)
 	local target_h = btn_height and math.max(icon_size + Screen:scaleBySize(4), btn_height) or min_touch
 	local target_w = math.max(min_touch, icon_size + Size.padding.button)
+	local icon_file = self.close_icon_file or getDefaultCloseIconFile()
 	return PreviewButton:new({
-		icon_file = self.close_icon_file,
-		icon = (not self.close_icon_file) and C.ICON_CLOSE or nil,
+		icon_file = icon_file,
+		icon = (not icon_file) and C.ICON_CLOSE or nil,
 		width = target_w,
 		height = target_h,
 		icon_width = icon_size,
@@ -1028,35 +1049,6 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 	local button_gap = layout.button_compact_gap or 0
 	local header_gap = Screen:scaleBySize(8)
 
-	local button_widgets = {}
-	local sum_buttons_w = 0
-	for index, action in ipairs(self.actions or {}) do
-		local spec = action.spec or { icon = C.ICON_SEARCH }
-		local btn = PreviewButton:new({
-			text = spec.text,
-			icon = spec.icon,
-			icon_file = spec.icon_file,
-			face = self.button_face,
-			disabled = spec.disabled,
-			width = nil,
-			auto_width = true,
-			no_truncate = true,
-			height = compact_height,
-			icon_width = compact_icon_size,
-			icon_height = compact_icon_size,
-			show_parent = self,
-			callback = function()
-				return self:onActionButton(index)
-			end,
-			hold_callback = action.hold_callback and function()
-				return self:onHoldActionButton(index)
-			end or nil,
-		})
-		local sz = btn:getSize()
-		sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
-		table.insert(button_widgets, btn)
-	end
-
 	local close_btn = nil
 	local close_w = 0
 	local close_h = 0
@@ -1066,6 +1058,66 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 		close_w = (csz and csz.w) or Screen:scaleBySize(44)
 		close_h = (csz and csz.h) or compact_height
 		self._close_button = close_btn
+	end
+
+	local button_widgets = {}
+	local sum_buttons_w = 0
+	for index, action in ipairs(self.actions or {}) do
+		local spec = action.spec or { icon = C.ICON_SEARCH }
+		-- Keep the user-configured Close popup action button pinned to the
+		-- top-right edge of row 1 (matching the automatic tall-card Close
+		-- button) instead of wrapping down onto row 2 with the action icons.
+		if not close_btn and not self._top_close_button and action.id == C.ACTION_CLOSE_POPUP then
+			local min_touch = Screen:scaleBySize(44)
+			close_btn = PreviewButton:new({
+				text = spec.text,
+				icon = spec.icon,
+				icon_file = spec.icon_file,
+				face = self.button_face,
+				disabled = spec.disabled,
+				width = math.max(min_touch, compact_icon_size + Size.padding.button),
+				height = math.max(compact_height, compact_icon_size + Screen:scaleBySize(4)),
+				icon_width = compact_icon_size,
+				icon_height = compact_icon_size,
+				align = "right",
+				padding_right = 0,
+				show_parent = self,
+				callback = function()
+					return self:onActionButton(index)
+				end,
+				hold_callback = action.hold_callback and function()
+					return self:onHoldActionButton(index)
+				end or nil,
+			})
+			local csz = close_btn:getSize()
+			close_w = (csz and csz.w) or min_touch
+			close_h = (csz and csz.h) or compact_height
+			self._close_button = close_btn
+		else
+			local btn = PreviewButton:new({
+				text = spec.text,
+				icon = spec.icon,
+				icon_file = spec.icon_file,
+				face = self.button_face,
+				disabled = spec.disabled,
+				width = nil,
+				auto_width = true,
+				no_truncate = true,
+				height = compact_height,
+				icon_width = compact_icon_size,
+				icon_height = compact_icon_size,
+				show_parent = self,
+				callback = function()
+					return self:onActionButton(index)
+				end,
+				hold_callback = action.hold_callback and function()
+					return self:onHoldActionButton(index)
+				end or nil,
+			})
+			local sz = btn:getSize()
+			sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
+			table.insert(button_widgets, btn)
+		end
 	end
 
 	local button_count = #button_widgets

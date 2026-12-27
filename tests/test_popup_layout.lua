@@ -368,6 +368,57 @@ do
         p_crowded.container:getSize().w == SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_side_margin,
         "Kobo Compact crowded header stays within card width when wrapping to 2 rows"
     )
+
+    -- Kobo Compact with ACTION_CLOSE_POPUP keeps close button pinned to row 1 right
+    -- in two-row overflow mode while action buttons wrap onto row 2 left-aligned.
+    local close_called = 0
+    local overflow_with_close = {}
+    for _ = 1, 12 do
+        table.insert(overflow_with_close, { spec = { icon = "appbar.search" }, callback = noop })
+    end
+    table.insert(overflow_with_close, {
+        id = C.ACTION_CLOSE_POPUP,
+        spec = { icon = C.ICON_CLOSE },
+        keep_open = true,
+        callback = function() close_called = close_called + 1 end,
+    })
+    local p_close_wrap = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        header_word = "Mirabelle Leicester",
+        header_counter = " · 1/5",
+        header_font_face = { size = 38 },
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        card_height_ratio = 0.4,
+        actions = overflow_with_close,
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local function containsWidget(node, target)
+        if node == target then return true end
+        if type(node) ~= "table" then return false end
+        for i = 1, #node do
+            if containsWidget(node[i], target) then return true end
+        end
+        return false
+    end
+    local hdr_wrap = p_close_wrap:makeHeaderWithButtons(900, false)
+    T.check(#hdr_wrap == 3, "two-row header with close_popup returns VerticalGroup of 3 children")
+    local row1 = hdr_wrap[1]
+    local row2 = hdr_wrap[3]
+    T.check(containsWidget(row1[3], p_close_wrap._close_button), "close_popup button pinned to right end of row 1")
+    T.check(p_close_wrap._close_button.align == "right" and p_close_wrap._close_button.padding_right == 0,
+        "close_popup button aligned flush right with padding_right = 0")
+    T.check(row1:getSize().w == 900, "row 1 fills exact content_width (900)")
+    T.check(row2:getSize().w == 900, "row 2 fills exact content_width (900)")
+    -- Row 2 contains only the 12 action buttons (23 items with spacers), not the close button.
+    T.check(not containsWidget(row2, p_close_wrap._close_button) and #row2[1] == 23,
+        "row 2 contains only the 12 action icons (with 11 spacers), close button excluded")
+    -- Tapping the promoted close button invokes ACTION_CLOSE_POPUP's original action callback.
+    p_close_wrap._close_button:onTapSelectButton()
+    T.check(close_called == 1, "tapping pinned close_popup calls original action callback")
 end
 
 -- 5. 100% max card height: symmetric margins, full-screen Kindle, automatic
@@ -1549,6 +1600,83 @@ do
             and p_rs.container.bordersize == 2,
             style_id .. " centered review card preserves style margins and full 4-sided border")
     end
+
+    -- Kobo Compact "Word to review" with nav_prev/nav_next keeps Close only in the
+    -- title bar (never duplicated inside the headword row from makeHeaderWithButtons).
+    local p_rc = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Review definition.</p>",
+        header_word = "lexicon",
+        header_counter = " · 1/2",
+        center_on_screen = true,
+        custom_title = "Word to review",
+        actions = {
+            { id = C.ACTION_NAV_PREV, spec = { icon = "chevron.left" }, callback = noop },
+            { id = C.ACTION_NAV_NEXT, spec = { icon = "chevron.right" }, callback = noop },
+        },
+    })
+    local title_close = p_rc._close_button
+    T.check(title_close ~= nil, "Kobo Compact review card creates title bar Close button")
+    local hdr_rc = p_rc:makeHeaderWithButtons(900, false)
+    T.check(p_rc._close_button == title_close,
+        "makeHeaderWithButtons(900, false) does not overwrite title bar Close button")
+    local function hasRef(node, target)
+        if node == target then return true end
+        if type(node) ~= "table" then return false end
+        for i = 1, #node do
+            if hasRef(node[i], target) then return true end
+        end
+        return false
+    end
+    T.check(not hasRef(hdr_rc, title_close),
+        "headword row in Kobo Compact review card does not contain a duplicate Close button")
+
+    -- top_close_btn respects active icon set (Editorial Line vs Bold Duotone)
+    local orig_settings = G_reader_settings
+    local U_mod = package.loaded["floatingdictionary._require"]("modules/utils")
+    local orig_file_exists = U_mod.fileExists
+    U_mod.fileExists = function(path)
+        local fh = io.open(path, "rb")
+        if fh then
+            fh:close()
+            return true
+        end
+        return false
+    end
+    for _, case in ipairs({
+        { C.ICON_SET_LINE, "Close.svg" },
+        { C.ICON_SET_DUOTONE, "Close (Duotone).svg" },
+    }) do
+        local set_id, expected_file = case[1], case[2]
+        G_reader_settings = {
+            readSetting = function(_, k)
+                if k == C.SETTING_ICON_SET then return set_id end
+                return nil
+            end,
+            isTrue = function() return false end,
+            nilOrTrue = function() return true end,
+        }
+        local p_theme = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = 0.40,
+            html_body = "<p>Review definition.</p>",
+            header_word = "lexicon",
+            center_on_screen = true,
+            custom_title = "Word to review",
+            actions = {},
+        })
+        local close_btn = p_theme._close_button
+        T.check(close_btn ~= nil and type(close_btn.icon_file) == "string"
+            and close_btn.icon_file:sub(-#expected_file) == expected_file,
+            "Word to review top_close_btn uses " .. expected_file .. " for icon set " .. set_id)
+        T.check(close_btn.align == "right" and close_btn.padding_right == 0,
+            "Word to review top_close_btn keeps flush-right alignment for " .. set_id)
+    end
+    U_mod.fileExists = orig_file_exists
+    G_reader_settings = orig_settings
 
     -- Normal docked Kindle lookup remains full-bleed with top_only border and no Close button at 40%
     local p_kd = Popup:new({
