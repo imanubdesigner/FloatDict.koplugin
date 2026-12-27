@@ -312,9 +312,11 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		css = Styles.getBaseCss(doc_font_family, style_id)
 	elseif Styles.hasDictionaryCss(result) then
 		definition_html = U.normalizeDictionaryHtml(result.definition)
-		css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id)
+		definition_html = Styles.scaleInlineStyleLengths(definition_html, Styles.getCssPxScale(popup_font_size))
+		css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id, popup_font_size)
 	else
 		definition_html = U.normalizeFloatingDictionaryHtml(result.definition)
+		definition_html = Styles.scaleInlineStyleLengths(definition_html, Styles.getCssPxScale(popup_font_size))
 		css = Styles.getBaseCss(doc_font_family, style_id)
 	end
 

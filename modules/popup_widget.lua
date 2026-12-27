@@ -1732,7 +1732,7 @@ function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body
 	local open_results = self.open_results_menu_callback
 	return ScrollHtmlWidget:new({
 		html_body = html_body or self.html_body,
-		is_xhtml = true,
+		is_xhtml = false,
 		css = self.css or Styles.FALLBACK_CSS,
 		html_resource_directory = self.html_resource_directory,
 		default_font_size = self.doc_font_size,

@@ -530,11 +530,92 @@ end
 
 local FALLBACK_CSS = getBaseCss(nil, C.POPUP_STYLE_DEFAULT)
 
+-- Conversion factors from absolute CSS length units to CSS px (96 dpi basis).
+local CSS_UNIT_TO_PX = {
+	px = 1,
+	pt = 4 / 3,
+	pc = 16,
+	["in"] = 96,
+	cm = 96 / 2.54,
+	mm = 96 / 25.4,
+	q = 96 / 101.6,
+	rem = 16,
+}
+
+-- Screen pixels corresponding to 1 CSS px at the given popup font size
+-- (16px is the standard browser default root font size).
+local function getCssPxScale(font_size)
+	if type(font_size) ~= "number" or font_size <= 0 then
+		return 1
+	end
+	if Screen and type(Screen.scaleBySize) == "function" then
+		local scaled = Screen:scaleBySize(font_size)
+		if type(scaled) == "number" and scaled > 0 then
+			return scaled / 16
+		end
+	end
+	return font_size / 16
+end
+
+local function formatScaledPx(value)
+	return (string.format("%.2f", value):gsub("%.?0+$", "")) .. "px"
+end
+
+-- Scales absolute CSS lengths (px, pt, pc, in, cm, mm, q, rem) inside a CSS
+-- stylesheet or declaration list. MuPDF does not scale CSS pixels or pt to
+-- the screen DPI and treats rem as a fixed 16px, so relative units (em, %)
+-- are left untouched.
+local function scaleCssLengths(css, px_scale)
+	if type(css) ~= "string" or css == "" then
+		return css
+	end
+	if type(px_scale) ~= "number" or px_scale <= 0 or px_scale == 1 then
+		return css
+	end
+	local out = css:gsub("([%s:,(/])(%-?%d*%.?%d+)(%a+)()", function(prefix, num, unit, after_pos)
+		local factor = CSS_UNIT_TO_PX[unit:lower()]
+		if not factor then
+			return nil
+		end
+		-- Ignore units that are part of a longer identifier (e.g. "10ptx").
+		if css:sub(after_pos, after_pos):find("^[%w_.-]") then
+			return nil
+		end
+		local numeric = tonumber(num)
+		if not numeric then
+			return nil
+		end
+		return prefix .. formatScaledPx(numeric * factor * px_scale)
+	end)
+	return out
+end
+
+-- Scales absolute CSS lengths inside HTML inline style="..." / style='...'
+-- attributes without touching text content or non-style attributes.
+local function scaleInlineStyleLengths(html, px_scale)
+	if type(html) ~= "string" or html == "" then
+		return html
+	end
+	if type(px_scale) ~= "number" or px_scale <= 0 or px_scale == 1 then
+		return html
+	end
+	if not html:find("[Ss][Tt][Yy][Ll][Ee]%s*=") then
+		return html
+	end
+	html = html:gsub('([Ss][Tt][Yy][Ll][Ee]%s*=%s*)"([^"]*)"', function(prefix, value)
+		return prefix .. '"' .. scaleCssLengths(value, px_scale) .. '"'
+	end)
+	html = html:gsub("([Ss][Tt][Yy][Ll][Ee]%s*=%s*)'([^']*)'", function(prefix, value)
+		return prefix .. "'" .. scaleCssLengths(value, px_scale) .. "'"
+	end)
+	return html
+end
+
 local function hasDictionaryCss(result)
 	return result and result.css and result.css ~= "" and U.looksLikeHtml(result.definition)
 end
 
-local function getDictionaryPanelCss(result, font_family, style_id)
+local function getDictionaryPanelCss(result, font_family, style_id, font_size)
 	local css_justify = G_reader_settings:nilOrTrue("dict_justify") and "text-align: justify;" or ""
 	local face_css, face = resolveCssFont(font_family)
 
@@ -567,7 +648,11 @@ a.floatingdictionary-dict-picker {
 ]] .. getPopupStyleHeaderCss(style_id)
 
 	if result and result.css and result.css ~= "" then
-		css = css .. "\n" .. result.css
+		local dict_css = result.css
+		if font_size then
+			dict_css = scaleCssLengths(dict_css, getCssPxScale(font_size))
+		end
+		css = css .. "\n" .. dict_css
 	end
 
 	return css
@@ -585,6 +670,9 @@ Styles.resolveCssFont = resolveCssFont
 Styles.getBaseCss = getBaseCss
 Styles.FALLBACK_CSS = FALLBACK_CSS
 Styles.hasDictionaryCss = hasDictionaryCss
+Styles.getCssPxScale = getCssPxScale
+Styles.scaleCssLengths = scaleCssLengths
+Styles.scaleInlineStyleLengths = scaleInlineStyleLengths
 Styles.getDictionaryPanelCss = getDictionaryPanelCss
 
 return Styles
