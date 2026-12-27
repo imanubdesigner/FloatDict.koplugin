@@ -40,8 +40,8 @@ const barIcons = [
           A long-press opens definitions in one of{" "}
           <button type="button" class="word-ref hl-wavy" data-lookup="styles" aria-pressed="true">four styles</button>:
           Classic, Kobo, Kobo Compact, and Kindle. Cards stay{" "}
-          <button type="button" class="word-ref hl-plain" data-lookup="position" aria-pressed="false">near the word</button>{" "}
-          or dock to the screen edge, and grow up to full height with an optional close button. Turn on{" "}
+          <button type="button" class="word-ref hl-plain" data-lookup="position" aria-pressed="false">near the word</button>,
+          dock to the screen edge, or pin to the top or bottom, with optional fixed card height and a close button. Turn on{" "}
           <button type="button" class="word-ref hl-dotted" data-lookup="minimal" aria-pressed="false">Minimal mode</button>{" "}
           to leave only the headword and its definition.
         </p>
@@ -69,7 +69,9 @@ const barIcons = [
           <button type="button" class="word-ref hl-dotted" data-lookup="nearby" aria-pressed="false">nearby words</button>{" "}
           to step to adjacent headwords. Fuzzy queries and large cold indexes fall back to{" "}
           <button type="button" class="word-ref hl-dash" data-lookup="fallback" aria-pressed="false">sdcv</button>{" "}
-          automatically.
+          automatically. When <code>xray.koplugin</code> is active, matching{" "}
+          <button type="button" class="word-ref hl-plain" data-lookup="xray" aria-pressed="false">X-Ray entries</button>{" "}
+          appear right beside your dictionaries.
         </p>
       </div>
 
@@ -79,7 +81,7 @@ const barIcons = [
           Manage every action inside the unified Dictionary bar buttons editor: toggle Icons, Text, and{" "}
           <button type="button" class="word-ref hl-plain" data-lookup="mixed" aria-pressed="false">Mixed</button>{" "}
           bars with a live SVG preview strip, pick from{" "}
-          <button type="button" class="word-ref hl-double" data-lookup="icons" aria-pressed="false">48 built-in icons</button>{" "}
+          <button type="button" class="word-ref hl-double" data-lookup="icons" aria-pressed="false">50 built-in icons</button>{" "}
           and your own SVG or PNG folder, and reorder inline with arrows. The{" "}
           <button type="button" class="word-ref hl-dash" data-lookup="smallmenu" aria-pressed="false">small menu</button>{" "}
           editor holds up to five actions beside a selection, and the visual picker for{" "}

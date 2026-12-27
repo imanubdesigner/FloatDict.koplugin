@@ -1,6 +1,6 @@
 ---
 title: Features
-description: Popup styles, Minimal mode, cascade lookups, 48 built-in icons, FastDict, Word Review, and highlight patterns.
+description: Popup styles, top/bottom pinning, fixed card height, Minimal mode, X-Ray integration, cascade lookups, 50 built-in icons, FastDict, Word Review, and highlight patterns.
 ---
 
 import DocShot from "../../../components/DocShot.astro";
@@ -18,19 +18,28 @@ Select a word and the definition appears in a compact card with the dictionary s
 | **Kobo Compact** | Square card with buttons beside the headword and no footer bar, leaving more of the page visible. |
 | **Kindle** | Full-width panel docked to the screen edge, with top tabs, bold headword with inline pronunciation, italic definition, bottom source citation, and Previous/Next bar. |
 
-Popup position has two modes: **Near word (hug the selection)** and **Screen edge (top/bottom, always)**. Kindle always uses screen edge; switching back to another style restores your previous position choice.
+Popup position has four modes: **Near word (hug the selection)**, **Screen edge (top/bottom, always)**, **Pin to top (always)**, and **Pin to bottom (always)**. Kindle disables **Near word** while keeping **Screen edge**, **Pin to top**, and **Pin to bottom** available; switching back to another style restores your previous position choice.
 
-Card height scales from **20% to 100%** of the screen via inline steppers or a numeric wheel (step 5%, hold 10%). At **85% or taller**, FloatDict adds a top-right **Close** button (with a customizable icon) and reserves clearance for the top status bar so you are never trapped on devices without a Back key.
+Card height scales from **20% to 100%** of the screen via inline steppers or a numeric wheel (step 5%, hold 10%). Short entries shrink to fit by default; turn on **Fixed card height** to always keep the card at the configured maximum height. At **85% or taller**, FloatDict adds a top-right **Close** button (with a customizable icon) and reserves clearance for the top status bar so you are never trapped on devices without a Back key.
 
-The **Customize appearance** editor groups style, position, Minimal mode, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
+The **Customize appearance** editor groups style, 4-way position, side-by-side **Minimal mode** and **Fixed card height** toggles, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
 
 <DocShot
-  title="Customize appearance editor with live wireframe preview"
+  title="Customize appearance editor with 4-way position and Fixed card height"
   src="/FloatDict.koplugin/assets/screenshots/look.png"
-  alt="FloatDict Customize appearance editor showing Kobo Compact wireframe preview, inline steppers, and disabled Kindle bar rows on KOReader."
+  alt="FloatDict Customize appearance editor showing live wireframe preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, inline steppers, and disabled Kindle bar rows on KOReader."
   width={1236}
   height={1648}
   variant="sage"
+/>
+
+<DocShot
+  title="Card pinned to top with Fixed card height and Close popup button"
+  src="/FloatDict.koplugin/assets/screenshots/pin-top.png"
+  alt="FloatDict floating card pinned to the top edge of the screen with Fixed card height enabled and the Close popup action button visible in the bar on KOReader."
+  width={1236}
+  height={1648}
+  variant="charcoal"
 />
 
 ## Minimal mode
@@ -62,7 +71,7 @@ Cascade lookups work in standard definitions, inside Word Review definitions, an
 | Previous word / Next word | Optional (off by default). Step to adjacent headwords in the active dictionary via FastDict while keeping other active dictionaries intact. |
 | Edit word | Optional (off by default). Edit the looked-up word, run **Find in definition**, or run **Search with preset**. Cancel keeps the card open. |
 
-Additional optional buttons (hidden by default) include **Search dictionary**, **Lookup history**, and **Vocabulary Builder**. Closing **Lookup history** without picking a word restores the previous card cleanly.
+Additional optional buttons (hidden by default) include **Search dictionary**, **Lookup history**, **Vocabulary Builder**, and **Close popup** (dismisses the active lookup cascade immediately, just like tapping outside or pressing Back). Closing **Lookup history** without picking a word restores the previous card cleanly.
 
 Dictionary order follows KOReader's dictionary presets, profiles, and per-book order by default. You can override the order under **Dictionary > Dictionary order** and return with **Reset to default**.
 
@@ -76,7 +85,7 @@ The **Buttons & Icons** screen opens a unified visual editor for the dictionary 
 - **Direct row controls:** toggle **Shown** with the checkbox on the left, reorder active rows with inline **↑ / ↓** arrows on the right (disabled arrows remain visible in mid-gray), and see hidden rows dimmed across icon, label, and chevron.
 - **Mini-inspector:** tap the icon or label area of any row to open **Use icon** (switches automatically to **Mixed** when needed), **Icon…** with multi-token filename search and page jump, **Text label…**, **Reset icon**, and **Move to position…**.
 
-FloatDict ships **48 English monochrome 40×40 SVG icons** (24 **Editorial Line** and 24 **Bold Duotone**, including **Got It** and **Forgot** for Word Review). Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
+FloatDict ships **50 English monochrome 40×40 SVG icons** (25 **Editorial Line** and 25 **Bold Duotone**, including **Close**, **Got It**, and **Forgot**). Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
 
 <DocShot
   title="Dictionary bar buttons visual editor"
@@ -89,7 +98,7 @@ FloatDict ships **48 English monochrome 40×40 SVG icons** (24 **Editorial Line*
 
 ## Selection & Small menu
 
-- **Small menu:** compact text-only bar with up to five actions (including **Add Note** and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). It turns off automatically when card height is **60% or taller**.
+- **Small menu:** compact text-only bar with up to five actions (including **Add Note**, **Close popup**, and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). It turns off automatically when card height is **60% or taller**.
 - **Smart Highlight:** treats selections of two or more words as an instant highlight with no popup, leaving single words (including hyphenated words like `well-known`) unaffected. Off by default.
 
 ## Highlights and appearance
@@ -111,6 +120,24 @@ Tap any tile to update the live `lexicon` sample without closing the popup. The 
   width={1236}
   height={1648}
   variant="stone"
+/>
+
+## X-Ray integration
+
+When `xray.koplugin` is active for the current book, FloatDict queries it in-process and shows matching characters, historical figures, locations, and terms as a single **`X-Ray`** card alongside your dictionaries (up to three matches separated by a horizontal rule). It respects X-Ray's own spoiler-safe reading position, unlocked aliases, and user edits.
+
+- Toggle **Show X-Ray entries** or set **X-Ray position** (**Before dictionaries** or **After dictionaries**) under **Dictionary > X-Ray integration**.
+- Works even when a character or place name has no entry in your installed StarDict dictionaries.
+- Escalating to the full popup from an `X-Ray` card opens X-Ray's native detail view (or disambiguation picker for multiple matches).
+- Synthetic `X-Ray` cards disable nearby-word stepping and **Save for review**, and are excluded from Word Review auto-save.
+
+<DocShot
+  title="X-Ray entity card displayed alongside dictionary results"
+  src="/FloatDict.koplugin/assets/screenshots/xray.png"
+  alt="FloatDict popup showing an X-Ray entry card with entity type, role, status, spoiler-safe description, and unlocked aliases over a book page on KOReader."
+  width={1236}
+  height={1648}
+  variant="sage"
 />
 
 ## FastDict

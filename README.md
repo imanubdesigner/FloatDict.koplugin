@@ -55,16 +55,17 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 
 ## Key Features
 
-- **Floating card** instead of the full-screen dictionary window, in four popup styles.
+- **Floating card** instead of the full-screen dictionary window, in four popup styles, with **Near word**, **Screen edge**, **Pin to top**, and **Pin to bottom** positioning plus optional **Fixed card height**.
 - **Cascade lookups:** tap any word inside a definition (including Word Review definitions) to open a new card, with a breadcrumb trail back through the chain.
 - **Multiple results and nearby words:** browse every matching dictionary with a `1/3` counter (tap it for a direct dictionary picker), previous/next arrows (hold to jump to first/last), or hardware page-turn buttons at definition boundaries; follow KOReader's dictionary presets and profiles by default (or set a custom order); and step to adjacent dictionary headwords (**Previous word** / **Next word**, via FastDict).
 - **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with automatic fallback to `sdcv`.
-- **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Edit word, Previous/Next word) across all four popup styles. Ships with two original 40×40 monochrome SVG families (**Editorial Line** and **Bold Duotone**), plus external/hidden folder browsing, multi-token search and page jump for large icon packs.
+- **X-Ray integration:** when `xray.koplugin` is active for the book, show spoiler-safe characters, locations, historical figures, and terms as an **`X-Ray`** card alongside your dictionaries (even without a dictionary hit), placed before or after dictionaries.
+- **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Edit word, **Close popup**, Previous/Next word) across all four popup styles. Ships with **50 original 40×40 monochrome SVG icons** (25 **Editorial Line** and 25 **Bold Duotone**), plus external/hidden folder browsing, multi-token search and page jump for large icon packs.
 - **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants) and manage them alongside your own.
-- **Small selection menu:** up to five configurable actions when selecting text, placed automatically to avoid overlapping the dictionary card.
+- **Small selection menu:** up to five configurable actions (including **Add Note** and **Close popup**) when selecting text, placed automatically to avoid overlapping the dictionary card.
 - **Smart Highlight:** turn any 2+ word selection into an instant highlight (off by default).
-- **Word Review:** save words while reading, review them per book with cascade lookup support, and optionally mirror them to **Vocabulary Builder**.
-- **Appearance controls:** font, size, card height, border, position, highlight style, transition animations.
+- **Word Review:** save words while reading, review them per book with style-matched popups (full-bleed docked in Kindle, centered card otherwise, always with a title-sized close button) and cascade lookup support, and optionally mirror them to **Vocabulary Builder**.
+- **Appearance controls:** font, size, card height (dynamic or fixed), border, position (including top/bottom pin), highlight style, transition animations.
 - **Localization:** English, Spanish, Italian, Portuguese and Brazilian Portuguese.
 - **Built-in updater** that checks GitHub Releases from inside KOReader.
 
@@ -86,6 +87,7 @@ flowchart LR
 
     DZ --> CARD
     SDCV --> CARD["Floating card<br/>Classic · Kobo · Kobo Compact · Kindle"]
+    XR["xray_bridge.lua<br/>optional self.ui.xray"] -.-> CARD
 
     CARD --> ACT["Footer actions"]
     CARD --> CASC["Cascade lookup<br/>breadcrumb"]
@@ -105,7 +107,7 @@ flowchart LR
 | File                | Responsibility                                                                                                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.lua`          | Thin plugin entry point: lifecycle hooks, main menu registration, and plugin-scoped module loading.                                     |
-| `modules/`          | 16 single-responsibility modules: popup widgets, styles, button settings & SVG icon picker, overlay widgets, highlight styles, FastDict bridge, preview flow, animations, actions, and reader patches. |
+| `modules/`          | 22 single-responsibility modules: popup widgets, styles, visual editors (`ButtonBarEditor`, `HighlightStylePicker`, `PopupAppearanceEditor`, `ReorderListPopup`), button settings & SVG icon picker, overlay widgets, highlight styles, FastDict bridge, optional `xray_bridge.lua`, preview flow, animations, actions, and reader patches. |
 | `engine.lua`        | Scans dictionary directories for `.ifo` files, answers batched exact lookups with `sdcv`-compatible filtering/ordering, and queries adjacent entries. |
 | `stardict.lua`      | StarDict reader replicating sdcv 0.5.5 exact-search behavior, with sidecar `.fdx` offset caches and neighbor lookups.                   |
 | `dictzip.lua`       | Random-access reader for `.dz` files (chunked, independently inflatable).                                                               |
@@ -113,6 +115,7 @@ flowchart LR
 | `about.lua`         | About dialog with bundled monochrome SVG logo and attribution.                                                                          |
 | `updater.lua`       | Checks and installs releases from GitHub.                                                                                               |
 | `l10n.lua`, `l10n/` | Self-contained gettext loader and the `.po` translations.                                                                               |
+| `floatingdictionary-images/` | 50 built-in English monochrome 40×40 SVGs (25 Editorial Line + 25 Bold Duotone) plus `logo.svg`.                               |
 | `tests/`            | LuaJIT test suite: `run.sh`, shared `common.lua`, KOReader stubs in `kostubs/`, StarDict `fixtures/`.                                   |
 | `tools/`            | `release-zip.sh` (builds the release package) and `parity_dump.lua`.                                                                    |
 
@@ -192,15 +195,20 @@ The suite covers the FastDict modules (`dictzip`, `stardict`, `engine`), Word Re
 ```text
 Floating Dictionary
 |-- Enable Floating Dictionary
-|-- Check for Updates
-|-- Appearance    > Language, Preview Font, Popup Style, Popup Position,
-|                   Card Height, Popup Font Size, Popup Border,
-|                   Highlight Styles, Card Transition Animations
-|-- Dictionary    > Dictionary Order, Fast Lookups (FastDict)
-|-- Context Menu  > Buttons Shown in Preview, Enable Small Menu,
-|                   Small Menu Buttons, Other Plugins, Smart Highlight
-|-- Word Review
-`-- About
+|-- Appearance              > Customize appearance, Language, Preview font,
+|                             Popup style, Minimal mode, Popup position,
+|                             Card height, Fixed card height, Popup font size,
+|                             Popup border thickness/darkness, Animations,
+|                             [Close button icon], [Kindle layout]
+|-- Buttons & Icons         > Button display, Icon set, Dictionary bar buttons
+|-- Selection & Small menu  > Enable small menu, Small menu buttons, Smart Highlight
+|-- Highlight styles        > Visual 3-column grid + native controls + 15 patterns
+|-- Dictionary              > Dictionary order, Fast lookups (FastDict),
+|                             X-Ray integration (Show X-Ray entries, X-Ray position)
+|-- Word Review             > Manage saved words, Save destination, Auto-save,
+|                             triggers, Word source
+`-- About & Updates         > About, Check for updates, Check for beta updates,
+                              Developer updates
 ```
 
 ### Word Review
@@ -235,8 +243,8 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 - **Language:** interface language of the plugin.
 - **Preview Font / Popup Font Size:** typography inside the card.
 - **Popup Style:** Classic, Kobo, Kobo Compact or Kindle.
-- **Popup Position:** *Near word* or *Screen edge*. Kindle always uses *Screen edge*; switching back restores your previous choice.
-- **Card Height:** maximum height as a percentage of the screen.
+- **Popup Position:** *Near word*, *Screen edge*, *Pin to top*, or *Pin to bottom*. Kindle disables *Near word* while keeping *Screen edge*, *Pin to top*, and *Pin to bottom*; switching back restores your previous choice.
+- **Card Height / Fixed Card Height:** maximum height as a percentage of the screen (20–100%), with an optional toggle to keep the card fixed at max height instead of shrinking to fit short entries.
 - **Popup Border:** thickness and darkness.
 - **Highlight Styles / Card Transition Animations:** highlight look and animation toggle.
 
@@ -244,6 +252,7 @@ Use **Floating Dictionary > Check for Updates**, or replace the `FloatDict.koplu
 
 - **Dictionary Order:** respects KOReader's dictionary presets, profiles and per-book order by default. Select a dictionary and use *Move up* / *Move down* to override the order, or *Reset to default* to return to KOReader's order.
 - **Fast Lookups (FastDict):** on/off. See [Acknowledgements](#acknowledgements).
+- **X-Ray integration:** optional spoiler-safe **`X-Ray`** card powered by `xray.koplugin` (**Show X-Ray entries** on by default; **X-Ray position** before or after dictionaries).
 
 **Context menu**
 
@@ -261,8 +270,12 @@ Settings are persisted by KOReader. Two keys are useful for debugging or scripti
 
 | Key                                          | Purpose                 |
 | -------------------------------------------- | ----------------------- |
+| `floatingdictionary_popup_position_mode`     | `near_word`, `screen_edge`, `top`, or `bottom`. |
+| `floatingdictionary_card_fixed_height`       | Fixed card height on/off (default `false`). |
 | `floatingdictionary_fastdict_enabled`        | FastDict on/off.        |
 | `floatingdictionary_smart_highlight_enabled` | Smart Highlight on/off. |
+| `floatingdictionary_xray_integration_enabled`| X-Ray integration on/off (default `true`). |
+| `floatingdictionary_xray_result_position`    | `first` or `last` relative to dictionaries. |
 
 Word Review keeps a per-book history file named `wordreview_history.lua`.
 

@@ -13,9 +13,9 @@ Settings > Floating Dictionary
 |-- Appearance              > Customize appearance (visual wireframe editor),
 |                             Language, Preview font (live lexicon sample),
 |                             Popup style, Minimal mode, Popup position,
-|                             Card height (wheel 20–100%), Popup font size,
-|                             Popup border thickness, Popup border darkness,
-|                             Enable card transition animations,
+|                             Card height (wheel 20–100%), Fixed card height,
+|                             Popup font size, Popup border thickness,
+|                             Popup border darkness, Enable card transition animations,
 |                             [Close button icon when height >= 85%],
 |                             [Kindle layout when style is Kindle]
 |-- Buttons & Icons         > Button display, Icon set,
@@ -24,7 +24,8 @@ Settings > Floating Dictionary
 |                             Smart Highlight
 |-- Highlight styles        > Visual tile grid + KOReader native controls + 15 patterns
 |-- Dictionary              > Dictionary order (reorder modal),
-|                             Fast lookups (FastDict)
+|                             Fast lookups (FastDict),
+|                             X-Ray integration (Show X-Ray entries, X-Ray position)
 |-- Word Review             > Manage saved words, Save destination,
 |                             Auto-save looked-up words, triggers, Word source
 `-- About & Updates         > About, Check for updates, Check for beta updates,
@@ -39,13 +40,14 @@ Options keep a fixed order on page 1 so conditional entries never shift your tap
 
 | Setting | What it controls |
 | --- | --- |
-| **Customize appearance** | Fixed-height modal with live wireframe preview (Classic, Kobo, Kobo Compact, and Kindle), segmented style/position controls, Minimal mode toggle, inline steppers, disabled gray Kindle bar rows outside Kindle/Minimal modes, and a **Buttons & Icons…** footer shortcut. |
+| **Customize appearance** | Fixed-height modal with live wireframe preview (Classic, Kobo, Kobo Compact, and Kindle), segmented style and 4-way position controls, side-by-side Minimal mode and Fixed card height toggles, inline steppers, disabled gray Kindle bar rows outside Kindle/Minimal modes, and a **Buttons & Icons…** footer shortcut. |
 | **Language** | Interface language: English, Spanish, Italian, Portuguese, or Brazilian Portuguese. |
 | **Preview font** | Font inside the card with a live `lexicon` sample banner. Uses the book font by default or any font known to KOReader. |
 | **Popup style** | Classic, Kobo, Kobo Compact, or Kindle. |
 | **Minimal mode** | Shows only the word and its definition on any style. Swipe left/right to switch dictionary; tap outside to close. |
-| **Popup position** | **Near word (hug the selection)** or **Screen edge (top/bottom, always)**. Kindle always uses screen edge; switching back restores your previous choice. |
+| **Popup position** | **Near word (hug the selection)**, **Screen edge (top/bottom, always)**, **Pin to top (always)**, or **Pin to bottom (always)**. Kindle disables **Near word** while allowing explicit **Pin to top** / **Pin to bottom**; switching back restores your previous choice. |
 | **Card height** | Maximum card height from **20%** to **100%** of screen height via numeric wheel (step 5%, hold 10%). |
+| **Fixed card height** | Always uses the full configured card height instead of shrinking to fit short definitions. Grouped with **Popup position** and **Card height** above the font/border section. |
 | **Popup font size** | Point size for word, metadata, definition, and buttons (**12 to 44 pt**, 13 steps including **14** and **18 pt**). |
 | **Popup border thickness** | Border thickness in pixels (0 to 10) for dictionary cards. |
 | **Popup border darkness** | Grayscale darkness from 0% (invisible) to 100% (solid black). |
@@ -56,7 +58,7 @@ Options keep a fixed order on page 1 so conditional entries never shift your tap
 <DocShot
   title="Customize appearance editor in KOReader"
   src="/FloatDict.koplugin/assets/screenshots/look.png"
-  alt="FloatDict Customize appearance visual editor with Kobo Compact wireframe preview and disabled Kindle bar rows on KOReader."
+  alt="FloatDict Customize appearance visual editor with live wireframe preview, 4-way position controls, Minimal mode, Fixed card height, and disabled Kindle bar rows on KOReader."
   width={1236}
   height={1648}
   variant="sage"
@@ -78,7 +80,7 @@ Tap the icon or label area of any row inside **Dictionary bar buttons** to open 
 - **Reset icon:** restores the bundled icon for the active icon set.
 - **Move to position…:** jumps straight to any active slot via numeric wheel.
 
-Optional built-in buttons that start hidden: **Edit word**, **Search dictionary**, **Lookup history**, **Vocabulary Builder**, **Previous word**, and **Next word**. Newly discovered third-party plugin buttons also start hidden and carry their source plugin name.
+Optional built-in buttons that start hidden: **Edit word**, **Search dictionary**, **Lookup history**, **Vocabulary Builder**, **Close popup**, **Previous word**, and **Next word**. Newly discovered third-party plugin buttons also start hidden and carry their source plugin name.
 
 <DocShot
   title="Dictionary bar buttons visual editor in KOReader"
@@ -94,7 +96,7 @@ Optional built-in buttons that start hidden: **Edit word**, **Search dictionary*
 | Setting | What it controls |
 | --- | --- |
 | **Enable small menu** | Shows the compact Highlight / Add Note / Save for review bar next to a selection. Automatically disabled when card height is **60% or taller**. |
-| **Small menu buttons (text only)** | Paginated reorder modal (**Selected (N/5)** with `↑`/`↓`/`×` and **Available buttons** checkboxes), including **Add Note** and third-party buttons with custom labels. |
+| **Small menu buttons (text only)** | Paginated reorder modal (**Selected (N/5)** with `↑`/`↓`/`×` and **Available buttons** checkboxes), including **Add Note**, **Close popup**, and third-party buttons with custom labels. |
 | **Smart Highlight** | Turns selections of 2+ words into an instant highlight with no popup. Single words (including hyphenated words like `well-known`) are unaffected. Off by default. |
 
 ## Highlight styles
@@ -124,6 +126,7 @@ Darkness moves in 10% steps from 0% (very light) to 100% (solid dark).
 | --- | --- |
 | **Dictionary order** | Paginated reorder modal following KOReader presets, profiles, and per-book order by default. Reorder with inline **↑ / ↓** arrows or return with **Reset to default**. |
 | **Fast lookups (FastDict)** | Turns the in-process StarDict engine on or off. See [FastDict](../fastdict/). |
+| **X-Ray integration** | Submenu for optional `xray.koplugin` results: **Show X-Ray entries** (on by default) and **X-Ray position** (**Before dictionaries** default or **After dictionaries**). Shows `unavailable` and disables controls with help text when `xray.koplugin` is not active for the book. |
 
 <DocShot
   title="Dictionary order reorder modal in KOReader"
@@ -132,6 +135,15 @@ Darkness moves in 10% steps from 0% (very light) to 100% (solid dark).
   width={1236}
   height={1648}
   variant="charcoal"
+/>
+
+<DocShot
+  title="X-Ray integration submenu inside Dictionary settings"
+  src="/FloatDict.koplugin/assets/screenshots/xray-menu.png"
+  alt="FloatDict Dictionary > X-Ray integration submenu showing Show X-Ray entries enabled and X-Ray position set to Before dictionaries on KOReader."
+  width={1236}
+  height={1648}
+  variant="stone"
 />
 
 ## Word Review
@@ -151,10 +163,14 @@ See [Word Review](../word-review/) for the full workflow. The submenu includes:
 | --- | --- |
 | `floatingdictionary_enabled` | Floating card master toggle. |
 | `floatingdictionary_popup_style` | `classic`, `kobo`, `kobo_compact`, or `kindle`. |
+| `floatingdictionary_popup_position_mode` | `near_word`, `screen_edge`, `top`, or `bottom`. |
+| `floatingdictionary_card_fixed_height` | Fixed card height on/off (default `false`). |
 | `floatingdictionary_minimal_mode` | Minimal mode on/off. |
 | `floatingdictionary_button_display` | `icons`, `text`, or `mixed`. |
 | `floatingdictionary_icon_set` | `line`, `duotone`, or `custom`. |
 | `floatingdictionary_fastdict_enabled` | FastDict on/off. |
+| `floatingdictionary_xray_integration_enabled` | X-Ray integration on/off (default `true`). |
+| `floatingdictionary_xray_result_position` | `first` or `last` relative to dictionaries. |
 | `floatingdictionary_smart_highlight_enabled` | Smart Highlight on/off. |
 | `floatingdictionary_small_menu_enabled` | Small selection menu on/off. |
 | `floatingdictionary_wordreview_auto_save` | Auto-save looked-up words on/off. |
