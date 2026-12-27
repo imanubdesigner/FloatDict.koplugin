@@ -278,7 +278,63 @@ local selected_count_before = #plugin:getSmallMenuButtonIds()
 T.check(srows[1].kind == "heading" and srows[1].text == string.format("Selected (%d/%d)", selected_count_before, C.SMALL_MENU_MAX_BUTTONS),
     "Small menu popup shows Selected (N/max) heading")
 
+-- Available buttons groups all checked items first, followed by unchecked items,
+-- with separator_dark on the boundary row.
+local avail_heading_idx
+for i, row in ipairs(srows) do
+    if row.kind == "heading" and row.text == "Available buttons" then
+        avail_heading_idx = i
+        break
+    end
+end
+T.check(avail_heading_idx ~= nil, "Available buttons heading present")
+local saw_unchecked = false
+local saw_boundary_sep = false
+local interleaved = false
+for i = avail_heading_idx + 1, #srows do
+    local row = srows[i]
+    if row.kind == "heading" then break end
+    if row.kind == "available" then
+        if not row.checked then
+            saw_unchecked = true
+        elseif saw_unchecked then
+            interleaved = true
+        end
+        if row.separator_dark then
+            saw_boundary_sep = true
+        end
+    end
+end
+T.check(not interleaved and saw_unchecked and saw_boundary_sep,
+    "Available buttons groups checked rows first with dark boundary separator")
+
+-- Disabled ↑ on Selected row 1 and ↓ on last Selected row use COLOR_GRAY
+local sel_up_fg, sel_down_fg
+for _i, w in ipairs(spop._widgets) do
+    if w.text == "↑" and not sel_up_fg then sel_up_fg = w.fgcolor end
+    if w.text == "↓" then sel_down_fg = w.fgcolor end
+end
+T.check(sel_up_fg and sel_up_fg.color8 == bb_mod.COLOR_GRAY.color8
+    and sel_down_fg and sel_down_fg.color8 == bb_mod.COLOR_GRAY.color8,
+    "disabled ↑ on row 1 and ↓ on last Selected row use COLOR_GRAY")
+
+-- Toggling checkbox or removing via × stays on the current page (no auto-jump)
+spop:setPage(2)
+local page_before_toggle = spop.page
+T.check(page_before_toggle == 2, "Small menu popup switches to page 2")
+local p2_avail
+for _i, row in ipairs(spop.get_rows()) do
+    if row.kind == "available" and not row.checked then p2_avail = row; break end
+end
+T.check(p2_avail ~= nil, "found unchecked available row to toggle")
+p2_avail.on_toggle(spop)
+T.check(spop.page == 2, "toggling checkbox in Available buttons stays on page 2")
+spop.get_rows()[2].on_remove(spop)
+T.check(spop.page == 2, "removing via × in Selected stays on page 2")
+spop:setPage(1)
+
 -- Move first selected down via row callback, then remove it via on_remove
+srows = spop.get_rows()
 local first_sel_row = srows[2]
 local second_sel_row = srows[3]
 T.check(first_sel_row.kind == "selected" and first_sel_row.show_remove == true,

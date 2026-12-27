@@ -42,7 +42,7 @@ local flushSettings = PickerUI.flushSettings
 --   { kind = "heading", text }
 --   { kind = "empty", text }
 --   { kind = "selected", id, label, can_up, can_down, show_remove, on_up, on_down, on_remove, on_tap }
---   { kind = "available", id, label, checked, on_toggle, on_tap }
+--   { kind = "available", id, label, checked, separator_dark, on_toggle, on_tap }
 local ReorderListPopup = InputContainer:extend({
 	name = "floatingdictionary_reorder_list_popup",
 	title = nil,
@@ -290,6 +290,9 @@ function ReorderListPopup:buildRow(row, row_y)
 		end)
 	end
 
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local sep_color = row.separator_dark and dark_gray or light_gray
+	local sep_h = row.separator_dark and math.max(1, thin) or 1
 	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
 		local ry = oy + row_y
 		paintCheckbox(
@@ -308,7 +311,7 @@ function ReorderListPopup:buildRow(row, row_y)
 			local csz = chev_tw:getSize()
 			chev_tw:paintTo(bb, ox + tap_x + label_w + S(2), ry + math.floor((row_h - csz.h) / 2))
 		end
-		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + row_h - 1, self.inner_w, 1, light_gray)
+		paintFilledRect(bb, Blitbuffer.isColor8(sep_color), ox + self.pad, ry + row_h - sep_h, self.inner_w, sep_h, sep_color)
 	end
 end
 

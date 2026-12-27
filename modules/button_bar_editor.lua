@@ -251,8 +251,31 @@ function ButtonBarEditor:getFontList()
 	return self.get_font_items() or {}
 end
 
+-- Partitions ordered actions into active (in-bar) rows first followed by hidden
+-- rows while preserving relative order inside each group, so the editor keeps
+-- numbered 1..N buttons contiguous without mutating the persisted order.
+local function getPartitionedActions(self)
+	local active = {}
+	local hidden = {}
+	for _i, action in ipairs(self:getOrdered()) do
+		if self:isInBar(action) then
+			active[#active + 1] = action
+		else
+			hidden[#hidden + 1] = action
+		end
+	end
+	local list = {}
+	for i = 1, #active do
+		list[#list + 1] = active[i]
+	end
+	for i = 1, #hidden do
+		list[#list + 1] = hidden[i]
+	end
+	return list, #active, #hidden
+end
+
 function ButtonBarEditor:followAction(action_id)
-	local ordered = self:getOrdered()
+	local ordered = getPartitionedActions(self)
 	for idx, action in ipairs(ordered) do
 		if action.id == action_id then
 			self.buttons_page = math.floor((idx - 1) / self.per_page) + 1
@@ -541,8 +564,8 @@ function ButtonBarEditor:buildButtonsBody(y)
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
-	-- Paginated compact list
-	local ordered = self:getOrdered()
+	-- Paginated compact list (active 1..N grouped first, hidden rows below)
+	local ordered, active_count, hidden_count = getPartitionedActions(self)
 	local visible = self:getVisible()
 	local visible_pos_by_id = {}
 	for i, a in ipairs(visible) do
@@ -595,12 +618,13 @@ function ButtonBarEditor:buildButtonsBody(y)
 		local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
 		local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, in_bar and dark_gray or disabled_arrow) or nil
 
-		-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter)
+		-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter).
+		-- Stay on the current page instead of jumping to the hidden/active tail;
+		-- buildButtonsBody clamps buttons_page and refreshes the preview strip.
 		self:addHitBox(self.pad, row_y, check_col_w, self.row_h, function()
 			if self.set_action_visible then
 				self.set_action_visible(action_id, not is_checked)
 			end
-			self:followAction(action_id)
 			self:rebuild()
 		end)
 
@@ -688,7 +712,10 @@ function ButtonBarEditor:buildButtonsBody(y)
 				down_tw:paintTo(bb, ox + down_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((self.row_h - dsz.h) / 2))
 			end
 
-			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + self.row_h - 1, self.inner_w, 1, light_gray)
+			local is_group_boundary = (idx == active_count and hidden_count > 0)
+			local sep_color = is_group_boundary and dark_gray or light_gray
+			local sep_h = is_group_boundary and math.max(1, thin) or 1
+			paintFilledRect(bb, Blitbuffer.isColor8(sep_color), ox + self.pad, ry + self.row_h - sep_h, self.inner_w, sep_h, sep_color)
 		end
 	end
 

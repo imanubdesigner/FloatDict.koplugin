@@ -556,23 +556,15 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 				text = _("Available buttons"),
 			})
 
-			local added_ext_heading = false
-			for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
-				if candidate.external and not added_ext_heading then
-					added_ext_heading = true
-					table.insert(rows, {
-						kind = "heading",
-						text = candidate.source,
-					})
-				end
-				local cand = candidate
+			local function makeAvailableRow(cand, separator_dark)
 				local custom = cand.external and self:getSmallMenuCustomLabel(cand.id) or nil
 				local label = custom and T("%1 (%2)", cand.label, custom) or cand.label
-				table.insert(rows, {
+				return {
 					kind = "available",
 					id = cand.id,
 					label = label,
 					checked = self:isSmallMenuButtonEnabled(cand.id),
+					separator_dark = separator_dark or nil,
 					on_toggle = function(pop)
 						local ok, err = self:toggleSmallMenuButton(cand.id)
 						if not ok and err and type(self.notify) == "function" then
@@ -595,7 +587,44 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 							set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
 						})
 					end or nil,
+				}
+			end
+
+			local function appendPartitioned(group)
+				local checked_list, unchecked_list = {}, {}
+				for __, cand in ipairs(group) do
+					if self:isSmallMenuButtonEnabled(cand.id) then
+						checked_list[#checked_list + 1] = cand
+					else
+						unchecked_list[#unchecked_list + 1] = cand
+					end
+				end
+				for i, cand in ipairs(checked_list) do
+					local is_boundary = (i == #checked_list and #unchecked_list > 0)
+					table.insert(rows, makeAvailableRow(cand, is_boundary))
+				end
+				for __, cand in ipairs(unchecked_list) do
+					table.insert(rows, makeAvailableRow(cand, false))
+				end
+			end
+
+			local core_candidates, ext_candidates = {}, {}
+			local ext_heading
+			for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
+				if candidate.external then
+					ext_heading = ext_heading or candidate.source
+					ext_candidates[#ext_candidates + 1] = candidate
+				else
+					core_candidates[#core_candidates + 1] = candidate
+				end
+			end
+			appendPartitioned(core_candidates)
+			if #ext_candidates > 0 then
+				table.insert(rows, {
+					kind = "heading",
+					text = ext_heading,
 				})
+				appendPartitioned(ext_candidates)
 			end
 
 			return rows
@@ -2713,7 +2742,6 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 					closeDlg()
 					self:setActionVisible(action_id, not self:isActionVisible(action_id))
 					if editor and not editor._closed then
-						editor:followAction(action_id)
 						editor:rebuild()
 					end
 				end,

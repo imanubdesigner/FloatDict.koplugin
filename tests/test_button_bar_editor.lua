@@ -405,11 +405,56 @@ tapBoxAt(editor, row1_boxes[2].x + row1_boxes[2].w - 8, list_top + 12) -- name/c
 T.check(#shown_widgets == 1 and type(shown_widgets[1].buttons) == "table",
     "tapping name/chevron inside center row opens mini-inspector")
 
+editor.buttons_page = 1
+editor:rebuild()
 tapBoxAt(editor, editor.pad + 12, list_top + 12)
 T.check(plugin:isActionVisible(first_vis_before) == false, "row checkbox hides button in 1 tap")
--- Restore it immediately
+T.check(editor.buttons_page == 1, "checkbox hide stays on current page 1 instead of jumping to hidden section")
+-- Restore it explicitly and verify page 1 stays selected.
+plugin:setActionVisible(first_vis_before, true)
+editor:rebuild()
+T.check(plugin:isActionVisible(first_vis_before) == true and editor.buttons_page == 1,
+    "restoring hidden button returns it to active section on page 1")
+
+-- Tapping checkbox on page 2 also stays on page 2 and refreshes the preview strip immediately.
+local prev_page_boxes = editor.per_page
+editor.per_page = 3
+editor.buttons_page = 2
+editor:rebuild()
+local saved_p2_vis = {}
+for _i, a in ipairs(plugin:getOrderedActions()) do
+    saved_p2_vis[a.id] = plugin:isActionVisible(a.id)
+end
+local vis_count_before_p2 = #plugin:getVisibleActions()
+local function countPreviewStripIcons()
+    fake_bb.icons = {}
+    editor:paintTo(fake_bb, 0, 0)
+    local min_y
+    for _i, ic in ipairs(fake_bb.icons) do
+        if not min_y or ic.y < min_y then min_y = ic.y end
+    end
+    if not min_y then return 0 end
+    local count = 0
+    for _i, ic in ipairs(fake_bb.icons) do
+        if math.abs(ic.y - min_y) <= 4 then count = count + 1 end
+    end
+    return count
+end
+local strip_icons_before = countPreviewStripIcons()
 tapBoxAt(editor, editor.pad + 12, list_top + 12)
-T.check(plugin:isActionVisible(first_vis_before) == true, "second checkbox tap shows button again")
+T.check(editor.buttons_page == 2, "checkbox toggle on page 2 stays on page 2")
+T.check(#plugin:getVisibleActions() == vis_count_before_p2 - 1,
+    "checkbox toggle immediately updates visible actions driving the top preview strip")
+local strip_icons_after = countPreviewStripIcons()
+T.check(strip_icons_after == strip_icons_before - 1,
+    "top preview strip drops the hidden button immediately after checkbox toggle")
+-- Restore exact visibility snapshot for subsequent tests.
+for id, vis in pairs(saved_p2_vis) do
+    plugin:setActionVisible(id, vis)
+end
+editor.per_page = prev_page_boxes
+editor.buttons_page = 1
+editor:rebuild()
 
 -- Inline reorder ↓ shifts first visible action to slot 2
 local vis_before_move = plugin:getVisibleActions()
@@ -480,5 +525,115 @@ for _i, t in ipairs(fake_bb.texts) do
 end
 T.check(saw_font_sample, "Font tab renders live 'lexicon' sample banner")
 gear_editor:onClose()
+
+-- 5. Partitioned list groups active 1..N before hidden rows without mutating saved order
+do
+    local saved_order_before = {}
+    for i, id in ipairs(plugin:getActionOrderSetting()) do
+        saved_order_before[i] = id
+    end
+    local saved_vis_before = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        saved_vis_before[a.id] = plugin:isActionVisible(a.id)
+    end
+
+    -- Interleave hidden and active items in the persisted order:
+    -- pos 1: active, pos 2: hidden, pos 3: active, pos 4: hidden, pos 5: active, rest: hidden
+    local all_ids = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        all_ids[#all_ids + 1] = a.id
+    end
+    local active_set = {
+        [all_ids[1]] = true,
+        [all_ids[3]] = true,
+        [all_ids[5]] = true,
+    }
+    for _i, id in ipairs(all_ids) do
+        plugin:setActionVisible(id, active_set[id] == true)
+    end
+    local persisted_before = {}
+    for i, id in ipairs(plugin:getActionOrderSetting()) do
+        persisted_before[i] = id
+    end
+
+    shown_widgets = {}
+    local part_editor = plugin:showButtonBarEditor(nil)
+    part_editor.buttons_page = 1
+    part_editor:rebuild()
+    fake_bb.texts = {}
+    part_editor:paintTo(fake_bb, 0, 0)
+
+    -- Collect numbered labels ("1. ...", "2. ...", "3. ...") rendered on page 1.
+    local numbered_rows = {}
+    for _i, t in ipairs(fake_bb.texts) do
+        local num = type(t.text) == "string" and t.text:match("^(%d+)%. ")
+        if num then
+            numbered_rows[#numbered_rows + 1] = { n = tonumber(num), text = t.text, y = t.y }
+        end
+    end
+    table.sort(numbered_rows, function(a, b) return a.y < b.y end)
+    T.check(#numbered_rows == 3
+        and numbered_rows[1].n == 1
+        and numbered_rows[2].n == 2
+        and numbered_rows[3].n == 3,
+        "partitioned editor renders active buttons 1, 2, 3 contiguously at the top")
+    T.check(numbered_rows[2].y - numbered_rows[1].y == part_editor.row_h
+        and numbered_rows[3].y - numbered_rows[2].y == part_editor.row_h,
+        "active rows 1..3 have zero hidden rows interleaved between them")
+
+    -- Derive list_top directly from row 1's checkbox hit-box (narrow left column).
+    local list_top
+    for _i, hb in ipairs(part_editor._hit_boxes) do
+        if hb.x == part_editor.pad and hb.w < 100 and hb.h == part_editor.row_h then
+            if not list_top or hb.y < list_top then
+                list_top = hb.y
+            end
+        end
+    end
+    T.check(list_top ~= nil, "found list_top from row 1 checkbox hit-box")
+
+    -- Group boundary draws a darker divider under the last active row (row 3).
+    local BB = package.loaded["ffi/blitbuffer"]
+    local prev_paint_rect = fake_bb.paintRect
+    local row_dividers = {}
+    fake_bb.paintRect = function(_, x, y, w, h, color)
+        if w == part_editor.inner_w and h <= 2 then
+            row_dividers[#row_dividers + 1] = { y = y, is_dark = (color == (BB.COLOR_DARK_GRAY or BB.COLOR_BLACK)) }
+        end
+        if prev_paint_rect then prev_paint_rect(fake_bb, x, y, w, h, color) end
+    end
+    part_editor:paintTo(fake_bb, 0, 0)
+    fake_bb.paintRect = prev_paint_rect
+    -- row_dividers[1] is the header separator; rows 1..3 start at index 2.
+    T.check(#row_dividers >= 5
+        and not row_dividers[2].is_dark
+        and not row_dividers[3].is_dark
+        and row_dividers[4].is_dark
+        and not row_dividers[5].is_dark,
+        "darker separator line marks boundary between active and hidden groups")
+
+    -- Tapping ↓ on active row 1 swaps it with active row 2 while leaving hidden slots untouched.
+    local down_x = part_editor.pad + part_editor.inner_w - 10
+    tapBoxAt(part_editor, down_x, list_top + 10)
+    local vis_now = plugin:getVisibleActions()
+    T.check(vis_now[1].id == all_ids[3] and vis_now[2].id == all_ids[1],
+        "moving active row 1 down swaps directly with adjacent active row 2")
+    local persisted_after = plugin:getActionOrderSetting()
+    T.check(persisted_after[2] == persisted_before[2] and persisted_after[4] == persisted_before[4],
+        "reordering active rows leaves persisted hidden slots untouched")
+
+    -- followAction tracks a hidden item to the tail page of the partitioned list.
+    part_editor.per_page = 3
+    part_editor:followAction(all_ids[2])
+    T.check(part_editor.buttons_page >= 2,
+        "followAction jumps to hidden section page after partitioning")
+
+    -- Restore original visibility and order.
+    plugin:setActionOrderSetting(saved_order_before)
+    for id, vis in pairs(saved_vis_before) do
+        plugin:setActionVisible(id, vis)
+    end
+    part_editor:onClose()
+end
 
 T.finish("test_button_bar_editor")
