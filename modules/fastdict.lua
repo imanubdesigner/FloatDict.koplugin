@@ -55,6 +55,7 @@ local fastdict_shared = {
 	orig_rawSdcv = nil,
 	session_disabled = false,
 	fix_html_cache = {},
+	css_cache = {},
 }
 
 local function isFastDictSettingEnabled()
@@ -249,10 +250,47 @@ local function getFixHtmlFunc(dict)
 	return nil
 end
 
+local function getDictCss(dict)
+	if not dict or type(dict.base) ~= "string" or dict.base == "" then
+		return nil
+	end
+	local path = dict.base .. ".css"
+	local attrs = lfs.attributes(path)
+	if not attrs or attrs.mode ~= "file" then
+		fastdict_shared.css_cache[path] = nil
+		return nil
+	end
+	local mtime = attrs.modification
+	local cached = fastdict_shared.css_cache[path]
+	if cached and cached.mtime == mtime then
+		return cached.css
+	end
+	local f = io.open(path, "r")
+	if not f then
+		fastdict_shared.css_cache[path] = { mtime = mtime, css = nil }
+		return nil
+	end
+	local content = f:read("*all")
+	f:close()
+	fastdict_shared.css_cache[path] = { mtime = mtime, css = content }
+	return content
+end
+
+local function getDictResourceDir(dict_path)
+	if type(dict_path) ~= "string" or dict_path == "" then
+		return nil
+	end
+	local res_dir = dict_path .. "res"
+	if lfs.attributes(res_dir, "mode") == "directory" then
+		return res_dir
+	end
+	return nil
+end
+
 -- Looks up an exact headword inside one StarDict dictionary via FastDict,
--- preserving dictionary CSS / resource directory metadata from the previous
--- result when staying in the same dictionary, and running the dictionary's
--- optional .lua HTML fixer with the same error handling as KOReader.
+-- loading dictionary CSS, resource directory, and optional .lua HTML fixer
+-- directly from the target dictionary (falling back to template_result when
+-- staying in the same dictionary).
 function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_result)
 	if not self:isFastDictEnabled() or fastdict_shared.session_disabled then
 		return nil
@@ -280,14 +318,17 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 	local is_html = isHtmlDict(dict)
 	local fix_html_func = is_html and getFixHtmlFunc(dict) or nil
 	local dict_path = dict and dict.ifo_path and util.splitFilePathName(dict.ifo_path) or nil
+	local css = (same_dict and template_result.css ~= nil) and template_result.css
+		or (is_html and getDictCss(dict) or nil)
+	local res_dir = (same_dict and template_result.dictionary_resource_directory ~= nil)
+		and template_result.dictionary_resource_directory
+		or (is_html and getDictResourceDir(dict_path) or nil)
 	for _, entry in ipairs(entries) do
-		if same_dict then
-			if template_result.css ~= nil then
-				entry.css = template_result.css
-			end
-			if template_result.dictionary_resource_directory ~= nil then
-				entry.dictionary_resource_directory = template_result.dictionary_resource_directory
-			end
+		if css ~= nil then
+			entry.css = css
+		end
+		if res_dir ~= nil then
+			entry.dictionary_resource_directory = res_dir
 		end
 		if fix_html_func then
 			local ok_fix, fixed_definition = pcall(fix_html_func, entry.definition, dict_path)

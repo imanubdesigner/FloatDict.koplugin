@@ -173,13 +173,46 @@ T.check(res_load_err[1].definition == "<p>mirk</p><hr>", "load error preserves r
 T.check(#warnings == 1 and warnings[1]:find("Dict's user provided file failed:", 1, true) ~= nil,
     "load error logs KOReader warning")
 
--- 6. Non-HTML dictionary skips fixer completely.
+-- 6. Loads .css (cached by mtime) and res/ directory when same_dict == false.
+local css_path = dict_base .. ".css"
+local res_dir = tmp_dir .. "/res"
+file_modes[res_dir] = "directory"
+writeText(css_path, ".other { font-size: 12pt; }", 600)
+writeText(lua_path, [[
+return function(html)
+    return html .. "[OTHER]"
+end
+]], 600)
+local res_other = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", {
+    dict = "Different Dict",
+    css = ".wrong { color: red; }",
+    dictionary_resource_directory = "/wrong/res",
+})
+T.check(res_other[1].css == ".other { font-size: 12pt; }",
+    "same_dict=false loads target dictionary .css")
+T.check(res_other[1].dictionary_resource_directory == res_dir,
+    "same_dict=false loads target dictionary res/ dir")
+T.check(res_other[1].definition == "<p>mirk</p><hr>[OTHER]",
+    "same_dict=false still applies target dictionary .lua fixer")
+
+-- CSS reloads when mtime changes.
+writeText(css_path, ".other { font-size: 14pt; }", 700)
+local res_other_v2 = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", {
+    dict = "Different Dict",
+})
+T.check(res_other_v2[1].css == ".other { font-size: 14pt; }",
+    "CSS cache reloads when mtime changes")
+
+-- 7. Non-HTML dictionary skips fixer, css, and res/.
 warnings = {}
 stub_dict.sametypesequence = "m"
-writeText(lua_path, "error('should not load')", 500)
-local res_plain = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
-T.check(res_plain[1].definition == "<p>mirk</p><hr>" and #warnings == 0,
-    "non-HTML dict skips fixer load")
+writeText(lua_path, "error('should not load')", 800)
+local res_plain = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "Different Dict" })
+T.check(res_plain[1].definition == "<p>mirk</p><hr>"
+    and res_plain[1].css == nil
+    and res_plain[1].dictionary_resource_directory == nil
+    and #warnings == 0,
+    "non-HTML dict skips fixer, css, and res/")
 
 _G.__fd_fix_loads = nil
 os.execute('rm -rf "' .. tmp_dir .. '"')
