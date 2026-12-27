@@ -145,4 +145,31 @@ local escaped_css = Styles.getDictionaryPanelCss(
 )
 T.check(escaped_css:find("content: '<\\/style>'", 1, true) ~= nil, "literal </ inside dictionary CSS is escaped")
 
+-- Tightened patterns: comments, quoted strings, non-style attributes, text outside tags, and </stylex>.
+local css_comments_strings = Styles.scaleCssLengths(
+    '/* font-size: 9pt; */ .a::before { content: " 10pt "; } .b::after { content: \' 12px \'; } .c { margin: 4px; }',
+    2
+)
+T.check(css_comments_strings:find("/* font-size: 9pt; */", 1, true) ~= nil, "CSS comment left untouched")
+T.check(css_comments_strings:find('content: " 10pt "', 1, true) ~= nil, "double-quoted CSS string left untouched")
+T.check(css_comments_strings:find("content: ' 12px '", 1, true) ~= nil, "single-quoted CSS string left untouched")
+T.check(css_comments_strings:find("margin: 8px;", 1, true) ~= nil, "CSS declaration outside comment/string scaled")
+
+local html_edge = '<p data-style="width: 10px" title="a > b" style="font-size: 9pt">style="margin: 4px"</p>'
+    .. '<!-- <span style="padding: 8px">comment</span> -->'
+local html_edge_out = Styles.scaleInlineStyleLengths(html_edge, 2)
+T.check(html_edge_out:find('data-style="width: 10px"', 1, true) ~= nil, "data-style attribute left untouched")
+T.check(html_edge_out:find('style="font-size: 24px"', 1, true) ~= nil, "real style attribute after '>' in title scaled")
+T.check(html_edge_out:find('>style="margin: 4px"</p>', 1, true) ~= nil, "plain text matching style= left untouched")
+T.check(html_edge_out:find('<!-- <span style="padding: 8px">comment</span> -->', 1, true) ~= nil,
+    "HTML comment left untouched")
+
+local style_close_edge, close_extracted = Styles.extractInlineStyles(
+    '<style>.fake { content: "</stylex>"; } .real { font-size: 10px; }</style><p>ok</p>'
+)
+T.check(close_extracted ~= nil and #close_extracted == 1
+    and close_extracted[1]:find("%.real { font%-size: 10px; }", 1) ~= nil,
+    "extractInlineStyles ignores </stylex> and finds real </style>")
+T.check(style_close_edge == "<p>ok</p>", "body cleaned after real </style>")
+
 T.finish("test_dict_css_scaling")

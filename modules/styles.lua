@@ -564,21 +564,16 @@ end
 -- Scales absolute CSS lengths (px, pt, pc, in, cm, mm, q, rem) inside a CSS
 -- stylesheet or declaration list. MuPDF does not scale CSS pixels or pt to
 -- the screen DPI and treats rem as a fixed 16px, so relative units (em, %)
--- are left untouched.
-local function scaleCssLengths(css, px_scale)
-	if type(css) ~= "string" or css == "" then
-		return css
-	end
-	if type(px_scale) ~= "number" or px_scale <= 0 or px_scale == 1 then
-		return css
-	end
-	local out = css:gsub("([%s:,(/])(%-?%d*%.?%d+)(%a+)()", function(prefix, num, unit, after_pos)
+-- are left untouched. Comments (/* ... */) and quoted strings ("...", '...')
+-- are copied verbatim.
+local function scaleCssCodeSegment(segment, px_scale)
+	return (segment:gsub("([%s:,(/])(%-?%d*%.?%d+)(%a+)()", function(prefix, num, unit, after_pos)
 		local factor = CSS_UNIT_TO_PX[unit:lower()]
 		if not factor then
 			return nil
 		end
 		-- Ignore units that are part of a longer identifier (e.g. "10ptx").
-		if css:sub(after_pos, after_pos):find("^[%w_.-]") then
+		if segment:sub(after_pos, after_pos):find("^[%w_.-]") then
 			return nil
 		end
 		local numeric = tonumber(num)
@@ -586,12 +581,86 @@ local function scaleCssLengths(css, px_scale)
 			return nil
 		end
 		return prefix .. formatScaledPx(numeric * factor * px_scale)
-	end)
-	return out
+	end))
 end
 
--- Scales absolute CSS lengths inside HTML inline style="..." / style='...'
--- attributes without touching text content or non-style attributes.
+local function scaleCssLengths(css, px_scale)
+	if type(css) ~= "string" or css == "" then
+		return css
+	end
+	if type(px_scale) ~= "number" or px_scale <= 0 or px_scale == 1 then
+		return css
+	end
+	local out = {}
+	local n = #css
+	local pos = 1
+	local seg_start = 1
+	while pos <= n do
+		local c = css:byte(pos)
+		if c == 47 and css:byte(pos + 1) == 42 then -- /* comment */
+			if pos > seg_start then
+				table.insert(out, scaleCssCodeSegment(css:sub(seg_start, pos - 1), px_scale))
+			end
+			local close = css:find("*/", pos + 2, true)
+			local end_pos = close and (close + 1) or n
+			table.insert(out, css:sub(pos, end_pos))
+			pos = end_pos + 1
+			seg_start = pos
+		elseif c == 34 or c == 39 then -- "..." or '...'
+			if pos > seg_start then
+				table.insert(out, scaleCssCodeSegment(css:sub(seg_start, pos - 1), px_scale))
+			end
+			local quote = c
+			local i = pos + 1
+			while i <= n do
+				local b = css:byte(i)
+				if b == 92 then -- backslash escape
+					i = i + 2
+				elseif b == quote then
+					break
+				else
+					i = i + 1
+				end
+			end
+			local end_pos = i <= n and i or n
+			table.insert(out, css:sub(pos, end_pos))
+			pos = end_pos + 1
+			seg_start = pos
+		else
+			pos = pos + 1
+		end
+	end
+	if seg_start <= n then
+		table.insert(out, scaleCssCodeSegment(css:sub(seg_start), px_scale))
+	end
+	return table.concat(out)
+end
+
+-- Finds the closing '>' of an HTML tag starting at `start_pos`, ignoring '>'
+-- inside single- or double-quoted attribute values.
+local function findTagEnd(html, start_pos)
+	local n = #html
+	local i = start_pos
+	local quote = nil
+	while i <= n do
+		local c = html:byte(i)
+		if quote then
+			if c == quote then
+				quote = nil
+			end
+		elseif c == 34 or c == 39 then
+			quote = c
+		elseif c == 62 then -- '>'
+			return i
+		end
+		i = i + 1
+	end
+	return nil
+end
+
+-- Scales absolute CSS lengths inside real HTML inline style="..." / style='...'
+-- attributes on opening tags only. Leaves text content, HTML comments, and
+-- non-style attributes (e.g. data-style="...") untouched.
 local function scaleInlineStyleLengths(html, px_scale)
 	if type(html) ~= "string" or html == "" then
 		return html
@@ -602,13 +671,71 @@ local function scaleInlineStyleLengths(html, px_scale)
 	if not html:find("[Ss][Tt][Yy][Ll][Ee]%s*=") then
 		return html
 	end
-	html = html:gsub('([Ss][Tt][Yy][Ll][Ee]%s*=%s*)"([^"]*)"', function(prefix, value)
-		return prefix .. '"' .. scaleCssLengths(value, px_scale) .. '"'
-	end)
-	html = html:gsub("([Ss][Tt][Yy][Ll][Ee]%s*=%s*)'([^']*)'", function(prefix, value)
-		return prefix .. "'" .. scaleCssLengths(value, px_scale) .. "'"
-	end)
-	return html
+	local out = {}
+	local n = #html
+	local last = 1
+	local pos = 1
+	while pos <= n do
+		local lt = html:find("<", pos, true)
+		if not lt then
+			break
+		end
+		if html:sub(lt, lt + 3) == "<!--" then
+			local comment_end = html:find("-->", lt + 4, true)
+			if not comment_end then
+				break
+			end
+			pos = comment_end + 3
+		elseif html:sub(lt + 1, lt + 1):find("^%a") then
+			local gt = findTagEnd(html, lt + 2)
+			if not gt then
+				break
+			end
+			local tag = html:sub(lt, gt)
+			if tag:find("%s[Ss][Tt][Yy][Ll][Ee]%s*=") then
+				local updated = tag:gsub('(%s[Ss][Tt][Yy][Ll][Ee]%s*=%s*)"([^"]*)"', function(prefix, value)
+					return prefix .. '"' .. scaleCssLengths(value, px_scale) .. '"'
+				end)
+				updated = updated:gsub("(%s[Ss][Tt][Yy][Ll][Ee]%s*=%s*)'([^']*)'", function(prefix, value)
+					return prefix .. "'" .. scaleCssLengths(value, px_scale) .. "'"
+				end)
+				if updated ~= tag then
+					table.insert(out, html:sub(last, lt - 1))
+					table.insert(out, updated)
+					last = gt + 1
+				end
+			end
+			pos = gt + 1
+		else
+			pos = lt + 1
+		end
+	end
+	if #out == 0 then
+		return html
+	end
+	table.insert(out, html:sub(last))
+	return table.concat(out)
+end
+
+-- Finds the next genuine </style> closing tag (next char after "</style"
+-- must be whitespace or '>'), skipping look-alikes such as </stylex>.
+local function findStyleCloseTag(lower, from_pos)
+	local pos = from_pos
+	while true do
+		local s = lower:find("</style", pos, true)
+		if not s then
+			return nil, nil
+		end
+		local next_char = lower:sub(s + 7, s + 7)
+		if next_char:find("^[%s>]") then
+			local close_end = lower:find(">", s + 7, true)
+			if not close_end then
+				return nil, nil
+			end
+			return s, close_end
+		end
+		pos = s + 7
+	end
 end
 
 -- Extracts <style>...</style> blocks from entry HTML because MuPDF only reads
@@ -638,12 +765,8 @@ local function extractInlineStyles(html)
 			if self_closing then
 				pos = tag_end + 1
 			else
-				local close_start = lower:find("</style", tag_end + 1, true)
+				local close_start, close_end = findStyleCloseTag(lower, tag_end + 1)
 				if not close_start then
-					break
-				end
-				local close_end = html:find(">", close_start + 7, true)
-				if not close_end then
 					break
 				end
 				local css_text = html:sub(tag_end + 1, close_start - 1)
