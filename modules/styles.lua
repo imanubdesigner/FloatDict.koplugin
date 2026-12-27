@@ -670,6 +670,13 @@ local function hasDictionaryCss(result)
 	return result and result.css and result.css ~= "" and U.looksLikeHtml(result.definition)
 end
 
+-- Isolates a dictionary stylesheet in its own <style> element by closing the
+-- one KOReader's HtmlBoxWidget opens and escaping "</" so a stray closing tag
+-- cannot break out of the stylesheet block.
+local function appendIsolatedStyleBlock(base_css, block_css)
+	return base_css .. "\n</style><style>\n" .. block_css:gsub("</", "<\\/")
+end
+
 local function getDictionaryPanelCss(result, font_family, style_id, font_size, extra_styles)
 	local css_justify = G_reader_settings:nilOrTrue("dict_justify") and "text-align: justify;" or ""
 	local face_css, face = resolveCssFont(font_family)
@@ -704,12 +711,12 @@ a.floatingdictionary-dict-picker {
 
 	local px_scale = font_size and getCssPxScale(font_size) or 1
 	if result and result.css and result.css ~= "" then
-		css = css .. "\n" .. scaleCssLengths(result.css, px_scale)
+		css = appendIsolatedStyleBlock(css, scaleCssLengths(result.css, px_scale))
 	end
 	if type(extra_styles) == "table" then
 		for _, block in ipairs(extra_styles) do
 			if type(block) == "string" and block:find("%S") then
-				css = css .. "\n" .. scaleCssLengths(block, px_scale)
+				css = appendIsolatedStyleBlock(css, scaleCssLengths(block, px_scale))
 			end
 		end
 	end

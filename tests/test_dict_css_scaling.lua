@@ -134,4 +134,15 @@ T.check(combined_css:find("%.pron { font%-size: 24px; }", 1) ~= nil, "result.css
 T.check(combined_css:find("%.note { font%-size: 24px; }", 1) ~= nil, "extracted <style> scaled once (9pt -> 24px at 2x)")
 T.check(combined_css:find("%.tag { padding: 8px; }", 1) ~= nil, "second extracted <style> scaled once (4px -> 8px at 2x)")
 
+-- P4: result.css and each extracted <style> block are isolated in their own <style> element.
+local _, sep_count = combined_css:gsub("\n</style><style>\n", "")
+T.check(sep_count == 3, "result.css + 2 inline <style> blocks get 3 separate <style> delimiters")
+local escaped_css = Styles.getDictionaryPanelCss(
+    { css = ".x { content: '</style>'; }", definition = "<p>x</p>" },
+    nil,
+    C.POPUP_STYLE_CLASSIC,
+    16
+)
+T.check(escaped_css:find("content: '<\\/style>'", 1, true) ~= nil, "literal </ inside dictionary CSS is escaped")
+
 T.finish("test_dict_css_scaling")
