@@ -611,11 +611,66 @@ local function scaleInlineStyleLengths(html, px_scale)
 	return html
 end
 
+-- Extracts <style>...</style> blocks from entry HTML because MuPDF only reads
+-- stylesheets declared in <head>, whereas KOReader injects entry HTML into
+-- <body>. Returns cleaned HTML and an array of stylesheet strings (or nil).
+local function extractInlineStyles(html)
+	if type(html) ~= "string" or html == "" then
+		return html, nil
+	end
+	local lower = html:lower()
+	local pos = 1
+	local first = lower:find("<style", pos, true)
+	if not first then
+		return html, nil
+	end
+	local out = {}
+	local styles = {}
+	local last = 1
+	while first do
+		local next_char = lower:sub(first + 6, first + 6)
+		local tag_end = html:find(">", first + 6, true)
+		if not tag_end then
+			break
+		end
+		if next_char == "" or next_char:find("^[%s/>]") then
+			local self_closing = html:sub(tag_end - 1, tag_end - 1) == "/"
+			if self_closing then
+				pos = tag_end + 1
+			else
+				local close_start = lower:find("</style", tag_end + 1, true)
+				if not close_start then
+					break
+				end
+				local close_end = html:find(">", close_start + 7, true)
+				if not close_end then
+					break
+				end
+				local css_text = html:sub(tag_end + 1, close_start - 1)
+				if css_text:find("%S") then
+					table.insert(styles, css_text)
+				end
+				table.insert(out, html:sub(last, first - 1))
+				last = close_end + 1
+				pos = close_end + 1
+			end
+		else
+			pos = first + 6
+		end
+		first = lower:find("<style", pos, true)
+	end
+	if #out == 0 then
+		return html, nil
+	end
+	table.insert(out, html:sub(last))
+	return table.concat(out), (#styles > 0 and styles or nil)
+end
+
 local function hasDictionaryCss(result)
 	return result and result.css and result.css ~= "" and U.looksLikeHtml(result.definition)
 end
 
-local function getDictionaryPanelCss(result, font_family, style_id, font_size)
+local function getDictionaryPanelCss(result, font_family, style_id, font_size, extra_styles)
 	local css_justify = G_reader_settings:nilOrTrue("dict_justify") and "text-align: justify;" or ""
 	local face_css, face = resolveCssFont(font_family)
 
@@ -647,12 +702,16 @@ a.floatingdictionary-dict-picker {
 }
 ]] .. getPopupStyleHeaderCss(style_id)
 
+	local px_scale = font_size and getCssPxScale(font_size) or 1
 	if result and result.css and result.css ~= "" then
-		local dict_css = result.css
-		if font_size then
-			dict_css = scaleCssLengths(dict_css, getCssPxScale(font_size))
+		css = css .. "\n" .. scaleCssLengths(result.css, px_scale)
+	end
+	if type(extra_styles) == "table" then
+		for _, block in ipairs(extra_styles) do
+			if type(block) == "string" and block:find("%S") then
+				css = css .. "\n" .. scaleCssLengths(block, px_scale)
+			end
 		end
-		css = css .. "\n" .. dict_css
 	end
 
 	return css
@@ -669,6 +728,7 @@ Styles.buildFontFaceCss = buildFontFaceCss
 Styles.resolveCssFont = resolveCssFont
 Styles.getBaseCss = getBaseCss
 Styles.FALLBACK_CSS = FALLBACK_CSS
+Styles.extractInlineStyles = extractInlineStyles
 Styles.hasDictionaryCss = hasDictionaryCss
 Styles.getCssPxScale = getCssPxScale
 Styles.scaleCssLengths = scaleCssLengths

@@ -310,14 +310,22 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		dict_name = _("Dictionary")
 		definition_html = "<p>" .. U.htmlEscape(_("No definition found.")) .. "</p>"
 		css = Styles.getBaseCss(doc_font_family, style_id)
-	elseif Styles.hasDictionaryCss(result) then
-		definition_html = U.normalizeDictionaryHtml(result.definition)
-		definition_html = Styles.scaleInlineStyleLengths(definition_html, Styles.getCssPxScale(popup_font_size))
-		css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id, popup_font_size)
 	else
-		definition_html = U.normalizeFloatingDictionaryHtml(result.definition)
-		definition_html = Styles.scaleInlineStyleLengths(definition_html, Styles.getCssPxScale(popup_font_size))
-		css = Styles.getBaseCss(doc_font_family, style_id)
+		local px_scale = Styles.getCssPxScale(popup_font_size)
+		local raw_html = U.normalizeDictionaryHtml(result.definition)
+		local body_html_clean, inline_styles = Styles.extractInlineStyles(raw_html)
+		if Styles.hasDictionaryCss(result) then
+			definition_html = Styles.scaleInlineStyleLengths(body_html_clean, px_scale)
+			css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id, popup_font_size, inline_styles)
+		else
+			definition_html = U.normalizeFloatingDictionaryHtml(body_html_clean)
+			definition_html = Styles.scaleInlineStyleLengths(definition_html, px_scale)
+			if inline_styles then
+				css = Styles.getDictionaryPanelCss(result, doc_font_family, style_id, popup_font_size, inline_styles)
+			else
+				css = Styles.getBaseCss(doc_font_family, style_id)
+			end
+		end
 	end
 
 	-- Kobo's reference popup puts the "word · n/m" counter on the headword's

@@ -110,4 +110,28 @@ Popup.makeHtmlWidget({
 T.check(captured_shw_opts ~= nil and captured_shw_opts.is_xhtml == false,
     "makeHtmlWidget passes is_xhtml = false")
 
+-- P3: extractInlineStyles moves <style> blocks out of body and scales once (no double scaling).
+local body_with_style = '<STYLE type="text/css">.note { font-size: 9pt; }</STYLE>'
+    .. '<p style="margin-top: 6px">hello</p><style/>.x'
+    .. '<stylefoo>keep</stylefoo><style>.tag { padding: 4px; }</style>'
+local cleaned, extracted = Styles.extractInlineStyles(body_with_style)
+T.check(extracted ~= nil and #extracted == 2, "extractInlineStyles captures 2 style blocks")
+T.check(cleaned:find("<STYLE", 1, true) == nil, "uppercase style block stripped from body")
+T.check(cleaned:find("<style>", 1, true) == nil, "lowercase style block stripped from body")
+T.check(cleaned:find("<stylefoo>keep</stylefoo>", 1, true) ~= nil, "non-style tag <stylefoo> preserved")
+
+local cleaned_scaled = Styles.scaleInlineStyleLengths(cleaned, 2)
+T.check(cleaned_scaled:find('style="margin%-top: 12px"', 1) ~= nil, "inline style attribute scaled once (6px -> 12px)")
+
+local combined_css = Styles.getDictionaryPanelCss(
+    { css = ".pron { font-size: 9pt; }", definition = cleaned },
+    nil,
+    C.POPUP_STYLE_CLASSIC,
+    16,
+    extracted
+)
+T.check(combined_css:find("%.pron { font%-size: 24px; }", 1) ~= nil, "result.css scaled once (9pt -> 24px at 2x)")
+T.check(combined_css:find("%.note { font%-size: 24px; }", 1) ~= nil, "extracted <style> scaled once (9pt -> 24px at 2x)")
+T.check(combined_css:find("%.tag { padding: 8px; }", 1) ~= nil, "second extracted <style> scaled once (4px -> 8px at 2x)")
+
 T.finish("test_dict_css_scaling")
