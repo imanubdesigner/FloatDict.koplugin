@@ -1,6 +1,9 @@
 --[[--
-Tests for P5: FastDict neighbor lookups apply KOReader's per-dictionary .lua
-fix_html_func with the same error handling as ReaderDictionary:tidyMarkup.
+Tests for FastDict per-dictionary .lua HTML fixer loading via engine.by_name:
+  1. Loads d.base .. ".lua" directly (no debug.getupvalue), passes (definition, dict_path),
+     and caches by path + mtime (reloads only when mtime changes).
+  2. Logs load errors and execution errors using KOReader's warning format.
+  3. Skips fixers for non-HTML dictionaries (sametypesequence ~= "h").
 --]]
 local HERE = arg[0]:match("^(.*)/") or "."
 package.path = HERE .. "/?.lua;" .. package.path
@@ -8,8 +11,25 @@ local T = require("common")
 
 local noop = function() end
 local warnings = {}
+local tmp_dir = "/tmp/floatdict_fastdict_fix_" .. tostring(os.time())
+os.execute('rm -rf "' .. tmp_dir .. '" && mkdir -p "' .. tmp_dir .. '"')
 
-package.loaded["datastorage"] = { getDataDir = function() return "/tmp" end }
+local dict_base = tmp_dir .. "/floatdict-test"
+local lua_path = dict_base .. ".lua"
+local ifo_path = dict_base .. ".ifo"
+
+local file_mtimes = {}
+local file_modes = {}
+
+local function writeText(path, content, mtime)
+    local f = assert(io.open(path, "w"))
+    f:write(content)
+    f:close()
+    file_modes[path] = "file"
+    file_mtimes[path] = mtime
+end
+
+package.loaded["datastorage"] = { getDataDir = function() return tmp_dir end }
 package.loaded["ffi/util"] = {
     template = function(s) return s end,
     runInSubProcess = noop,
@@ -22,7 +42,16 @@ package.loaded["ui/uimanager"] = {
     close = noop,
     forceRePaint = noop,
 }
-package.loaded["libs/libkoreader-lfs"] = { attributes = function() return nil end }
+package.loaded["libs/libkoreader-lfs"] = {
+    attributes = function(path, field)
+        local mode = file_modes[path]
+        if not mode then return nil end
+        if field == "mode" then return mode end
+        local attr = { mode = mode, modification = file_mtimes[path] or 0 }
+        if field then return attr[field] end
+        return attr
+    end,
+}
 package.loaded["logger"] = {
     dbg = noop,
     info = noop,
@@ -37,8 +66,7 @@ package.loaded["logger"] = {
 package.loaded["util"] = {
     makePath = noop,
     splitFilePathName = function(p)
-        local dir = p:match("^(.*[/\\])") or ""
-        return dir
+        return p:match("^(.*[/\\])") or ""
     end,
 }
 
@@ -57,13 +85,18 @@ local function load(name)
 end
 package.loaded["floatingdictionary._require"] = load
 
--- Stub engine returning raw HTML entries.
 local stub_entries = {}
+local stub_dict = {
+    ifo_path = ifo_path,
+    base = dict_base,
+    sametypesequence = "h",
+}
 package.loaded["floatingdictionary.dictzip"] = {}
 package.loaded["floatingdictionary.stardict"] = {}
 package.loaded["floatingdictionary.engine"] = {
     new = function()
         return {
+            by_name = { ["FloatDict Test"] = stub_dict },
             lookup_in_dict = function(_, _, _)
                 local copy = {}
                 for i, e in ipairs(stub_entries) do
@@ -76,63 +109,78 @@ package.loaded["floatingdictionary.engine"] = {
     end,
 }
 
-local available_ifos = {}
-local fake_rd_class = {
-    init = function() return available_ifos end,
-}
-package.loaded["apps/reader/modules/readerdictionary"] = fake_rd_class
-
 local plugin = {}
 load("modules/fastdict").attach(plugin)
 
-local rd = { data_dir = "/tmp/dict", class = fake_rd_class }
-
--- 1. Valid fixer receives (definition, dict_path) and transforms definition.
-local seen_path
-available_ifos = {
-    {
-        name = "FloatDict Test",
-        file = "/tmp/dict/floatdict-test/floatdict-test.ifo",
-        is_html = true,
-        fix_html_func = function(html, dict_path)
-            seen_path = dict_path
-            return html:gsub("<hr>", "<hr/>") .. '<p class="lua-ok">FIXED</p>'
-        end,
-    },
-}
+local rd = { data_dir = tmp_dir }
 stub_entries = {
     { dict = "FloatDict Test", word = "mirk", definition = "<p>mirk</p><hr>" },
 }
-local res = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", {
+
+-- 1. Loads fixer directly from d.base .. ".lua" and passes (definition, dict_path).
+_G.__fd_fix_loads = 0
+writeText(lua_path, [[
+_G.__fd_fix_loads = _G.__fd_fix_loads + 1
+return function(html, dict_path)
+    return html:gsub("<hr>", "<hr/>") .. "[" .. dict_path .. "]"
+end
+]], 100)
+
+local res1 = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", {
     dict = "FloatDict Test",
     css = ".x{}",
-    dictionary_resource_directory = "/tmp/dict/res",
+    dictionary_resource_directory = tmp_dir .. "/res",
 })
-T.check(res ~= nil and #res == 1, "lookupWordInFastDict returned 1 entry")
-T.check(seen_path == "/tmp/dict/floatdict-test/", "fix_html_func received dict directory path")
-T.check(res[1].definition == '<p>mirk</p><hr/><p class="lua-ok">FIXED</p>', "fix_html_func transformed definition")
-T.check(res[1].css == ".x{}", "template_result.css preserved")
-T.check(res[1].dictionary_resource_directory == "/tmp/dict/res", "resource dir preserved")
+T.check(res1 ~= nil and res1[1].definition == "<p>mirk</p><hr/>[" .. tmp_dir .. "/]",
+    "fixer transforms definition and receives dict_path")
+T.check(res1[1].css == ".x{}", "template_result.css preserved")
+T.check(res1[1].dictionary_resource_directory == tmp_dir .. "/res", "resource dir preserved")
+T.check(_G.__fd_fix_loads == 1, "fixer loaded once")
 
--- 2. Failing fixer is caught, logged with KOReader's warning message, and raw definition stays intact.
+-- 2. Cache hit when mtime is unchanged.
+local res2 = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
+T.check(_G.__fd_fix_loads == 1, "cached fixer reused when mtime unchanged")
+T.check(res2[1].definition == "<p>mirk</p><hr/>[" .. tmp_dir .. "/]", "cached fixer output matches")
+
+-- 3. Reloads when mtime changes.
+writeText(lua_path, [[
+_G.__fd_fix_loads = _G.__fd_fix_loads + 1
+return function(html)
+    return html .. "[V2]"
+end
+]], 200)
+local res3 = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
+T.check(_G.__fd_fix_loads == 2, "fixer reloaded when mtime changes")
+T.check(res3[1].definition == "<p>mirk</p><hr>[V2]", "updated fixer applied")
+
+-- 4. Runtime error is caught and logged with KOReader's warning message.
 warnings = {}
-available_ifos[1].fix_html_func = function()
+writeText(lua_path, [[
+return function()
     error("boom")
 end
+]], 300)
 local res_err = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
-T.check(res_err ~= nil and res_err[1].definition == "<p>mirk</p><hr>", "failing fixer preserves raw definition")
+T.check(res_err[1].definition == "<p>mirk</p><hr>", "runtime error preserves raw definition")
 T.check(#warnings == 1 and warnings[1]:find("Dict's user provided function failed:", 1, true) ~= nil,
-    "failing fixer logs KOReader warning")
+    "runtime error logs KOReader warning")
 
--- 3. Non-HTML dictionary does not run fix_html_func.
-local called_non_html = false
-available_ifos[1].is_html = false
-available_ifos[1].fix_html_func = function(html)
-    called_non_html = true
-    return html .. "BAD"
-end
+-- 5. Load error (syntax error) is caught and logged.
+warnings = {}
+writeText(lua_path, "this is not valid lua (", 400)
+local res_load_err = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
+T.check(res_load_err[1].definition == "<p>mirk</p><hr>", "load error preserves raw definition")
+T.check(#warnings == 1 and warnings[1]:find("Dict's user provided file failed:", 1, true) ~= nil,
+    "load error logs KOReader warning")
+
+-- 6. Non-HTML dictionary skips fixer completely.
+warnings = {}
+stub_dict.sametypesequence = "m"
+writeText(lua_path, "error('should not load')", 500)
 local res_plain = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
-T.check(not called_non_html and res_plain[1].definition == "<p>mirk</p><hr>",
-    "non-HTML dict skips fix_html_func")
+T.check(res_plain[1].definition == "<p>mirk</p><hr>" and #warnings == 0,
+    "non-HTML dict skips fixer load")
 
+_G.__fd_fix_loads = nil
+os.execute('rm -rf "' .. tmp_dir .. '"')
 T.finish("test_fastdict_fix_html")

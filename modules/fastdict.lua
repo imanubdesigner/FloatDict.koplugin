@@ -54,6 +54,7 @@ local fastdict_shared = {
 	engine = nil,
 	orig_rawSdcv = nil,
 	session_disabled = false,
+	fix_html_cache = {},
 }
 
 local function isFastDictSettingEnabled()
@@ -202,41 +203,49 @@ function FloatingDictionary:getNearbyDictionaryWords(rd, result, word)
 	}
 end
 
-local function findUpvalue(fn, target_name)
-	if type(fn) ~= "function" then
+local function getDictEntry(engine, dict_name)
+	if not engine or type(dict_name) ~= "string" or dict_name == "" then
 		return nil
 	end
-	for i = 1, 200 do
-		local name, value = debug.getupvalue(fn, i)
-		if not name then
-			break
-		end
-		if name == target_name then
-			return value
-		end
+	if type(engine.by_name) == "table" then
+		return engine.by_name[dict_name]
 	end
 	return nil
 end
 
-local function findAvailableIfo(rd, dict_name)
-	if type(dict_name) ~= "string" or dict_name == "" then
+local function isHtmlDict(dict)
+	return dict and type(dict.sametypesequence) == "string" and dict.sametypesequence:sub(1, 1) == "h"
+end
+
+-- Loads the optional per-dictionary .lua HTML fixer next to the .ifo file,
+-- cached by path + mtime so changes on disk take effect without restarting.
+-- Matches KOReader's ReaderDictionary loader contract and warning text.
+local function getFixHtmlFunc(dict)
+	if not dict or type(dict.base) ~= "string" or dict.base == "" then
 		return nil
 	end
-	local rd_mod = (rd and rd.class) or package.loaded["apps/reader/modules/readerdictionary"]
-	if type(rd_mod) ~= "table" then
+	local path = dict.base .. ".lua"
+	local attrs = lfs.attributes(path)
+	if not attrs or attrs.mode ~= "file" then
+		fastdict_shared.fix_html_cache[path] = nil
 		return nil
 	end
-	local ifos = findUpvalue(rd_mod.init, "available_ifos")
-		or findUpvalue(rd_mod.sortAvailableIfos, "available_ifos")
-		or findUpvalue(rd_mod.updateSdcvDictNamesOptions, "available_ifos")
-	if type(ifos) ~= "table" then
-		return nil
+	local mtime = attrs.modification
+	local cached = fastdict_shared.fix_html_cache[path]
+	if cached and cached.mtime == mtime then
+		return cached.func
 	end
-	for _, ifo in ipairs(ifos) do
-		if ifo and ifo.name == dict_name then
-			return ifo
-		end
+	local ok, func = pcall(dofile, path)
+	if ok and type(func) == "function" then
+		fastdict_shared.fix_html_cache[path] = { mtime = mtime, func = func }
+		return func
 	end
+	if not ok then
+		logger.warn("Dict's user provided file failed:", func)
+	elseif func ~= nil then
+		logger.warn("Dict's user provided file failed: expected function, got", type(func))
+	end
+	fastdict_shared.fix_html_cache[path] = { mtime = mtime, func = nil }
 	return nil
 end
 
@@ -252,8 +261,10 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 	if not rd or not rd.data_dir then
 		return nil
 	end
+	local engine
 	local ok, entries, reason = pcall(function()
-		return self:getFastDictEngine(rd):lookup_in_dict(dict_name, word)
+		engine = self:getFastDictEngine(rd)
+		return engine:lookup_in_dict(dict_name, word)
 	end)
 	if not ok then
 		logger.warn("FastDict: neighbor word lookup failed:", entries)
@@ -265,8 +276,10 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 		return nil
 	end
 	local same_dict = template_result and template_result.dict == dict_name
-	local ifo = findAvailableIfo(rd, dict_name)
-	local dict_path = ifo and ifo.file and util.splitFilePathName(ifo.file) or nil
+	local dict = getDictEntry(engine, dict_name)
+	local is_html = isHtmlDict(dict)
+	local fix_html_func = is_html and getFixHtmlFunc(dict) or nil
+	local dict_path = dict and dict.ifo_path and util.splitFilePathName(dict.ifo_path) or nil
 	for _, entry in ipairs(entries) do
 		if same_dict then
 			if template_result.css ~= nil then
@@ -276,8 +289,8 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 				entry.dictionary_resource_directory = template_result.dictionary_resource_directory
 			end
 		end
-		if ifo and ifo.is_html and ifo.fix_html_func then
-			local ok_fix, fixed_definition = pcall(ifo.fix_html_func, entry.definition, dict_path)
+		if fix_html_func then
+			local ok_fix, fixed_definition = pcall(fix_html_func, entry.definition, dict_path)
 			if ok_fix then
 				entry.definition = fixed_definition
 			else
