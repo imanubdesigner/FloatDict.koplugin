@@ -121,4 +121,293 @@ T.case("isHtmlWidgetOverflowing detects multi-page ScrollHtmlWidget", function()
     }), true)
 end)
 
+-- 6. Navigating to result N/M disables word_next when lookupWordInFastDict
+--    cannot resolve next_word, and enables + steps when it resolves.
+T.case("showResult disables word_prev/word_next when stepNearbyWord cannot resolve", function()
+    local C = package.loaded["floatingdictionary._require"]("modules/constants")
+    local orig_uimanager = package.loaded["ui/uimanager"]
+    local orig_popup_new = Popup.new
+
+    local shown_popups = {}
+    package.loaded["ui/uimanager"] = {
+        show = function(_, w) table.insert(shown_popups, w) end,
+        close = noop,
+        setDirty = noop,
+        nextTick = noop,
+        scheduleIn = noop,
+    }
+    Popup.new = function(_, opts)
+        local obj = setmetatable({}, { __index = Popup })
+        for k, v in pairs(opts or {}) do
+            obj[k] = v
+        end
+        obj.close = noop
+        return obj
+    end
+
+    local preview_mod = dofile(PLUGIN_DIR .. "modules/preview.lua")
+    local nearby_calls = {}
+    local lookup_calls = {}
+
+    local results = {
+        { dict = "Dict1", word = "scoppiare", definition = "def 1" },
+        { dict = "Dict2", word = "scoppiare", definition = "def 2" },
+        { dict = "Dict3", word = "scoppiare", definition = "def 3" },
+        { dict = "Dict4", word = "scoppiare", definition = "def 4" },
+        { dict = "Dict5", word = "scoppiare", definition = "def 5" },
+    }
+    local nearby_by_dict = {
+        ["Dict1:scoppiare"] = { dict = "Dict1", prev_word = "scoppio", next_word = "scoppiato" },
+        ["Dict4:scoppiare"] = { dict = "Dict4", prev_word = "scoppia", next_word = "scoppiato" },
+        ["Dict4:scoppia"] = { dict = "Dict4", prev_word = "scopare", next_word = "scoppiare" },
+    }
+    local resolved_by_dict = {
+        Dict1 = {
+            scoppio = { { dict = "Dict1", word = "scoppio", definition = "prev 1" } },
+            scoppiato = { { dict = "Dict1", word = "scoppiato", definition = "next 1" } },
+        },
+        Dict4 = {
+            scoppia = { { dict = "Dict4", word = "scoppia", definition = "prev 4" } },
+            scoppiare = { { dict = "Dict4", word = "scoppiare", definition = "def 4" } },
+            -- scoppiato intentionally unresolvable (e.g. .idx collation mismatch or read failure)
+        },
+    }
+
+    local owner = {
+        path = PLUGIN_DIR,
+        popup_stack = {},
+        cascade_history = {
+            {
+                word = "scoppiare",
+                results = results,
+                dict_self = {},
+            },
+        },
+        getDictionaryRankMap = function() return nil end,
+        getInterfaceFontSize = function() return 20 end,
+        getCardHeightRatio = function() return 0.4 end,
+        isCardHeightFixed = function() return false end,
+        getPopupBorderThickness = function() return 2 end,
+        getPopupBorderColor = function() return 0 end,
+        getPopupPositionMode = function() return C.POPUP_POSITION_SCREEN_EDGE end,
+        getActionCustomIcon = function() return nil end,
+        getActionIconSpec = function(_, id) return { id = id, text = id } end,
+        getSearchText = function(_, w) return w end,
+        getVisibleActions = function()
+            return {
+                { id = C.ACTION_WORD_PREV, kind = "word_prev", label = "Previous word" },
+                { id = C.ACTION_WORD_NEXT, kind = "word_next", label = "Next word" },
+                { id = C.ACTION_NAV_PREV, kind = "nav_prev", label = "Prev dict" },
+                { id = C.ACTION_NAV_NEXT, kind = "nav_next", label = "Next dict" },
+            }
+        end,
+        getNearbyDictionaryWords = function(_, _, res, w)
+            table.insert(nearby_calls, res.dict)
+            return nearby_by_dict[res.dict .. ":" .. tostring(res.word or w)]
+        end,
+        lookupWordInFastDict = function(_, _, dict_name, target_word)
+            table.insert(lookup_calls, dict_name .. ":" .. tostring(target_word))
+            local bucket = resolved_by_dict[dict_name]
+            return bucket and bucket[target_word] or nil
+        end,
+        closeAllCards = noop,
+        popCard = noop,
+    }
+    preview_mod.attach(owner)
+    owner.buildPreviewPayload = function(_, w, r, idx, count)
+        return {
+            html_body = r.definition or "",
+            header_word = w,
+            header_counter = string.format(" · %d/%d", idx, count),
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            minimal = false,
+        }
+    end
+
+    owner:renderCascadeFrame(false, false)
+    local p1 = owner.current_popup
+    T.eq(p1.header_counter, " · 1/5", "initial popup opens on 1/5")
+    T.eq(p1.actions[1].spec.disabled, false, "word_prev enabled on 1/5 when resolvable")
+    T.eq(p1.actions[2].spec.disabled, false, "word_next enabled on 1/5 when resolvable")
+
+    -- Step to result 4/5 via nav_next (three times: 1 -> 2 -> 3 -> 4).
+    p1.actions[4].callback()
+    owner.current_popup.actions[4].callback()
+    owner.current_popup.actions[4].callback()
+    local p4 = owner.current_popup
+    T.eq(p4.header_counter, " · 4/5", "navigated to 4/5")
+    T.eq(nearby_calls[#nearby_calls], "Dict4", "getNearbyDictionaryWords queries current result Dict4")
+    T.eq(p4.actions[1].spec.disabled, false, "word_prev enabled on 4/5 when prev_word resolves")
+    T.eq(p4.actions[2].spec.disabled, true, "word_next disabled on 4/5 when lookupWordInFastDict returns nil")
+
+    -- Tapping word_prev reuses prefetched results (no duplicate lookup) and updates popup.
+    local lookups_before_step = #lookup_calls
+    p4.actions[1].callback()
+    local p_stepped = owner.current_popup
+    T.eq(p_stepped.header_word, "scoppia", "word_prev navigates popup to scoppia")
+    T.eq(p_stepped.header_counter, " · 4/5", "word_prev stays on Dict4 (4/5)")
+    local found_dup = false
+    for i = lookups_before_step + 1, #lookup_calls do
+        if lookup_calls[i] == "Dict4:scoppia" then
+            found_dup = true
+        end
+    end
+    T.eq(found_dup, false, "stepNearbyWord reuses prefetched results without redundant lookup")
+
+    -- Also guard empty-string candidates: "" is truthy in Lua but unresolvable.
+    nearby_by_dict["Dict4:scoppiare"] = { dict = "Dict4", prev_word = "", next_word = "" }
+    owner.cascade_history[1].results = results
+    owner:renderCascadeFrame(false, false)
+    owner.current_popup.actions[4].callback()
+    owner.current_popup.actions[4].callback()
+    owner.current_popup.actions[4].callback()
+    local p_empty = owner.current_popup
+    T.eq(p_empty.actions[1].spec.disabled, true, "empty prev_word disables word_prev")
+    T.eq(p_empty.actions[2].spec.disabled, true, "empty next_word disables word_next")
+
+    Popup.new = orig_popup_new
+    package.loaded["ui/uimanager"] = orig_uimanager
+end)
+
+-- 7. Lemmatized lookup ('passeggera' -> 'passeggiare', 1/4 in Wiktionary IT):
+--    - bounce-back-only next_word disables word_next instead of staying black
+--    - mixed [bounce-back, real entry] drops the bounce-back and opens the real lemma at 1/4
+--    - next_words skips a bounce-back candidate and advances to the first distinct lemma
+T.case("showResult skips .syn bounce-backs on lemmatized lookup (passeggera -> passeggiare)", function()
+    local C = package.loaded["floatingdictionary._require"]("modules/constants")
+    local orig_uimanager = package.loaded["ui/uimanager"]
+    local orig_popup_new = Popup.new
+
+    package.loaded["ui/uimanager"] = {
+        show = noop,
+        close = noop,
+        setDirty = noop,
+        nextTick = noop,
+        scheduleIn = noop,
+    }
+    Popup.new = function(_, opts)
+        local obj = setmetatable({}, { __index = Popup })
+        for k, v in pairs(opts or {}) do
+            obj[k] = v
+        end
+        obj.close = noop
+        return obj
+    end
+
+    local preview_mod = dofile(PLUGIN_DIR .. "modules/preview.lua")
+    local base_results = {
+        { dict = "Wiktionary IT", word = "passeggiare", definition = "def passeggiare" },
+        { dict = "Dict2", word = "passeggera", definition = "def 2" },
+        { dict = "Dict3", word = "passeggera", definition = "def 3" },
+        { dict = "Dict4", word = "passeggera", definition = "def 4" },
+    }
+    local nearby_spec
+    local lookup_table
+
+    local owner = {
+        path = PLUGIN_DIR,
+        popup_stack = {},
+        cascade_history = {
+            {
+                word = "passeggera",
+                results = base_results,
+                dict_self = {},
+            },
+        },
+        getDictionaryRankMap = function() return nil end,
+        getInterfaceFontSize = function() return 20 end,
+        getCardHeightRatio = function() return 0.4 end,
+        isCardHeightFixed = function() return false end,
+        getPopupBorderThickness = function() return 2 end,
+        getPopupBorderColor = function() return 0 end,
+        getPopupPositionMode = function() return C.POPUP_POSITION_SCREEN_EDGE end,
+        getActionCustomIcon = function() return nil end,
+        getActionIconSpec = function(_, id) return { id = id, text = id } end,
+        getSearchText = function(_, w) return w end,
+        getVisibleActions = function()
+            return {
+                { id = C.ACTION_WORD_PREV, kind = "word_prev", label = "Previous word" },
+                { id = C.ACTION_WORD_NEXT, kind = "word_next", label = "Next word" },
+                { id = C.ACTION_NAV_PREV, kind = "nav_prev", label = "Prev dict" },
+                { id = C.ACTION_NAV_NEXT, kind = "nav_next", label = "Next dict" },
+            }
+        end,
+        getNearbyDictionaryWords = function()
+            return nearby_spec
+        end,
+        lookupWordInFastDict = function(_, _, dict_name, target_word)
+            return lookup_table[dict_name .. ":" .. tostring(target_word)]
+        end,
+        closeAllCards = noop,
+        popCard = noop,
+    }
+    preview_mod.attach(owner)
+    owner.buildPreviewPayload = function(_, w, r, idx, count)
+        return {
+            html_body = r.definition or "",
+            header_word = (r and r.word) or w,
+            header_counter = string.format(" · %d/%d", idx, count),
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            minimal = false,
+        }
+    end
+
+    -- Case A: next_word resolves only back to 'passeggiare' (same lemma via .syn).
+    nearby_spec = {
+        dict = "Wiktionary IT",
+        prev_word = "passeggiata",
+        next_word = "passeggiato",
+    }
+    lookup_table = {
+        ["Wiktionary IT:passeggiata"] = {
+            { dict = "Wiktionary IT", word = "passeggiata", definition = "def passeggiata" },
+        },
+        ["Wiktionary IT:passeggiato"] = {
+            { dict = "Wiktionary IT", word = "passeggiare", definition = "def passeggiare" },
+        },
+    }
+    owner:renderCascadeFrame(false, false)
+    local pa = owner.current_popup
+    T.eq(pa.header_word, "passeggiare", "displays lemmatized headword")
+    T.eq(pa.header_counter, " · 1/4", "shows 1/4")
+    T.eq(pa.actions[1].spec.disabled, false, "word_prev enabled when passeggiata resolves")
+    T.eq(pa.actions[2].spec.disabled, true, "word_next disabled when next_word bounces back to passeggiare")
+
+    -- Case B: lookupWordInFastDict returns [bounce-back 'passeggiare', real 'passeggiato'].
+    lookup_table["Wiktionary IT:passeggiato"] = {
+        { dict = "Wiktionary IT", word = "passeggiare", definition = "def passeggiare" },
+        { dict = "Wiktionary IT", word = "passeggiato", definition = "def passeggiato" },
+    }
+    owner:renderCascadeFrame(false, false)
+    local pb = owner.current_popup
+    T.eq(pb.actions[2].spec.disabled, false, "word_next enabled when distinct entry accompanies bounce-back")
+    pb.actions[2].callback()
+    T.eq(owner.current_popup.header_word, "passeggiato", "word_next skips bounce-back and opens passeggiato")
+    T.eq(owner.current_popup.header_counter, " · 1/4", "counter stays 1/4 after dropping bounce-back")
+
+    -- Case C: next_words advances past a bounce-back candidate to the first distinct lemma.
+    owner.cascade_history[1].word = "passeggera"
+    owner.cascade_history[1].results = base_results
+    nearby_spec = {
+        dict = "Wiktionary IT",
+        prev_words = { "passeggiata" },
+        next_words = { "passeggiato", "passeggino" },
+    }
+    lookup_table["Wiktionary IT:passeggiato"] = {
+        { dict = "Wiktionary IT", word = "passeggiare", definition = "def passeggiare" },
+    }
+    lookup_table["Wiktionary IT:passeggino"] = {
+        { dict = "Wiktionary IT", word = "passeggino", definition = "def passeggino" },
+    }
+    owner:renderCascadeFrame(false, false)
+    local pc = owner.current_popup
+    T.eq(pc.actions[2].spec.disabled, false, "word_next enabled via next_words fallback")
+    pc.actions[2].callback()
+    T.eq(owner.current_popup.header_word, "passeggino", "word_next jumps to first distinct lemma passeggino")
+    T.eq(owner.current_popup.header_counter, " · 1/4", "counter stays 1/4")
+
+    Popup.new = orig_popup_new
+    package.loaded["ui/uimanager"] = orig_uimanager
+end)
+
 T.finish("test_nearby_results")

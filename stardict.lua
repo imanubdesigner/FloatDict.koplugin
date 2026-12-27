@@ -637,8 +637,45 @@ function Dict:lookup(word)
     return results
 end
 
+-- True when looking up `candidate` would resolve to at least one non-empty
+-- .idx headword outside `excluded` (matches Dict:lookup's .idx + .syn paths
+-- without decompressing definitions).
+local function has_distinct_target(self, candidate, excluded)
+    if type(candidate) ~= "string" or candidate == "" or excluded[candidate] then
+        return false
+    end
+    local n = self.n_idx or 0
+    local ifirst, ilast = bsearch(n,
+        function(i) return (self:_idx_word(i)) end, candidate)
+    if ifirst then
+        for i = ifirst, ilast do
+            local hw = self:_idx_word(i)
+            if hw ~= "" and not excluded[hw] then
+                return true
+            end
+        end
+    end
+    if self.n_syn and self.n_syn > 0 then
+        local sfirst, slast = bsearch(self.n_syn,
+            function(i) return (self:_syn_entry(i)) end, candidate)
+        if sfirst then
+            for i = sfirst, slast do
+                local _, target = self:_syn_entry(i)
+                if target and target < n then
+                    local hw = self:_idx_word(target)
+                    if hw ~= "" and not excluded[hw] then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
 --- Return up to `count` distinct headwords immediately before and after `word`
--- in this dictionary's .idx sort order (nearest first).
+-- in this dictionary's .idx sort order (nearest first), skipping empty words,
+-- the current headword(s), and entries that only resolve back to `word`.
 -- @return { prev = { ... }, next = { ... } }
 function Dict:neighbors(word, count)
     if type(word) ~= "string" or word == "" then
@@ -654,6 +691,7 @@ function Dict:neighbors(word, count)
         return { prev = {}, next = {} }
     end
 
+    local excluded = { [word] = true }
     local first, last_or_ins = bsearch(n,
         function(i) return (self:_idx_word(i)) end, word)
     local prev_start, next_start
@@ -662,56 +700,79 @@ function Dict:neighbors(word, count)
         prev_start = first - 1
         next_start = last_or_ins + 1
     else
-        local syn_target
+        local min_first, max_last
         if self.n_syn and self.n_syn > 0 then
-            local sfirst = bsearch(self.n_syn,
+            local sfirst, slast = bsearch(self.n_syn,
                 function(i) return (self:_syn_entry(i)) end, word)
             if sfirst then
-                local _, target = self:_syn_entry(sfirst)
-                if target and target < n then
-                    syn_target = target
+                for i = sfirst, slast do
+                    local _, target = self:_syn_entry(i)
+                    if target and target < n then
+                        local base_word = self:_idx_word(target)
+                        excluded[base_word] = true
+                        local bfirst, blast = target, target
+                        while bfirst > 0 and M.cmp(base_word, self:_idx_word(bfirst - 1)) == 0 do
+                            bfirst = bfirst - 1
+                        end
+                        while blast < n - 1 and M.cmp(base_word, self:_idx_word(blast + 1)) == 0 do
+                            blast = blast + 1
+                        end
+                        if not min_first or bfirst < min_first then
+                            min_first = bfirst
+                        end
+                        if not max_last or blast > max_last then
+                            max_last = blast
+                        end
+                    end
                 end
             end
         end
-        if syn_target then
-            local base_word = self:_idx_word(syn_target)
-            local bfirst, blast = syn_target, syn_target
-            while bfirst > 0 and M.cmp(base_word, self:_idx_word(bfirst - 1)) == 0 do
-                bfirst = bfirst - 1
-            end
-            while blast < n - 1 and M.cmp(base_word, self:_idx_word(blast + 1)) == 0 do
-                blast = blast + 1
-            end
-            prev_start = bfirst - 1
-            next_start = blast + 1
+        if min_first then
+            prev_start = min_first - 1
+            next_start = max_last + 1
         else
             prev_start = last_or_ins - 1
             next_start = last_or_ins
         end
     end
 
+    local max_scan = math.max(64, count * 4)
     local prev_words, next_words = {}, {}
     local last_w = nil
+    local scanned = 0
     for i = prev_start, 0, -1 do
+        scanned = scanned + 1
         local w = self:_idx_word(i)
         if w ~= last_w then
-            prev_words[#prev_words + 1] = w
             last_w = w
-            if #prev_words >= count then
-                break
+            if has_distinct_target(self, w, excluded) then
+                prev_words[#prev_words + 1] = w
+                if #prev_words >= count then
+                    break
+                end
             end
+        end
+        if scanned >= max_scan then
+            break
         end
     end
 
     last_w = nil
+    scanned = 0
     for i = next_start, n - 1 do
+        scanned = scanned + 1
         local w = self:_idx_word(i)
         if w ~= last_w then
-            next_words[#next_words + 1] = w
             last_w = w
-            if #next_words >= count then
-                break
+            if has_distinct_target(self, w, excluded) then
+                next_words[#next_words + 1] = w
+                if #next_words >= count then
+                    break
+                end
             end
+        end
+        if scanned >= max_scan then
+            break
         end
     end
 

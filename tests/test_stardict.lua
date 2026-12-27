@@ -287,4 +287,102 @@ T.case("stardict: streamed build leaves no tmp file and survives reload", functi
     rm_dir(dir)
 end)
 
+local function u32be(n)
+    local b1 = math.floor(n / 16777216) % 256
+    local b2 = math.floor(n / 65536) % 256
+    local b3 = math.floor(n / 256) % 256
+    local b4 = n % 256
+    return string.char(b1, b2, b3, b4)
+end
+
+local function write_test_stardict(name, idx_entries, syn_entries)
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute(string.format("mkdir -p %q", dir))
+    local base = dir .. "/" .. name
+    local dict_buf, idx_buf, off = {}, {}, 0
+    for _, e in ipairs(idx_entries) do
+        local def = e[2]
+        dict_buf[#dict_buf + 1] = def
+        idx_buf[#idx_buf + 1] = e[1] .. "\0" .. u32be(off) .. u32be(#def)
+        off = off + #def
+    end
+    local df = assert(io.open(base .. ".dict", "wb"))
+    df:write(table.concat(dict_buf))
+    df:close()
+    local idx_data = table.concat(idx_buf)
+    local idxf = assert(io.open(base .. ".idx", "wb"))
+    idxf:write(idx_data)
+    idxf:close()
+    local syn_data = ""
+    if syn_entries and #syn_entries > 0 then
+        local syn_buf = {}
+        for _, s in ipairs(syn_entries) do
+            syn_buf[#syn_buf + 1] = s[1] .. "\0" .. u32be(s[2])
+        end
+        syn_data = table.concat(syn_buf)
+        local sf = assert(io.open(base .. ".syn", "wb"))
+        sf:write(syn_data)
+        sf:close()
+    end
+    local ifof = assert(io.open(base .. ".ifo", "wb"))
+    ifof:write("StarDict's dict ifo file\n")
+    ifof:write("version=2.4.2\n")
+    ifof:write("bookname=Wiktionary IT Test\n")
+    ifof:write("wordcount=" .. #idx_entries .. "\n")
+    if (syn_entries and #syn_entries or 0) > 0 then
+        ifof:write("synwordcount=" .. #syn_entries .. "\n")
+    end
+    ifof:write("idxfilesize=" .. #idx_data .. "\n")
+    ifof:write("sametypesequence=h\n")
+    ifof:close()
+    return dir, base .. ".ifo"
+end
+
+T.case("stardict: neighbors skips .syn bounce-back and unresolvable entries", function()
+    -- 'passeggia' is intentionally placed out of M.cmp order right after
+    -- 'passeggiare' (mimicking collation mismatch in real Wiktionary .idx)
+    -- and has a .syn pointing back to 'passeggiare' (index 1).
+    -- 'passeggino' (index 3) is the real next distinct lemma.
+    local dir, ifo = write_test_stardict("wikt_skip", {
+        { "passeggera", "<b>passeggera</b>: passenger" },
+        { "passeggiare", "<b>passeggiare</b>: to stroll" },
+        { "passeggia", "<b>passeggia</b>: out-of-order bounce" },
+        { "passeggino", "<b>passeggino</b>: stroller" },
+    }, {
+        { "passeggia", 1 },
+        { "passeggiando", 1 },
+    })
+    local d = assert(stardict.open(ifo, dir))
+    assert(d:ensure_index())
+    local nb = d:neighbors("passeggiare", 1)
+    T.eq(nb.prev[1], "passeggera", "prev points to distinct previous lemma")
+    T.eq(nb.next[1], "passeggino", "next skips out-of-order .syn bounce-back")
+    -- Also verify lookup via lemmatized synonym 'passeggiando' resolves to 'passeggiare'
+    local lk = d:lookup("passeggiando")
+    T.eq(#lk, 1)
+    T.eq(lk[1].word, "passeggiare")
+    local nb_syn = d:neighbors("passeggiando", 1)
+    T.eq(nb_syn.prev[1], "passeggera")
+    T.eq(nb_syn.next[1], "passeggino")
+    d:close()
+    rm_dir(dir)
+
+    -- When the only trailing entry bounces back to 'passeggiare', next is empty.
+    local dir2, ifo2 = write_test_stardict("wikt_end", {
+        { "passeggera", "<b>passeggera</b>: passenger" },
+        { "passeggiare", "<b>passeggiare</b>: to stroll" },
+        { "passeggia", "<b>passeggia</b>: out-of-order bounce" },
+    }, {
+        { "passeggia", 1 },
+    })
+    local d2 = assert(stardict.open(ifo2, dir2))
+    assert(d2:ensure_index())
+    local nb2 = d2:neighbors("passeggiare", 1)
+    T.eq(nb2.prev[1], "passeggera")
+    T.eq(#nb2.next, 0, "trailing bounce-back leaves no next lemma")
+    d2:close()
+    rm_dir(dir2)
+end)
+
 T.finish("test_stardict")

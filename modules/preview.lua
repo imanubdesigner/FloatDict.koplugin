@@ -798,8 +798,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 
 	local showResult
 
-	local function stepNearbyWord(target_dict, target_word, template_result)
-		local new_results = self:lookupWordInFastDict(dict_self, target_dict, target_word, template_result)
+	local function stepNearbyWord(target_dict, target_word, template_result, prefetched_results)
+		local new_results = prefetched_results
+		if not new_results or #new_results == 0 then
+			new_results = self:lookupWordInFastDict(dict_self, target_dict, target_word, template_result)
+		end
 		if not new_results or #new_results == 0 then
 			return showResult(current_index)
 		end
@@ -981,6 +984,48 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			end
 		end
 		local nearby = needs_nearby and self:getNearbyDictionaryWords(dict_self, result, word) or nil
+		local current_word = (result and not result.no_result and type(result.word) == "string" and result.word ~= "")
+			and result.word
+			or word
+		-- Keep only entries whose headword differs from the currently shown
+		-- lemma so .syn bounce-backs (e.g. an inflected neighbor redirecting
+		-- back to the same headword) never trap stepping on the same card.
+		local function filterDistinctEntries(entries)
+			if type(entries) ~= "table" or #entries == 0 then
+				return nil
+			end
+			if type(current_word) ~= "string" or current_word == "" then
+				return entries
+			end
+			local distinct = {}
+			for _, entry in ipairs(entries) do
+				if entry and entry.word ~= current_word then
+					table.insert(distinct, entry)
+				end
+			end
+			if #distinct == 0 then
+				return nil
+			end
+			return distinct
+		end
+		local function resolveNearby(candidates)
+			if not nearby or type(nearby.dict) ~= "string" or nearby.dict == "" then
+				return nil, nil
+			end
+			if type(candidates) ~= "table" then
+				return nil, nil
+			end
+			for _, candidate in ipairs(candidates) do
+				if type(candidate) == "string" and candidate ~= "" and candidate ~= current_word then
+					local found = self:lookupWordInFastDict(dict_self, nearby.dict, candidate, result)
+					local distinct = filterDistinctEntries(found)
+					if distinct then
+						return candidate, distinct
+					end
+				end
+			end
+			return nil, nil
+		end
 
 		local action_specs = {}
 		for _, action in ipairs(visible_actions) do
@@ -1023,27 +1068,29 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				})
 			elseif action.kind == "word_prev" then
 				local spec = self:getActionIconSpec(action.id)
-				local prev_word = nearby and nearby.prev_word or nil
+				local prev_candidates = nearby and (nearby.prev_words or (nearby.prev_word and { nearby.prev_word })) or nil
+				local prev_word, prev_results = resolveNearby(prev_candidates)
 				local target_dict = nearby and nearby.dict or nil
-				spec.disabled = not (prev_word and target_dict)
+				spec.disabled = not (prev_results and target_dict)
 				table.insert(action_specs, {
 					spec = spec,
 					callback = function()
-						if prev_word and target_dict then
-							return stepNearbyWord(target_dict, prev_word, result)
+						if prev_results and target_dict then
+							return stepNearbyWord(target_dict, prev_word, result, prev_results)
 						end
 					end,
 				})
 			elseif action.kind == "word_next" then
 				local spec = self:getActionIconSpec(action.id)
-				local next_word = nearby and nearby.next_word or nil
+				local next_candidates = nearby and (nearby.next_words or (nearby.next_word and { nearby.next_word })) or nil
+				local next_word, next_results = resolveNearby(next_candidates)
 				local target_dict = nearby and nearby.dict or nil
-				spec.disabled = not (next_word and target_dict)
+				spec.disabled = not (next_results and target_dict)
 				table.insert(action_specs, {
 					spec = spec,
 					callback = function()
-						if next_word and target_dict then
-							return stepNearbyWord(target_dict, next_word, result)
+						if next_results and target_dict then
+							return stepNearbyWord(target_dict, next_word, result, next_results)
 						end
 					end,
 				})
