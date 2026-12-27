@@ -1018,7 +1018,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 					needs_network = (action.id == C.ACTION_WIKIPEDIA or action.id == C.ACTION_TRANSLATE) or nil,
 					-- Edit word opens an InputDialog on top of the card; keep
 					-- the card open so cancelling leaves the session intact.
-					keep_open = (action.id == C.ACTION_EDIT_WORD or action.id == C.ACTION_SEARCH_DICT) or nil,
+					-- Close popup delegates closing + highlight cleanup to popCard().
+					keep_open = (action.id == C.ACTION_EDIT_WORD or action.id == C.ACTION_SEARCH_DICT or action.id == C.ACTION_CLOSE_POPUP) or nil,
 					callback = function()
 						-- Only "Save for review" actually uses this; computed
 						-- lazily here (not for every action) since it's the
@@ -1051,6 +1052,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			header_font_is_bold = preview_payload.header_font_is_bold,
 			header_meta_face = preview_payload.header_meta_face,
 			card_height_ratio = self:getCardHeightRatio(),
+			fixed_height = self:isCardHeightFixed(),
 			close_icon_file = self:getActionCustomIcon(C.ACTION_CLOSE),
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),
@@ -1295,6 +1297,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			header_font_is_bold = preview_payload.header_font_is_bold,
 			header_meta_face = preview_payload.header_meta_face,
 			card_height_ratio = self:getCardHeightRatio(),
+			fixed_height = self:isCardHeightFixed(),
 			close_icon_file = self:getActionCustomIcon(C.ACTION_CLOSE),
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),

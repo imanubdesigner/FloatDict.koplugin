@@ -1119,3 +1119,24 @@ msgstr "s. palabras de un idioma"
 
 msgid "Open FloatDict menu"
 msgstr "Abrir menú de FloatDict"
+
+msgid "Top"
+msgstr "Arriba"
+
+msgid "Bottom"
+msgstr "Abajo"
+
+msgid "Pin to top (always)"
+msgstr "Fijar arriba (siempre)"
+
+msgid "Pin to bottom (always)"
+msgstr "Fijar abajo (siempre)"
+
+msgid "Fixed card height"
+msgstr "Altura fija de tarjeta"
+
+msgid "Always use the full configured card height instead of shrinking to fit short definitions."
+msgstr "Usar siempre la altura máxima configurada en lugar de encoger la tarjeta en definiciones cortas."
+
+msgid "Close popup"
+msgstr "Cerrar ventana"

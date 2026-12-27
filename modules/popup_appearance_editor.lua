@@ -63,6 +63,8 @@ local PopupAppearanceEditor = InputContainer:extend({
 	set_position = nil,
 	is_minimal = nil,
 	set_minimal = nil,
+	is_fixed_height = nil,
+	set_fixed_height = nil,
 	get_card_height = nil,
 	set_card_height = nil,
 	get_font_size = nil,
@@ -191,9 +193,10 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 	for i, opt in ipairs(options) do
 		local sx = x0 + (i - 1) * cell_w
 		local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
-		local fg = disabled and disabled_fg or (opt.selected and white or black)
+		local opt_disabled = disabled or opt.disabled
+		local fg = opt_disabled and disabled_fg or (opt.selected and white or black)
 		labels[i] = self:textw(opt.text, self.f_seg, sw - S(6), fg)
-		if not disabled and opt.on_tap then
+		if not opt_disabled and opt.on_tap then
 			self:addHitBox(sx, y, sw, h, opt.on_tap)
 		end
 	end
@@ -204,7 +207,8 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 		for i, opt in ipairs(options) do
 			local sx = ox + x0 + (i - 1) * cell_w
 			local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
-			if opt.selected and not disabled then
+			local opt_disabled = disabled or opt.disabled
+			if opt.selected and not opt_disabled then
 				if i == 1 or i == n then
 					paintRounded(bb, sx, oy + seg_y, sw, h, black, r)
 					local half = math.floor(sw / 2)
@@ -242,7 +246,9 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
 	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 	local is_kobo = (style_id == C.POPUP_STYLE_KOBO)
-	local is_edge = is_kindle or (pos_mode == C.POPUP_POSITION_SCREEN_EDGE)
+	local is_top = (pos_mode == C.POPUP_POSITION_TOP)
+	local is_bottom = (pos_mode == C.POPUP_POSITION_BOTTOM)
+	local is_edge = is_kindle or (pos_mode == C.POPUP_POSITION_SCREEN_EDGE) or is_top or is_bottom
 
 	local px = self.pad
 	local py = y
@@ -285,7 +291,14 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local max_card_h = ph - S(is_edge and 4 or 16)
 	local card_h = math.max(math.min(max_card_h, min_card_h), math.min(max_card_h, prop_h))
 	local card_x = px + side_inset
-	local card_y = is_edge and (py + ph - card_h) or (py + math.floor((ph - card_h) / 2))
+	local card_y
+	if is_top then
+		card_y = py
+	elseif is_edge then
+		card_y = py + ph - card_h
+	else
+		card_y = py + math.floor((ph - card_h) / 2)
+	end
 	if not is_edge and card_y + card_h + bottom_inset > py + ph then
 		card_y = math.max(py + S(4), py + ph - card_h - bottom_inset)
 	end
@@ -385,10 +398,11 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 			def_tw:paintTo(bb, cx + S(12), inner_top)
 		end
 
-		-- Card border (top_border_only for Kindle, full frame otherwise)
+		-- Card border (top_border_only for Kindle, bottom edge when pinned top, full frame otherwise)
 		if draw_thick > 0 then
 			if layout.top_border_only then
-				paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy, card_w, draw_thick, border_color)
+				local rule_y = is_top and (cy + card_h - draw_thick) or cy
+				paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, rule_y, card_w, draw_thick, border_color)
 			else
 				paintFrame(bb, cx, cy, card_w, card_h, draw_thick, border_color, card_r)
 			end
@@ -468,6 +482,7 @@ function PopupAppearanceEditor:build()
 	local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
 	local pos_mode = self.get_position and self.get_position() or C.POPUP_POSITION_NEAR_WORD
 	local minimal = self.is_minimal and self.is_minimal() or false
+	local fixed_height = self.is_fixed_height and self.is_fixed_height() or false
 	local ratio = self.get_card_height and self.get_card_height() or C.PANEL_MAX_HEIGHT_RATIO
 	local ratio_pct = math.floor(ratio * 100 + 0.5)
 	local font_pt = self.get_font_size and self.get_font_size() or C.POPUP_FONT_SIZE_DEFAULT
@@ -520,11 +535,12 @@ function PopupAppearanceEditor:build()
 	end
 	y = self:buildSegmented(y, self.seg_h, style_opts, false) + S(6)
 
-	-- Segmented: Position (forced to Screen edge when Kindle)
+	-- Segmented: Position (Near word disabled when Kindle; Top/Bottom always allowed)
 	y = self:buildSegmented(y, self.seg_h, {
 		{
 			text = _("Near word"),
 			selected = pos_mode == C.POPUP_POSITION_NEAR_WORD,
+			disabled = is_kindle,
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_NEAR_WORD and self.set_position then
 					self.set_position(C.POPUP_POSITION_NEAR_WORD)
@@ -542,22 +558,58 @@ function PopupAppearanceEditor:build()
 				end
 			end,
 		},
-	}, is_kindle) + S(4)
+		{
+			text = _("Top"),
+			selected = pos_mode == C.POPUP_POSITION_TOP,
+			on_tap = function()
+				if pos_mode ~= C.POPUP_POSITION_TOP and self.set_position then
+					self.set_position(C.POPUP_POSITION_TOP)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Bottom"),
+			selected = pos_mode == C.POPUP_POSITION_BOTTOM,
+			on_tap = function()
+				if pos_mode ~= C.POPUP_POSITION_BOTTOM and self.set_position then
+					self.set_position(C.POPUP_POSITION_BOTTOM)
+					self:rebuild()
+				end
+			end,
+		},
+	}, false) + S(4)
 
-	-- Minimal mode toggle
+	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant)
 	local tog_y = y
 	local check_sz = S(20)
-	local min_tw = self:textw(_("Minimal mode"), self.f_body, self.inner_w - check_sz - S(12), black)
-	self:addHitBox(self.pad, tog_y, self.inner_w, self.toggle_h, function()
+	local half_w = math.floor(self.inner_w / 2)
+	local right_x = self.pad + half_w
+	local right_w = self.inner_w - half_w
+	local min_tw = self:textw(_("Minimal mode"), self.f_body, half_w - check_sz - S(16), black)
+	local fix_tw = self:textw(_("Fixed card height"), self.f_body, right_w - check_sz - S(16), black)
+	self:addHitBox(self.pad, tog_y, half_w, self.toggle_h, function()
 		if self.set_minimal then
 			self.set_minimal(not minimal)
 			self:rebuild()
 		end
 	end)
+	self:addHitBox(right_x, tog_y, right_w, self.toggle_h, function()
+		if self.set_fixed_height then
+			self.set_fixed_height(not fixed_height)
+			self:rebuild()
+		end
+	end)
 	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
-		paintCheckbox(bb, ox + self.pad, oy + tog_y + math.floor((self.toggle_h - check_sz) / 2), check_sz, minimal, black, white, dark_gray)
+		local check_y = oy + tog_y + math.floor((self.toggle_h - check_sz) / 2)
+		paintCheckbox(bb, ox + self.pad, check_y, check_sz, minimal, black, white, dark_gray)
 		local msz = min_tw:getSize()
 		min_tw:paintTo(bb, ox + self.pad + check_sz + S(10), oy + tog_y + math.floor((self.toggle_h - msz.h) / 2))
+
+		paintCheckbox(bb, ox + right_x, check_y, check_sz, fixed_height, black, white, dark_gray)
+		local fsz = fix_tw:getSize()
+		fix_tw:paintTo(bb, ox + right_x + check_sz + S(10), oy + tog_y + math.floor((self.toggle_h - fsz.h) / 2))
+
 		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, oy + tog_y + self.toggle_h - 1, self.inner_w, 1, light_gray)
 	end
 	y = tog_y + self.toggle_h + S(4)

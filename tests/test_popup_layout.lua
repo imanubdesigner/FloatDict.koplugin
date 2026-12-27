@@ -1334,4 +1334,146 @@ do
     package.loaded["floatingdictionary.modules/animation"] = orig_anim_mod
 end
 
+-- =========================================================================
+-- 10. Top/Bottom pin modes, Fixed card height, and Close popup context button
+-- =========================================================================
+do
+    -- Settings backward compatibility & Kindle interaction
+    local store = {}
+    local orig_settings = G_reader_settings
+    G_reader_settings = {
+        readSetting = function(_, k) return store[k] end,
+        saveSetting = function(_, k, v) store[k] = v end,
+        isTrue = function(_, k) return store[k] == true end,
+        nilOrTrue = function(_, k) return store[k] ~= false end,
+    }
+    local FD = {}
+    FD.__index = FD
+    dofile(T.plugin .. "/modules/appearance_settings.lua").attach(FD)
+    dofile(T.plugin .. "/modules/button_settings.lua").attach(FD)
+    dofile(T.plugin .. "/modules/actions.lua").attach(FD)
+    function FD:getExternalActions() return {} end
+    local fd = setmetatable({ path = T.plugin }, FD)
+
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD,
+        "unset position mode stays near_word")
+    T.check(fd:isCardHeightFixed() == false,
+        "unset fixed card height defaults to false")
+
+    fd:setPopupPositionMode(C.POPUP_POSITION_TOP)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_TOP,
+        "Classic honors POPUP_POSITION_TOP")
+    fd:setPopupStyle(C.POPUP_STYLE_KINDLE)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_TOP,
+        "Kindle honors explicit POPUP_POSITION_TOP")
+    fd:setPopupPositionMode(C.POPUP_POSITION_BOTTOM)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_BOTTOM,
+        "Kindle honors explicit POPUP_POSITION_BOTTOM")
+    fd:setPopupPositionMode(C.POPUP_POSITION_NEAR_WORD)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE,
+        "Kindle still forces near_word to screen_edge")
+    fd:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD,
+        "returning to Classic restores saved near_word")
+
+    -- Popup positioning ignores boxes and anchors flush to pinned edge; swipe matches pin
+    local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC)
+    local edge = layout.card_outer_bottom_margin
+    local closed_top = 0
+    local p_top = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.40,
+        html_body = "<p>Short.</p>",
+        anchor_top = false, -- overridden by POPUP_POSITION_TOP
+        boxes = { { x = 100, y = 200, w = 80, h = 24 } },
+        popup_position_mode = C.POPUP_POSITION_TOP,
+        close_preview_callback = function() closed_top = closed_top + 1; return true end,
+    })
+    T.check(p_top.card_y == edge and p_top.anchor_top == true,
+        "POPUP_POSITION_TOP pins flush to top margin and overrides anchor_top")
+    T.check(p_top:onSwipeFollow(nil, { direction = "south" }) == false and closed_top == 0,
+        "POPUP_POSITION_TOP does not dismiss on south swipe")
+    T.check(p_top:onSwipeFollow(nil, { direction = "north" }) == true and closed_top == 1,
+        "POPUP_POSITION_TOP dismisses on north swipe")
+
+    local closed_bot = 0
+    local p_bot = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.40,
+        html_body = "<p>Short.</p>",
+        anchor_top = true, -- overridden by POPUP_POSITION_BOTTOM
+        boxes = { { x = 100, y = 700, w = 80, h = 24 } },
+        popup_position_mode = C.POPUP_POSITION_BOTTOM,
+        close_preview_callback = function() closed_bot = closed_bot + 1; return true end,
+    })
+    T.check(p_bot.card_y == SCREEN_H - p_bot.height - edge and p_bot.anchor_top == false,
+        "POPUP_POSITION_BOTTOM pins flush to bottom margin and overrides anchor_top")
+    T.check(p_bot:onSwipeFollow(nil, { direction = "north" }) == false and closed_bot == 0,
+        "POPUP_POSITION_BOTTOM does not dismiss on north swipe")
+    T.check(p_bot:onSwipeFollow(nil, { direction = "south" }) == true and closed_bot == 1,
+        "POPUP_POSITION_BOTTOM dismisses on south swipe")
+
+    -- Fixed card height vs dynamic height for short content
+    local expected_fixed_h = math.floor(SCREEN_H * 0.45) - edge
+    local p_dyn = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.45,
+        fixed_height = false,
+        html_body = "<p>Tiny.</p>",
+        popup_position_mode = C.POPUP_POSITION_BOTTOM,
+    })
+    local p_fix = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.45,
+        fixed_height = true,
+        html_body = "<p>Tiny.</p>",
+        popup_position_mode = C.POPUP_POSITION_BOTTOM,
+    })
+    T.check(p_dyn.height < expected_fixed_h,
+        "dynamic card shrinks for short content (" .. p_dyn.height .. " < " .. expected_fixed_h .. ")")
+    T.check(p_fix.height == expected_fixed_h,
+        "fixed card stays at full configured max height (" .. p_fix.height .. " == " .. expected_fixed_h .. ")")
+
+    -- ACTION_CLOSE_POPUP: hidden by default, separate from ACTION_CLOSE, runs popCard()
+    local close_popup_act = fd:getActionById(C.ACTION_CLOSE_POPUP)
+    T.check(close_popup_act ~= nil and close_popup_act.id == C.ACTION_CLOSE_POPUP
+        and C.ACTION_CLOSE_POPUP ~= C.ACTION_CLOSE,
+        "ACTION_CLOSE_POPUP resolves via getActionById and is distinct from ACTION_CLOSE")
+    T.check(fd:isActionVisible(C.ACTION_CLOSE_POPUP) == false,
+        "ACTION_CLOSE_POPUP is hidden by default for backward compatibility")
+    local popped = 0
+    fd.popCard = function() popped = popped + 1; return true end
+    fd.closeActionMenu = function() end
+    fd:runAction(C.ACTION_CLOSE_POPUP, nil, "word", noop)
+    T.check(popped == 1, "runAction(ACTION_CLOSE_POPUP) calls popCard()")
+    fd:runSmallMenuAction(C.ACTION_CLOSE_POPUP, nil, "word", "word", noop)
+    T.check(popped == 2, "runSmallMenuAction(ACTION_CLOSE_POPUP) calls popCard()")
+
+    -- Small menu candidate list includes Close popup
+    local sm_menu = fd:genSmallMenuButtonsMenu()
+    local has_close_candidate = false
+    for _, item in ipairs(sm_menu) do
+        if item.text == "Close popup" then
+            has_close_candidate = true
+        end
+    end
+    T.check(has_close_candidate, "genSmallMenuButtonsMenu lists Close popup as an option")
+
+    -- Appearance menu exposes Top, Bottom, and Fixed card height
+    local app_menu = fd:genAppearanceMenu()
+    local has_fixed_row = false
+    local pos_row = nil
+    for _, item in ipairs(app_menu) do
+        if item.text == "Fixed card height" then has_fixed_row = true end
+        if type(item.text_func) == "function" and item.text_func():find("Popup position:", 1, true) then
+            pos_row = item
+        end
+    end
+    T.check(has_fixed_row, "Appearance menu exposes Fixed card height toggle")
+    T.check(pos_row ~= nil and #pos_row.sub_item_table == 4,
+        "Appearance Popup position submenu has 4 options (Near word, Screen edge, Top, Bottom)")
+
+    G_reader_settings = orig_settings
+end
+
 T.finish("test_popup_layout")

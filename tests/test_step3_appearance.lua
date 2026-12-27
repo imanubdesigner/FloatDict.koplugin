@@ -243,14 +243,27 @@ T.check(not min_has_chrome, "Minimal mode hides Kindle Dictionary tab and nav ar
 tapBoxAt(ed, ed.pad + 20, min_y)
 T.check(plugin:isMinimalModeEnabled() == false, "tapping Minimal mode again restores bars")
 
--- Position forced to Screen edge in Kindle; switch back to Classic to test Near/Edge
+-- Position segmented: Near word disabled in Kindle, Top/Bottom stay selectable
+local pos_y = style_y + ed.seg_h + 6 + 10
+tapBoxAt(ed, ed.pad + 2 * seg4_w + 10, pos_y)
+T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_TOP, "Position segmented selects Top even in Kindle mode")
+tapBoxAt(ed, ed.pad + 3 * seg4_w + 10, pos_y)
+T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_BOTTOM, "Position segmented selects Bottom even in Kindle mode")
+tapBoxAt(ed, ed.pad + seg4_w + 10, pos_y)
+T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE, "Position segmented selects Screen edge")
+tapBoxAt(ed, ed.pad + 10, pos_y)
+T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE, "Near word stays disabled in Kindle mode")
+
+-- Switch back to Classic to test Near word / Screen edge / Fixed card height
 tapBoxAt(ed, ed.pad + 10, style_y)
 T.check(plugin:getPopupStyle() == C.POPUP_STYLE_CLASSIC, "switched back to Classic")
-local pos_y = style_y + ed.seg_h + 6 + 10
-tapBoxAt(ed, ed.pad + math.floor(ed.inner_w * 0.75), pos_y)
-T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE, "Position segmented selects Screen edge")
 tapBoxAt(ed, ed.pad + 20, pos_y)
 T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD, "Position segmented selects Near word")
+local fix_x = ed.pad + math.floor(ed.inner_w / 2) + 20
+tapBoxAt(ed, fix_x, min_y)
+T.check(plugin:isCardHeightFixed() == true, "Fixed card height checkbox enables fixed height")
+tapBoxAt(ed, fix_x, min_y)
+T.check(plugin:isCardHeightFixed() == false, "Fixed card height checkbox disables fixed height")
 
 -- Steppers: Card height, Font size, Border thickness, Border darkness
 local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + ed.toggle_h + 4

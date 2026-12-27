@@ -93,17 +93,19 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                    -- same way FloatingActionMenu (the small menu) already does,
 	                    -- instead of anchoring flush to the screen edge.
 	popup_position_mode = nil, -- "near_word" (default, hug the selection -- see
-	                    -- boxes above) or "screen_edge" (always anchor flush to
-	                    -- the top/bottom screen edge instead, ignoring boxes);
-	                    -- user-configurable, see FloatingDictionary
-	                    -- :getPopupPositionMode. Only meaningful when
-	                    -- center_on_screen is false.
+	                    -- boxes above), "screen_edge" (auto top/bottom edge),
+	                    -- "top" (always pinned to top), or "bottom" (always
+	                    -- pinned to bottom); user-configurable, see
+	                    -- FloatingDictionary:getPopupPositionMode. Only meaningful
+	                    -- when center_on_screen is false.
 	center_on_screen = false, -- true to center the card both horizontally and
 	                    -- vertically instead of anchoring to top/bottom (used
 	                    -- by the word-review popup); takes priority over
 	                    -- anchor_top, since the two are mutually exclusive
 	                    -- positioning modes.
 	card_height_ratio = nil, -- fraction of screen height for the card's max
+	fixed_height = false, -- when true, always use max_popup_height instead of
+	                      -- shrinking dynamically to fit short definitions.
 	close_icon_file = nil, -- optional custom SVG/PNG for the top-right Close button
 	                         -- height, as chosen by the user in the KOReader
 	                         -- settings menu; falls back to PANEL_MAX_HEIGHT_RATIO.
@@ -163,6 +165,16 @@ function FloatingDictionaryPopup:init()
 		self.kindle_tabs = nil
 		self.breadcrumb_labels = nil
 		self.custom_title = nil
+	end
+
+	-- Explicit "top"/"bottom" pin modes override dynamic anchor_top before
+	-- Kindle top-border placement and vertical swipe-to-dismiss read it.
+	if not self.center_on_screen then
+		if self.popup_position_mode == C.POPUP_POSITION_TOP then
+			self.anchor_top = true
+		elseif self.popup_position_mode == C.POPUP_POSITION_BOTTOM then
+			self.anchor_top = false
+		end
 	end
 
 	-- Resolve this popup's presentation style once, up front: every layout
@@ -492,32 +504,34 @@ function FloatingDictionaryPopup:init()
 	self.htmlwidget = self:makeHtmlWidget(content_width, max_html_height, self.html_body)
 	local html_height = max_html_height
 
-	local natural_height = self:getHtmlContentHeight(self.htmlwidget)
-		or self:estimateHtmlContentHeight(content_width, self.html_body)
-	if natural_height and natural_height < max_html_height then
-		html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(12))
-		html_height = math.min(html_height, max_html_height)
-		if html_height < max_html_height then
-			-- Resize the existing MuPDF document in place (re-layout only,
-			-- no second HTML/CSS parse or widget allocation). Fall back to
-			-- rebuilding only for minimal stubs/widgets without layoutDocument.
-			local resized = self:resizeHtmlWidget(self.htmlwidget, html_height)
-			if resized == false then
-				html_height = max_html_height
-			elseif resized == nil then
-				local shrunk_widget = self:makeHtmlWidget(content_width, html_height, self.html_body)
-				if self:isHtmlWidgetOverflowing(shrunk_widget) then
-					-- Shrinking triggered unnecessary scrolling; keep the full
-					-- ceiling height so short entries stay visible without swiping.
-					self:freeHtmlWidget(shrunk_widget)
+	if not self.fixed_height then
+		local natural_height = self:getHtmlContentHeight(self.htmlwidget)
+			or self:estimateHtmlContentHeight(content_width, self.html_body)
+		if natural_height and natural_height < max_html_height then
+			html_height = math.max(min_html_height, math.ceil(natural_height) + Screen:scaleBySize(12))
+			html_height = math.min(html_height, max_html_height)
+			if html_height < max_html_height then
+				-- Resize the existing MuPDF document in place (re-layout only,
+				-- no second HTML/CSS parse or widget allocation). Fall back to
+				-- rebuilding only for minimal stubs/widgets without layoutDocument.
+				local resized = self:resizeHtmlWidget(self.htmlwidget, html_height)
+				if resized == false then
 					html_height = max_html_height
-				else
-					local old_widget = self.htmlwidget
-					self.htmlwidget = shrunk_widget
-					-- The replaced widget is not part of the final widget tree,
-					-- so CloseWidget propagation will never reach it; release its
-					-- MuPDF document / blitbuffer explicitly.
-					self:freeHtmlWidget(old_widget)
+				elseif resized == nil then
+					local shrunk_widget = self:makeHtmlWidget(content_width, html_height, self.html_body)
+					if self:isHtmlWidgetOverflowing(shrunk_widget) then
+						-- Shrinking triggered unnecessary scrolling; keep the full
+						-- ceiling height so short entries stay visible without swiping.
+						self:freeHtmlWidget(shrunk_widget)
+						html_height = max_html_height
+					else
+						local old_widget = self.htmlwidget
+						self.htmlwidget = shrunk_widget
+						-- The replaced widget is not part of the final widget tree,
+						-- so CloseWidget propagation will never reach it; release its
+						-- MuPDF document / blitbuffer explicitly.
+						self:freeHtmlWidget(old_widget)
+					end
 				end
 			end
 		end
@@ -622,7 +636,10 @@ function FloatingDictionaryPopup:init()
 		-- ignoring self.boxes entirely, for a fixed/predictable spot.
 		local gap = Screen:scaleBySize(8)
 		local sel_top, sel_bottom
-		if self.popup_position_mode ~= C.POPUP_POSITION_SCREEN_EDGE then
+		local is_edge_mode = self.popup_position_mode == C.POPUP_POSITION_SCREEN_EDGE
+			or self.popup_position_mode == C.POPUP_POSITION_TOP
+			or self.popup_position_mode == C.POPUP_POSITION_BOTTOM
+		if not is_edge_mode then
 			for _, box in ipairs(self.boxes or {}) do
 				if type(box) == "table" and box.y and box.h then
 					local y0, y1 = box.y, box.y + box.h

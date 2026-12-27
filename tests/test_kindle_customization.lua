@@ -301,6 +301,7 @@ do
     local _, custom_idx = findAppearanceRow(live_menu, "Customize appearance")
     local _, pos_idx = findAppearanceRow(live_menu, "Popup position")
     local _, card_idx = findAppearanceRow(live_menu, "Card height")
+    local _, fixed_idx = findAppearanceRow(live_menu, "Fixed card height")
     local _, font_idx = findAppearanceRow(live_menu, "Popup font size")
     local _, thick_idx = findAppearanceRow(live_menu, "Popup border thickness")
     local _, dark_idx = findAppearanceRow(live_menu, "Popup border darkness")
@@ -308,9 +309,9 @@ do
     T.check(findAppearanceRow(live_menu, "Kindle options") == nil,
         "No nested Kindle options submenu in Appearance")
     T.check(custom_idx == 1 and live_menu[1].separator
-        and pos_idx == 6 and card_idx == 7 and font_idx == 8
-        and thick_idx == 9 and dark_idx == 10 and anim_idx == 11,
-        "Appearance puts Customize appearance at row 1 and keeps fixed page-1 rows 6-11 across styles")
+        and pos_idx == 6 and card_idx == 7 and fixed_idx == 8 and font_idx == 9
+        and thick_idx == 10 and dark_idx == 11 and anim_idx == 12,
+        "Appearance puts Customize appearance at row 1 and keeps fixed page-1 rows 6-12 across styles")
     T.check(not live_menu[pos_idx].separator and live_menu[5].separator and live_menu[font_idx].separator
         and live_menu[anim_idx].separator,
         "Appearance separates Customize appearance and sections 1, 2, 3, and conditional section 4 cleanly")

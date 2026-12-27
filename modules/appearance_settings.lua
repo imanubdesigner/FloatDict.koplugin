@@ -122,8 +122,17 @@ function FloatingDictionary:genAppearanceMenu()
 		-- Section 2: Card layout & typography (rows 5-7, fixed on page 1)
 		{
 			text_func = function()
-				local label = self:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
-					and _("Screen edge") or _("Near word")
+				local mode = self:getPopupPositionMode()
+				local label
+				if mode == C.POPUP_POSITION_TOP then
+					label = _("Top")
+				elseif mode == C.POPUP_POSITION_BOTTOM then
+					label = _("Bottom")
+				elseif mode == C.POPUP_POSITION_SCREEN_EDGE then
+					label = _("Screen edge")
+				else
+					label = _("Near word")
+				end
 				return T(_("Popup position: %1"), label)
 			end,
 			sub_item_table = {
@@ -147,6 +156,26 @@ function FloatingDictionary:genAppearanceMenu()
 						self:setPopupPositionMode(C.POPUP_POSITION_SCREEN_EDGE)
 					end,
 				},
+				{
+					text = _("Pin to top (always)"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupPositionMode() == C.POPUP_POSITION_TOP
+					end,
+					callback = function()
+						self:setPopupPositionMode(C.POPUP_POSITION_TOP)
+					end,
+				},
+				{
+					text = _("Pin to bottom (always)"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupPositionMode() == C.POPUP_POSITION_BOTTOM
+					end,
+					callback = function()
+						self:setPopupPositionMode(C.POPUP_POSITION_BOTTOM)
+					end,
+				},
 			},
 		},
 		{
@@ -157,6 +186,16 @@ function FloatingDictionary:genAppearanceMenu()
 			keep_menu_open = true,
 			callback = function(touchmenu_instance)
 				self:showCardHeightDialog(touchmenu_instance)
+			end,
+		},
+		{
+			text = _("Fixed card height"),
+			help_text = _("Always use the full configured card height instead of shrinking to fit short definitions."),
+			checked_func = function()
+				return self:isCardHeightFixed()
+			end,
+			callback = function()
+				self:setCardHeightFixed(not self:isCardHeightFixed())
 			end,
 		},
 		{
@@ -504,23 +543,32 @@ function FloatingDictionary:setCardHeightRatio(ratio)
 	return ratio
 end
 
--- Popup position mode ("near_word" or "screen_edge") -- see
--- SETTING_POPUP_POSITION_MODE above for what each means. Same
+function FloatingDictionary:isCardHeightFixed()
+	return G_reader_settings:isTrue(C.SETTING_CARD_FIXED_HEIGHT)
+end
+
+function FloatingDictionary:setCardHeightFixed(fixed)
+	G_reader_settings:saveSetting(C.SETTING_CARD_FIXED_HEIGHT, fixed and true or false)
+end
+
+-- Popup position mode ("near_word", "screen_edge", "top", or "bottom") --
+-- see SETTING_POPUP_POSITION_MODE above for what each means. Same
 -- valid-value-guarding pattern as getSaveDestination: an unrecognized or
 -- unset saved value falls back to the default rather than being trusted
 -- as-is.
 function FloatingDictionary:getPopupPositionMode()
+	local saved = G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
 	-- The Kindle popup style reproduces a full-width, screen-edge-docked
-	-- panel (see the reference screenshot) rather than a card floating next
-	-- to the selected word, so it always forces "screen_edge" regardless of
-	-- the user's saved position-mode preference -- the same way it already
-	-- forces its own square corners/typography independently of user
-	-- settings. Switching back to Classic or Kobo restores whatever
-	-- position mode was saved.
+	-- panel rather than a card floating next to the selected word, so it
+	-- allows explicit "top"/"bottom" pinning but forces "near_word" (or
+	-- unset) to "screen_edge". Switching back to Classic or Kobo restores
+	-- whatever position mode was saved.
 	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
+		if saved == C.POPUP_POSITION_TOP or saved == C.POPUP_POSITION_BOTTOM then
+			return saved
+		end
 		return C.POPUP_POSITION_SCREEN_EDGE
 	end
-	local saved = G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
 	if type(saved) == "string" and C.VALID_POPUP_POSITION_MODES[saved] then
 		return saved
 	end
@@ -804,6 +852,8 @@ function FloatingDictionary:showPopupAppearanceEditor(touchmenu_instance)
 		set_position = function(m) self:setPopupPositionMode(m) end,
 		is_minimal = function() return self:isMinimalModeEnabled() end,
 		set_minimal = function(v) self:setMinimalModeEnabled(v) end,
+		is_fixed_height = function() return self:isCardHeightFixed() end,
+		set_fixed_height = function(v) self:setCardHeightFixed(v) end,
 		get_card_height = function() return self:getCardHeightRatio() end,
 		set_card_height = function(r) self:setCardHeightRatio(r) end,
 		get_font_size = function() return self:getPopupFontSize() end,

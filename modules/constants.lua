@@ -153,15 +153,21 @@ Constants.SETTING_POPUP_FONT_SIZE = "floatingdictionary_popup_font_size"
 -- Card height as a fraction of the screen height, user-configurable from the
 -- KOReader settings menu.
 Constants.SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
--- Whether the dictionary popup hugs the selected word itself, or always
--- anchors flush to the top/bottom screen edge regardless of where the
--- selection is.
+-- When true, keep the card fixed at the configured max height instead of
+-- shrinking dynamically to fit short definitions.
+Constants.SETTING_CARD_FIXED_HEIGHT = "floatingdictionary_card_fixed_height"
+-- Whether the dictionary popup hugs the selected word itself, anchors flush to
+-- the top/bottom screen edge dynamically, or stays pinned to the top or bottom.
 Constants.SETTING_POPUP_POSITION_MODE = "floatingdictionary_popup_position_mode"
 Constants.POPUP_POSITION_NEAR_WORD = "near_word"
 Constants.POPUP_POSITION_SCREEN_EDGE = "screen_edge"
+Constants.POPUP_POSITION_TOP = "top"
+Constants.POPUP_POSITION_BOTTOM = "bottom"
 Constants.VALID_POPUP_POSITION_MODES = {
 	[Constants.POPUP_POSITION_NEAR_WORD] = true,
 	[Constants.POPUP_POSITION_SCREEN_EDGE] = true,
+	[Constants.POPUP_POSITION_TOP] = true,
+	[Constants.POPUP_POSITION_BOTTOM] = true,
 }
 -- Name (not path) of a font face the user picked from the settings menu to
 -- always use in the preview, overriding the book/global-CRE font detection
@@ -218,6 +224,7 @@ Constants.ACTION_EDIT_WORD = "edit_word"
 Constants.ACTION_SEARCH_DICT = "search_dict"
 Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
 Constants.ACTION_OPEN_VOCAB = "open_vocab"
+Constants.ACTION_CLOSE_POPUP = "close_popup"
 Constants.ACTION_NAV_PREV = "nav_prev"
 Constants.ACTION_NAV_NEXT = "nav_next"
 Constants.ACTION_WORD_PREV = "word_prev"
@@ -237,6 +244,7 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
 	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
 	{ id = Constants.ACTION_OPEN_VOCAB, label = _("Vocabulary Builder"), short_label = _("Vocab"), default_hidden = true },
+	{ id = Constants.ACTION_CLOSE_POPUP, label = _("Close popup"), short_label = _("Close"), default_hidden = true },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
 	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
 	{ id = Constants.ACTION_WORD_NEXT, label = _("Next word"), short_label = "↓", kind = "word_next", default_hidden = true },
@@ -284,6 +292,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_SEARCH_DICT] = "Dictionary",
 	[Constants.ACTION_LOOKUP_HISTORY] = "History",
 	[Constants.ACTION_OPEN_VOCAB] = "Vocabulary",
+	[Constants.ACTION_CLOSE_POPUP] = "Close",
 	[Constants.ACTION_NAV_PREV] = "Arrow Left",
 	[Constants.ACTION_NAV_NEXT] = "Arrow Right",
 	[Constants.ACTION_WORD_PREV] = "Arrow Up",

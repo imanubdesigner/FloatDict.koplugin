@@ -1119,3 +1119,24 @@ msgstr "s. palavras de uma língua"
 
 msgid "Open FloatDict menu"
 msgstr "Abrir menu do FloatDict"
+
+msgid "Top"
+msgstr "Topo"
+
+msgid "Bottom"
+msgstr "Fundo"
+
+msgid "Pin to top (always)"
+msgstr "Fixar no topo (sempre)"
+
+msgid "Pin to bottom (always)"
+msgstr "Fixar no fundo (sempre)"
+
+msgid "Fixed card height"
+msgstr "Altura fixa do cartão"
+
+msgid "Always use the full configured card height instead of shrinking to fit short definitions."
+msgstr "Usar sempre a altura máxima configurada em vez de reduzir o cartão em definições curtas."
+
+msgid "Close popup"
+msgstr "Fechar janela"

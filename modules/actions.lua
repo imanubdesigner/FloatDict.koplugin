@@ -248,11 +248,21 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		return false
 	end
 
+	local pos_mode = plugin:getPopupPositionMode()
+	local dict_anchor_top
+	if pos_mode == C.POPUP_POSITION_TOP then
+		dict_anchor_top = true
+	elseif pos_mode == C.POPUP_POSITION_BOTTOM then
+		dict_anchor_top = false
+	else
+		dict_anchor_top = U.shouldAnchorTop(boxes)
+	end
+
 	local popup = FloatingActionMenu:new({
 		plugin = plugin,
-		anchor_top = not U.shouldAnchorTop(boxes),
+		anchor_top = not dict_anchor_top,
 		boxes = boxes,
-		popup_position_mode = plugin:getPopupPositionMode(),
+		popup_position_mode = pos_mode,
 		actions = actions,
 		-- Same visual configuration the dictionary card itself reads --
 		-- border thickness/color, font family, font size -- so both stay
@@ -367,6 +377,8 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		return self:showLookupHistory(dict_self)
 	elseif action_id == C.ACTION_OPEN_VOCAB then
 		return self:openVocabBuilder()
+	elseif action_id == C.ACTION_CLOSE_POPUP then
+		return self:popCard()
 	elseif action_id == C.ACTION_SEARCH_BOOK then
 		self.selection_snapshot = nil
 		self:clearOriginalHighlight(dict_self)
@@ -1268,6 +1280,8 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		return self:showEditWordDialog(dict_self, search_text)
 	elseif action_id == C.ACTION_SEARCH_DICT then
 		return self:showEditWordDialog(dict_self, "", true)
+	elseif action_id == C.ACTION_CLOSE_POPUP then
+		return self:popCard()
 	end
 
 	-- The card that triggered this was already closed by onActionButton;
