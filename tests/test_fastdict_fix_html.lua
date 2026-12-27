@@ -203,7 +203,29 @@ local res_other_v2 = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", {
 T.check(res_other_v2[1].css == ".other { font-size: 14pt; }",
     "CSS cache reloads when mtime changes")
 
--- 7. Non-HTML dictionary skips fixer, css, and res/.
+-- 7. Non-string return value from fixer keeps original definition and logs warning.
+warnings = {}
+writeText(lua_path, [[
+return function()
+    return nil
+end
+]], 750)
+local res_nil = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
+T.check(res_nil[1].definition == "<p>mirk</p><hr>", "nil return keeps original definition")
+T.check(#warnings == 1 and warnings[1]:find("expected string", 1, true) ~= nil,
+    "nil return logs warning")
+
+writeText(lua_path, [[
+return function()
+    return 123
+end
+]], 760)
+warnings = {}
+local res_num = plugin:lookupWordInFastDict(rd, "FloatDict Test", "mirk", { dict = "FloatDict Test" })
+T.check(res_num[1].definition == "<p>mirk</p><hr>" and #warnings == 1,
+    "number return keeps original definition and logs warning")
+
+-- 8. Non-HTML dictionary skips fixer, css, and res/.
 warnings = {}
 stub_dict.sametypesequence = "m"
 writeText(lua_path, "error('should not load')", 800)

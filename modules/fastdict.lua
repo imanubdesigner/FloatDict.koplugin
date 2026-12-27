@@ -333,7 +333,11 @@ function FloatingDictionary:lookupWordInFastDict(rd, dict_name, word, template_r
 		if fix_html_func then
 			local ok_fix, fixed_definition = pcall(fix_html_func, entry.definition, dict_path)
 			if ok_fix then
-				entry.definition = fixed_definition
+				if type(fixed_definition) == "string" then
+					entry.definition = fixed_definition
+				else
+					logger.warn("Dict's user provided function failed: expected string, got", type(fixed_definition))
+				end
 			else
 				logger.warn("Dict's user provided function failed:", fixed_definition)
 			end
