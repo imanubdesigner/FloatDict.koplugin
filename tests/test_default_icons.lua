@@ -946,4 +946,63 @@ end
 -- 11. Dead legacy menu removed
 T.check(plugin.genActionCustomIconMenu == nil, "genActionCustomIconMenu removed")
 
+-- 12. Nearby-word arrows and result-navigation arrows stay distinct across sets and SVG files
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"))
+        local data = f:read("*a")
+        f:close()
+        return data
+    end
+
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_NAV_PREV] == "Arrow Left", "nav_prev defaults to Arrow Left")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_NAV_NEXT] == "Arrow Right", "nav_next defaults to Arrow Right")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_WORD_PREV] == "Arrow Up", "word_prev defaults to Arrow Up")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_WORD_NEXT] == "Arrow Down", "word_next defaults to Arrow Down")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_WORD_NEXT] ~= C.DEFAULT_BUNDLE_ICONS[C.ACTION_NAV_NEXT],
+        "word_next and nav_next never share the same default icon basename")
+
+    local saved_icons = settings[C.SETTING_ACTION_CUSTOM_ICONS]
+    local saved_set = settings[C.SETTING_ICON_SET]
+    settings[C.SETTING_ACTION_CUSTOM_ICONS] = {}
+    plugin:setButtonDisplay(C.BUTTON_DISPLAY_ICONS)
+
+    for _, pair in ipairs({
+        { C.ICON_SET_LINE, "Arrow Up.svg", "Arrow Down.svg", "Arrow Left.svg", "Arrow Right.svg" },
+        { C.ICON_SET_DUOTONE, "Arrow Up (Duotone).svg", "Arrow Down (Duotone).svg", "Arrow Left (Duotone).svg", "Arrow Right (Duotone).svg" },
+    }) do
+        local set_id, up_name, down_name, left_name, right_name = pair[1], pair[2], pair[3], pair[4], pair[5]
+        plugin:setIconSet(set_id)
+        local up_spec = plugin:getActionIconSpec(C.ACTION_WORD_PREV)
+        local down_spec = plugin:getActionIconSpec(C.ACTION_WORD_NEXT)
+        local left_spec = plugin:getActionIconSpec(C.ACTION_NAV_PREV)
+        local right_spec = plugin:getActionIconSpec(C.ACTION_NAV_NEXT)
+
+        T.check(up_spec.icon_file and up_spec.icon_file:sub(-#up_name) == up_name,
+            set_id .. ": word_prev resolves to " .. up_name)
+        T.check(down_spec.icon_file and down_spec.icon_file:sub(-#down_name) == down_name,
+            set_id .. ": word_next resolves to " .. down_name)
+        T.check(left_spec.icon_file and left_spec.icon_file:sub(-#left_name) == left_name,
+            set_id .. ": nav_prev resolves to " .. left_name)
+        T.check(right_spec.icon_file and right_spec.icon_file:sub(-#right_name) == right_name,
+            set_id .. ": nav_next resolves to " .. right_name)
+        T.check(down_spec.icon_file ~= right_spec.icon_file,
+            set_id .. ": word_next and nav_next resolve to distinct SVG files")
+        T.check(readAll(down_spec.icon_file) ~= readAll(right_spec.icon_file),
+            set_id .. ": word_next and nav_next SVG contents differ")
+        T.check(readAll(up_spec.icon_file) ~= readAll(down_spec.icon_file),
+            set_id .. ": word_prev and word_next SVG contents differ")
+    end
+
+    local aliases = ButtonSettings.LEGACY_BUNDLE_ICON_ALIASES
+    T.check(aliases["FLECHA ABAJO.svg"] == "Arrow Down.svg", "legacy alias preserves Arrow Down")
+    T.check(aliases["FLECHA ABAJO (Duotone).svg"] == "Arrow Down (Duotone).svg", "legacy alias preserves Arrow Down (Duotone)")
+    T.check(aliases["FLECHA DERECHA.svg"] == "Arrow Right.svg", "legacy alias preserves Arrow Right")
+    T.check(aliases["FLECHA DERECHA (Duotone).svg"] == "Arrow Right (Duotone).svg", "legacy alias preserves Arrow Right (Duotone)")
+
+    settings[C.SETTING_ACTION_CUSTOM_ICONS] = saved_icons
+    settings[C.SETTING_ICON_SET] = saved_set
+    plugin.plugin_icon_cache = {}
+end
+
 T.finish("test_default_icons")
