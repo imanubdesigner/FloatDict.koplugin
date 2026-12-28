@@ -1572,13 +1572,35 @@ end
 
 -- Shifts action_id among currently-shown buttons in the persisted order so
 -- Hidden items stay untouched at their existing slots.
+function FloatingDictionary:isPinCloseRightEnabled()
+	return G_reader_settings:readSetting(C.SETTING_PIN_CLOSE_RIGHT) ~= false
+end
+
+function FloatingDictionary:setPinCloseRightEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_PIN_CLOSE_RIGHT, enabled and true or false)
+end
+
+local function isPinnedCloseAction(self, action)
+	return action ~= nil and action.id == C.ACTION_CLOSE_POPUP and self:isPinCloseRightEnabled()
+end
+
+local function getReorderableVisibleActions(self)
+	local out = {}
+	for _, action in ipairs(self:getVisibleActions()) do
+		if not isPinnedCloseAction(self, action) then
+			table.insert(out, action)
+		end
+	end
+	return out
+end
+
 local function moveVisibleActionTo(self, action_id, target_idx)
 	local order = self:getActionOrderSetting()
 	local visible_positions = {}
 	local cur_idx
 	for pos, id in ipairs(order) do
 		local action = self:getActionById(id)
-		if isActionShownInBar(self, action) then
+		if isActionShownInBar(self, action) and not isPinnedCloseAction(self, action) then
 			table.insert(visible_positions, pos)
 			if id == action_id then
 				cur_idx = #visible_positions
@@ -1605,7 +1627,7 @@ end
 -- Swaps action_id with its nearest currently-shown neighbor in the persisted
 -- order so Move up / Move down always shifts its visible card position by 1.
 local function moveVisibleAction(self, action_id, direction)
-	local visible = self:getVisibleActions()
+	local visible = getReorderableVisibleActions(self)
 	for idx, action in ipairs(visible) do
 		if action.id == action_id then
 			moveVisibleActionTo(self, action_id, idx + direction)
@@ -2713,7 +2735,8 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 	end
 
 	local in_bar = isActionShownInBar(self, action)
-	local visible = self:getVisibleActions()
+	local pinned_close = isPinnedCloseAction(self, action)
+	local visible = getReorderableVisibleActions(self)
 	local cur_pos
 	for i, a in ipairs(visible) do
 		if a.id == action_id then
@@ -2796,7 +2819,7 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 		},
 	})
 
-	if in_bar and cur_pos and #visible > 2 then
+	if in_bar and not pinned_close and cur_pos and #visible > 2 then
 		table.insert(buttons, {
 			{
 				text = _("Move to position..."),
@@ -2876,6 +2899,8 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 		format_action_name = formatActionDisplayName,
 		is_external_enabled = function() return self:isShowExternalButtonsEnabled() end,
 		set_external_enabled = function(enabled) self:setShowExternalButtonsEnabled(enabled) end,
+		is_pin_close_right = function() return self:isPinCloseRightEnabled() end,
+		set_pin_close_right = function(enabled) self:setPinCloseRightEnabled(enabled) end,
 		move_visible_action = function(id, delta) moveVisibleAction(self, id, delta) end,
 		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
 		get_font_items = opts.show_font_tab and function() return self:genFontFamilyMenu() end or nil,

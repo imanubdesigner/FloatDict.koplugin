@@ -448,6 +448,32 @@ do
     -- is inserted between buttons_group (#hdr_single == 4: left, spacer, buttons, close).
     T.check(#hdr_single == 4 and containsWidget(hdr_single[4], p_close_single._close_button),
         "single-row header omits redundant header_gap before Close icon button")
+
+    -- pin_close_right = false renders ACTION_CLOSE_POPUP inline with the other buttons
+    -- instead of promoting it to the right edge as self._close_button.
+    local p_close_inline = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        header_word = "Word",
+        header_font_face = { size = 38 },
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        card_height_ratio = 0.4,
+        pin_close_right = false,
+        actions = {
+            { id = C.SMALL_MENU_ACTION_ADD_NOTE, spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+            { id = C.ACTION_SETTINGS, spec = { icon = "appbar.settings" }, callback = noop },
+        },
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local hdr_inline = p_close_inline:makeHeaderWithButtons(900, false)
+    T.check(p_close_inline._close_button == nil,
+        "pin_close_right=false keeps ACTION_CLOSE_POPUP inline (not promoted to _close_button)")
+    T.check(hdr_inline:getSize().w == 900 and #hdr_inline == 3,
+        "inline Close popup header fills content_width without separate right Close slot")
 end
 
 -- 5. 100% max card height: symmetric margins, full-screen Kindle, automatic

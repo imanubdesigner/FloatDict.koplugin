@@ -636,4 +636,75 @@ do
     part_editor:onClose()
 end
 
+-- 6. Pin Close right toggle: pinned Close omits row number/arrows and renders
+--    separated on the right of the preview strip; unpinned enters 1..N inline.
+do
+    local saved_order = {}
+    for i, id in ipairs(plugin:getActionOrderSetting()) do saved_order[i] = id end
+    local saved_vis = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do saved_vis[a.id] = plugin:isActionVisible(a.id) end
+
+    T.check(plugin:isPinCloseRightEnabled() == true, "pin_close_right defaults to true")
+
+    local test_order = { C.ACTION_HIGHLIGHT, C.ACTION_CLOSE_POPUP, C.ACTION_WIKIPEDIA }
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        plugin:setActionVisible(a.id, a.id == C.ACTION_HIGHLIGHT or a.id == C.ACTION_CLOSE_POPUP or a.id == C.ACTION_WIKIPEDIA)
+    end
+    plugin:setActionOrderSetting(test_order)
+
+    local pin_ed = plugin:showButtonBarEditor(nil)
+    pin_ed.buttons_page = 1
+    pin_ed:rebuild()
+    fake_bb.texts = {}
+    pin_ed:paintTo(fake_bb, 0, 0)
+
+    local saw_close_numbered, saw_close_plain, saw_pin_label = false, false, false
+    local saw_wiki_num
+    for _i, t in ipairs(fake_bb.texts) do
+        if type(t.text) == "string" then
+            if t.text:find("^%d+%. Close popup$") then saw_close_numbered = true end
+            if t.text == "Close popup" then saw_close_plain = true end
+            if t.text == "Pin Close right" then saw_pin_label = true end
+            if t.text:find("^2%. Wikipedia$") then saw_wiki_num = true end
+        end
+    end
+    T.check(saw_pin_label, "footer renders Pin Close right checkbox")
+    T.check(not saw_close_numbered and saw_close_plain and saw_wiki_num,
+        "when pinned right, Close popup is unnumbered and Wikipedia is numbered 2")
+
+    -- Tap ↓ on row 1 (Highlight) swaps past pinned Close straight to Wikipedia
+    local list_top
+    for _i, hb in ipairs(pin_ed._hit_boxes) do
+        if hb.x == pin_ed.pad and hb.w < 100 and hb.h == pin_ed.row_h then
+            if not list_top or hb.y < list_top then list_top = hb.y end
+        end
+    end
+    tapBoxAt(pin_ed, pin_ed.pad + pin_ed.inner_w - 10, list_top + 10)
+    local order_after_skip = plugin:getActionOrderSetting()
+    T.check(order_after_skip[1] == C.ACTION_WIKIPEDIA and order_after_skip[2] == C.ACTION_CLOSE_POPUP and order_after_skip[3] == C.ACTION_HIGHLIGHT,
+        "reordering skips pinned Close popup instead of swapping with it")
+
+    -- Uncheck Pin Close right via footer checkbox hit-box
+    local done_w = math.max(110, math.floor(pin_ed.inner_w * 0.34))
+    local left_area_w = (pin_ed.inner_w - done_w) - 10
+    local pin_tap_x = pin_ed.pad + math.floor(left_area_w * 0.46) + 20
+    local footer_tap_y = pin_ed.H - pin_ed.pad - math.floor(pin_ed.footer_h / 2)
+    tapBoxAt(pin_ed, pin_tap_x, footer_tap_y)
+    T.check(plugin:isPinCloseRightEnabled() == false, "tapping Pin Close right toggles setting to false")
+
+    fake_bb.texts = {}
+    pin_ed:paintTo(fake_bb, 0, 0)
+    local saw_close_inline = false
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "2. Close popup" then saw_close_inline = true end
+    end
+    T.check(saw_close_inline, "when unpinned, Close popup enters numbered 1..N list at its saved position")
+
+    -- Restore
+    plugin:setPinCloseRightEnabled(true)
+    plugin:setActionOrderSetting(saved_order)
+    for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
+    pin_ed:onClose()
+end
+
 T.finish("test_button_bar_editor")

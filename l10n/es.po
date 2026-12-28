@@ -1188,3 +1188,6 @@ msgstr "Después de los diccionarios"
 
 msgid "Settings"
 msgstr "Ajustes"
+
+msgid "Pin Close right"
+msgstr "Cerrar a la derecha"

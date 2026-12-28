@@ -83,6 +83,8 @@ local ButtonBarEditor = InputContainer:extend({
 	format_action_name = nil,
 	is_external_enabled = nil,
 	set_external_enabled = nil,
+	is_pin_close_right = nil,
+	set_pin_close_right = nil,
 	move_visible_action = nil,
 	on_open_inspector = nil,
 	get_font_items = nil,
@@ -251,15 +253,30 @@ function ButtonBarEditor:getFontList()
 	return self.get_font_items() or {}
 end
 
--- Partitions ordered actions into active (in-bar) rows first followed by hidden
--- rows while preserving relative order inside each group, so the editor keeps
--- numbered 1..N buttons contiguous without mutating the persisted order.
+local function isPinnedClose(self, action)
+	if not action or action.id ~= C.ACTION_CLOSE_POPUP then
+		return false
+	end
+	if self.is_pin_close_right then
+		return self.is_pin_close_right() and true or false
+	end
+	return false
+end
+
+-- Partitions ordered actions into active reorderable (in-bar, 1..N) rows first,
+-- followed by a pinned Close row (when anchored right), then hidden rows,
+-- while preserving relative order inside each group.
 local function getPartitionedActions(self)
 	local active = {}
+	local pinned = {}
 	local hidden = {}
 	for _i, action in ipairs(self:getOrdered()) do
 		if self:isInBar(action) then
-			active[#active + 1] = action
+			if isPinnedClose(self, action) then
+				pinned[#pinned + 1] = action
+			else
+				active[#active + 1] = action
+			end
 		else
 			hidden[#hidden + 1] = action
 		end
@@ -268,10 +285,13 @@ local function getPartitionedActions(self)
 	for i = 1, #active do
 		list[#list + 1] = active[i]
 	end
+	for i = 1, #pinned do
+		list[#list + 1] = pinned[i]
+	end
 	for i = 1, #hidden do
 		list[#list + 1] = hidden[i]
 	end
-	return list, #active, #hidden
+	return list, #active, #hidden, #pinned
 end
 
 function ButtonBarEditor:followAction(action_id)
@@ -384,35 +404,72 @@ function ButtonBarEditor:buildPreviewStrip(y)
 	local strip_x = self.pad
 	local strip_w = self.inner_w
 	local visible = self:getVisible()
+	local inline_visible = {}
+	local pinned_close = nil
+	for _i, action in ipairs(visible) do
+		if isPinnedClose(self, action) then
+			pinned_close = action
+		else
+			inline_visible[#inline_visible + 1] = action
+		end
+	end
 	local r = S(8)
+	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(24), S(24))
 
-	if #visible == 0 then
-		local empty_tw = self:textw(_("No buttons shown"), self.f_small, strip_w - S(16), dark_gray)
+	local pinned_w = pinned_close and S(48) or 0
+	local main_strip_w = strip_w - pinned_w
+	local pinned_icon_w, pinned_text_w, pinned_x
+	if pinned_close then
+		pinned_x = strip_x + main_strip_w
+		local pspec = self.get_action_icon_spec and self.get_action_icon_spec(pinned_close.id) or nil
+		pinned_icon_w = (pspec and (pspec.icon_file or pspec.icon)) and self:makeIconWidget(pspec, icon_sz, false) or nil
+		if not pinned_icon_w then
+			local plbl = (pspec and pspec.text) or (self.get_action_label and self.get_action_label(pinned_close)) or "×"
+			pinned_text_w = self:textw(plbl, self.f_badge, pinned_w - S(6), black)
+		end
+		if self.on_open_inspector then
+			local pid = pinned_close.id
+			self:addHitBox(pinned_x, strip_y, pinned_w, strip_h, function()
+				self.on_open_inspector(pid, self)
+			end)
+		end
+	end
+
+	if #inline_visible == 0 then
+		local empty_tw = self:textw(_("No buttons shown"), self.f_small, main_strip_w - S(16), dark_gray)
 		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
 			paintRounded(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, white, r)
-			paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
 			local esz = empty_tw:getSize()
-			empty_tw:paintTo(bb, ox + strip_x + math.floor((strip_w - esz.w) / 2), oy + strip_y + math.floor((strip_h - esz.h) / 2))
+			empty_tw:paintTo(bb, ox + strip_x + math.floor((main_strip_w - esz.w) / 2), oy + strip_y + math.floor((strip_h - esz.h) / 2))
+			if pinned_close then
+				paintFilledRect(bb, Blitbuffer.isColor8(dark_gray), ox + pinned_x, oy + strip_y + S(6), thin, strip_h - S(12), dark_gray)
+				if pinned_icon_w then
+					pinned_icon_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - icon_sz) / 2), oy + strip_y + math.floor((strip_h - icon_sz) / 2))
+				elseif pinned_text_w then
+					local ptsz = pinned_text_w:getSize()
+					pinned_text_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - ptsz.w) / 2), oy + strip_y + math.floor((strip_h - ptsz.h) / 2))
+				end
+			end
+			paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
 		end
 		return y + strip_h
 	end
 
 	local arrow_w = S(34)
 	local slot_min_w = S(50)
-	local max_slots_no_scroll = math.max(1, math.floor(strip_w / slot_min_w))
-	local needs_scroll = #visible > max_slots_no_scroll
+	local max_slots_no_scroll = math.max(1, math.floor(main_strip_w / slot_min_w))
+	local needs_scroll = #inline_visible > max_slots_no_scroll
 	local inner_strip_x = needs_scroll and (strip_x + arrow_w) or strip_x
-	local inner_strip_w = needs_scroll and (strip_w - 2 * arrow_w) or strip_w
+	local inner_strip_w = needs_scroll and (main_strip_w - 2 * arrow_w) or main_strip_w
 	local max_slots = math.max(1, math.floor(inner_strip_w / slot_min_w))
-	local shown_count = math.min(#visible, max_slots)
-	local max_offset = math.max(0, #visible - shown_count)
+	local shown_count = math.min(#inline_visible, max_slots)
+	local max_offset = math.max(0, #inline_visible - shown_count)
 	self.preview_offset = math.max(0, math.min(max_offset, self.preview_offset or 0))
 	local slot_w = math.floor(inner_strip_w / shown_count)
-	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(24), S(24))
 
 	local slots = {}
 	for i = 1, shown_count do
-		local action = visible[self.preview_offset + i]
+		local action = inline_visible[self.preview_offset + i]
 		local action_id = action.id
 		local sx = inner_strip_x + (i - 1) * slot_w
 		local sw = (i == shown_count) and (inner_strip_w - (shown_count - 1) * slot_w) or slot_w
@@ -444,7 +501,7 @@ function ButtonBarEditor:buildPreviewStrip(y)
 			end)
 		end
 		if can_next then
-			self:addHitBox(strip_x + strip_w - arrow_w, strip_y, arrow_w, strip_h, function()
+			self:addHitBox(strip_x + main_strip_w - arrow_w, strip_y, arrow_w, strip_h, function()
 				self.preview_offset = math.min(max_offset, self.preview_offset + 1)
 				self:rebuild()
 			end)
@@ -457,7 +514,7 @@ function ButtonBarEditor:buildPreviewStrip(y)
 			local psz = prev_tw:getSize()
 			prev_tw:paintTo(bb, ox + strip_x + math.floor((arrow_w - psz.w) / 2), oy + strip_y + math.floor((strip_h - psz.h) / 2))
 			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + inner_strip_x, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
-			local rx = ox + strip_x + strip_w - arrow_w
+			local rx = ox + strip_x + main_strip_w - arrow_w
 			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), rx, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
 			local nsz = next_tw:getSize()
 			next_tw:paintTo(bb, rx + math.floor((arrow_w - nsz.w) / 2), oy + strip_y + math.floor((strip_h - nsz.h) / 2))
@@ -471,6 +528,15 @@ function ButtonBarEditor:buildPreviewStrip(y)
 			elseif slot.text_w then
 				local tsz = slot.text_w:getSize()
 				slot.text_w:paintTo(bb, ox + slot.x + math.floor((slot.w - tsz.w) / 2), oy + strip_y + math.floor((strip_h - tsz.h) / 2))
+			end
+		end
+		if pinned_close then
+			paintFilledRect(bb, Blitbuffer.isColor8(dark_gray), ox + pinned_x, oy + strip_y + S(6), thin, strip_h - S(12), dark_gray)
+			if pinned_icon_w then
+				pinned_icon_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - icon_sz) / 2), oy + strip_y + math.floor((strip_h - icon_sz) / 2))
+			elseif pinned_text_w then
+				local ptsz = pinned_text_w:getSize()
+				pinned_text_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - ptsz.w) / 2), oy + strip_y + math.floor((strip_h - ptsz.h) / 2))
 			end
 		end
 		paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
@@ -564,14 +630,16 @@ function ButtonBarEditor:buildButtonsBody(y)
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
-	-- Paginated compact list (active 1..N grouped first, hidden rows below)
-	local ordered, active_count, hidden_count = getPartitionedActions(self)
-	local visible = self:getVisible()
+	-- Paginated compact list (active reorderable 1..N first, optional pinned Close, hidden rows below)
+	local ordered, active_count, hidden_count, pinned_count = getPartitionedActions(self)
 	local visible_pos_by_id = {}
-	for i, a in ipairs(visible) do
-		visible_pos_by_id[a.id] = i
+	local visible_total = 0
+	for _i, a in ipairs(self:getVisible()) do
+		if not isPinnedClose(self, a) then
+			visible_total = visible_total + 1
+			visible_pos_by_id[a.id] = visible_total
+		end
 	end
-	local visible_total = #visible
 	local total_pages = math.max(1, math.ceil(#ordered / self.per_page))
 	self.buttons_page = math.max(1, math.min(total_pages, self.buttons_page))
 
@@ -594,7 +662,9 @@ function ButtonBarEditor:buildButtonsBody(y)
 		local row_y = list_top + (idx - start_idx) * self.row_h
 		local is_checked = self.is_action_visible and self.is_action_visible(action_id) or false
 		local in_bar = self:isInBar(action)
-		local vis_pos = visible_pos_by_id[action_id]
+		local is_pinned = in_bar and isPinnedClose(self, action)
+		local show_reorder = in_bar and not is_pinned
+		local vis_pos = show_reorder and visible_pos_by_id[action_id] or nil
 		local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
 		local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
 		local badge_tw = nil
@@ -607,12 +677,12 @@ function ButtonBarEditor:buildButtonsBody(y)
 		if action.kind == "external_button" and not ext_enabled then
 			name_str = name_str .. " " .. _("(plugins off)")
 		end
-		if in_bar and vis_pos then
+		if show_reorder and vis_pos then
 			name_str = T("%1. %2", vis_pos, name_str)
 		end
 
 		local tap_x = self.pad + check_col_w + gutter
-		local right_controls_w = in_bar and (2 * arrow_w + gutter) or 0
+		local right_controls_w = show_reorder and (2 * arrow_w + gutter) or 0
 		local name_x = tap_x + icon_col_w
 		local name_w = math.max(S(40), self.inner_w - check_col_w - gutter - icon_col_w - chevron_w - right_controls_w - S(2))
 		local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
@@ -637,11 +707,11 @@ function ButtonBarEditor:buildButtonsBody(y)
 		end
 
 		local up_tw, down_tw
-		local can_up = in_bar and vis_pos and vis_pos > 1
-		local can_down = in_bar and vis_pos and vis_pos < visible_total
+		local can_up = show_reorder and vis_pos and vis_pos > 1
+		local can_down = show_reorder and vis_pos and vis_pos < visible_total
 		local up_x = self.pad + self.inner_w - 2 * arrow_w
 		local down_x = self.pad + self.inner_w - arrow_w
-		if in_bar then
+		if show_reorder then
 			up_tw = self:textw("↑", self.f_body, arrow_w, can_up and black or disabled_arrow)
 			down_tw = self:textw("↓", self.f_body, arrow_w, can_down and black or disabled_arrow)
 			if can_up then
@@ -705,14 +775,15 @@ function ButtonBarEditor:buildButtonsBody(y)
 				chev_tw:paintTo(bb, ox + name_x + name_w + S(2), ry + math.floor((self.row_h - csz.h) / 2))
 			end
 
-			if in_bar then
+			if show_reorder then
 				local usz = up_tw:getSize()
 				local dsz = down_tw:getSize()
 				up_tw:paintTo(bb, ox + up_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((self.row_h - usz.h) / 2))
 				down_tw:paintTo(bb, ox + down_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((self.row_h - dsz.h) / 2))
 			end
 
-			local is_group_boundary = (idx == active_count and hidden_count > 0)
+			local is_group_boundary = (idx == active_count and (pinned_count > 0 or hidden_count > 0))
+				or (pinned_count > 0 and idx == active_count + pinned_count and hidden_count > 0)
 			local sep_color = is_group_boundary and dark_gray or light_gray
 			local sep_h = is_group_boundary and math.max(1, thin) or 1
 			paintFilledRect(bb, Blitbuffer.isColor8(sep_color), ox + self.pad, ry + self.row_h - sep_h, self.inner_w, sep_h, sep_color)
@@ -925,15 +996,46 @@ function ButtonBarEditor:build()
 		self:onClose()
 	end)
 
-	local ext_toggle_tw, ext_enabled, ext_sz, ext_x, ext_w
-	if self.current_tab == "buttons" and self.set_external_enabled then
+	local ext_toggle_tw, ext_enabled, ext_sz, ext_x
+	local pin_toggle_tw, pin_enabled, pin_sz, pin_x
+	local show_ext = (self.current_tab == "buttons" and self.set_external_enabled)
+	local show_pin = (self.current_tab == "buttons" and self.set_pin_close_right)
+	local left_area_w = done_x - self.pad - S(10)
+	if show_ext and show_pin then
+		local ext_w = math.floor(left_area_w * 0.46)
+		local pin_w = left_area_w - ext_w - S(6)
 		ext_enabled = self.is_external_enabled and self.is_external_enabled() or false
 		ext_sz = S(18)
 		ext_x = self.pad
-		ext_w = done_x - self.pad - S(10)
-		ext_toggle_tw = self:textw(_("Other plugins"), self.f_small, ext_w - ext_sz - S(10), black)
+		ext_toggle_tw = self:textw(_("Other plugins"), self.f_small, ext_w - ext_sz - S(8), black)
 		self:addHitBox(ext_x, fy, ext_w, fh, function()
 			self.set_external_enabled(not ext_enabled)
+			self:rebuild()
+		end)
+		pin_enabled = self.is_pin_close_right and self.is_pin_close_right() or false
+		pin_sz = S(18)
+		pin_x = ext_x + ext_w + S(6)
+		pin_toggle_tw = self:textw(_("Pin Close right"), self.f_small, pin_w - pin_sz - S(8), black)
+		self:addHitBox(pin_x, fy, pin_w, fh, function()
+			self.set_pin_close_right(not pin_enabled)
+			self:rebuild()
+		end)
+	elseif show_ext then
+		ext_enabled = self.is_external_enabled and self.is_external_enabled() or false
+		ext_sz = S(18)
+		ext_x = self.pad
+		ext_toggle_tw = self:textw(_("Other plugins"), self.f_small, left_area_w - ext_sz - S(10), black)
+		self:addHitBox(ext_x, fy, left_area_w, fh, function()
+			self.set_external_enabled(not ext_enabled)
+			self:rebuild()
+		end)
+	elseif show_pin then
+		pin_enabled = self.is_pin_close_right and self.is_pin_close_right() or false
+		pin_sz = S(18)
+		pin_x = self.pad
+		pin_toggle_tw = self:textw(_("Pin Close right"), self.f_small, left_area_w - pin_sz - S(10), black)
+		self:addHitBox(pin_x, fy, left_area_w, fh, function()
+			self.set_pin_close_right(not pin_enabled)
 			self:rebuild()
 		end)
 	end
@@ -943,6 +1045,11 @@ function ButtonBarEditor:build()
 			paintCheckbox(bb, ox + ext_x, oy + fy + math.floor((fh - ext_sz) / 2), ext_sz, ext_enabled, black, white, dark_gray)
 			local esz = ext_toggle_tw:getSize()
 			ext_toggle_tw:paintTo(bb, ox + ext_x + ext_sz + S(8), oy + fy + math.floor((fh - esz.h) / 2))
+		end
+		if pin_toggle_tw then
+			paintCheckbox(bb, ox + pin_x, oy + fy + math.floor((fh - pin_sz) / 2), pin_sz, pin_enabled, black, white, dark_gray)
+			local psz = pin_toggle_tw:getSize()
+			pin_toggle_tw:paintTo(bb, ox + pin_x + pin_sz + S(8), oy + fy + math.floor((fh - psz.h) / 2))
 		end
 		paintRounded(bb, ox + done_x, oy + fy, done_w, fh, black, S(8))
 		local dsz = done_tw:getSize()

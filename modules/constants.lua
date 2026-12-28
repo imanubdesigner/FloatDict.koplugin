@@ -138,6 +138,7 @@ Constants.CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 -- most-preferred first.
 Constants.SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
 Constants.SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
+Constants.SETTING_PIN_CLOSE_RIGHT = "floatingdictionary_pin_close_right"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into
 -- a plain KOReader highlight (no dictionary popup, no FloatingActionMenu,
 -- no dialog of any kind) instead of going through this plugin's normal

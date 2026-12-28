@@ -108,6 +108,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	fixed_height = false, -- when true, always use max_popup_height instead of
 	                      -- shrinking dynamically to fit short definitions.
 	close_icon_file = nil, -- optional custom SVG/PNG for the top-right Close button
+	pin_close_right = true, -- when true, ACTION_CLOSE_POPUP is promoted flush-right on row 1; when false, it renders inline in user order
 	                         -- height, as chosen by the user in the KOReader
 	                         -- settings menu; falls back to PANEL_MAX_HEIGHT_RATIO.
 	border_thickness = nil, -- popup border thickness in pixels, as chosen by
@@ -1067,7 +1068,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 		-- Keep the user-configured Close popup action button pinned to the
 		-- top-right edge of row 1 (matching the automatic tall-card Close
 		-- button) instead of wrapping down onto row 2 with the action icons.
-		if not close_btn and not self._top_close_button and action.id == C.ACTION_CLOSE_POPUP then
+		if not close_btn and not self._top_close_button and action.id == C.ACTION_CLOSE_POPUP and self.pin_close_right ~= false then
 			local min_touch = Screen:scaleBySize(44)
 			close_btn = PreviewButton:new({
 				text = spec.text,
