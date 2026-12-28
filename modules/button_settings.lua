@@ -2909,14 +2909,9 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
 		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
 		on_close = function()
-			if touchmenu_instance then
-				refreshMenuInStack(touchmenu_instance, function()
-					return self:genButtonsAndIconsMenu()
-				end, _("Buttons & Icons"))
-				if touchmenu_instance.updateItems then
-					touchmenu_instance.item_table = self:genButtonsAndIconsMenu()
-					touchmenu_instance:updateItems()
-				end
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance.item_table = self:genButtonsAndIconsMenu()
+				touchmenu_instance:updateItems()
 			end
 			if opts.on_close then
 				opts.on_close()

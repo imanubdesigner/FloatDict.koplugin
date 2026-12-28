@@ -291,8 +291,14 @@ T.check(#bi_menu == 3, "Buttons & Icons keeps 3 rows")
 T.check(type(bi_menu[3].callback) == "function" and bi_menu[3].sub_item_table_func == nil,
     "Dictionary bar buttons row opens ButtonBarEditor directly")
 
+local gear_menu = { title = "Gear menu" }
+local floatdict_menu = { title = "Floating Dictionary" }
 local tm_updates = 0
-local fake_tm = { item_table_stack = { { title = "Buttons & Icons" } }, updateItems = function() tm_updates = tm_updates + 1 end }
+local fake_tm = {
+    item_table = bi_menu,
+    item_table_stack = { gear_menu, floatdict_menu },
+    updateItems = function() tm_updates = tm_updates + 1 end,
+}
 shown_widgets = {}
 closed_widgets = {}
 dirty_calls = {}
@@ -503,7 +509,13 @@ flush_calls = 0
 tm_updates = 0
 editor:onClose()
 T.check(flush_calls == 1, "closing ButtonBarEditor flushes settings once")
-T.check(tm_updates == 1, "closing ButtonBarEditor refreshes parent touchmenu")
+T.check(tm_updates == 1, "closing ButtonBarEditor refreshes current touchmenu")
+T.check(#fake_tm.item_table_stack == 2
+    and fake_tm.item_table_stack[1] == gear_menu
+    and fake_tm.item_table_stack[2] == floatdict_menu
+    and fake_tm.item_table ~= nil and fake_tm.item_table ~= bi_menu
+    and fake_tm.item_table[3].text == "Dictionary bar buttons",
+    "closing ButtonBarEditor updates item_table without overwriting item_table_stack parent")
 T.check(freed_text > ft_before and freed_icons > fi_before, "onCloseWidget frees TextWidgets and IconWidgets")
 
 -- 4. Card gear button entry point includes Font tab with live callback
