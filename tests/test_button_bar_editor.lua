@@ -618,9 +618,36 @@ do
     local vis_now = plugin:getVisibleActions()
     T.check(vis_now[1].id == all_ids[3] and vis_now[2].id == all_ids[1],
         "moving active row 1 down swaps directly with adjacent active row 2")
+    -- Reordering active rows leaves persisted hidden slots untouched.
     local persisted_after = plugin:getActionOrderSetting()
     T.check(persisted_after[2] == persisted_before[2] and persisted_after[4] == persisted_before[4],
         "reordering active rows leaves persisted hidden slots untouched")
+
+    -- Hold ↓ on active row 1 jumps directly to last active slot (index 3);
+    -- hold ↑ on active row 3 jumps directly back to first active slot (index 1).
+    local function holdBoxAt(ed, x, y)
+        ed:onHold(nil, { pos = Geom:new({ x = ed.ox + x, y = ed.oy + y }) })
+    end
+    holdBoxAt(part_editor, down_x, list_top + 10)
+    vis_now = plugin:getVisibleActions()
+    T.check(vis_now[1].id == all_ids[1] and vis_now[2].id == all_ids[5] and vis_now[3].id == all_ids[3],
+        "holding ↓ on active row 1 jumps directly to last active slot")
+    local up_x = part_editor.pad + part_editor.inner_w - 44 - 10
+    holdBoxAt(part_editor, up_x, list_top + 2 * part_editor.row_h + 10)
+    vis_now = plugin:getVisibleActions()
+    T.check(vis_now[1].id == all_ids[3] and vis_now[2].id == all_ids[1] and vis_now[3].id == all_ids[5],
+        "holding ↑ on last active row jumps directly to first active slot")
+    persisted_after = plugin:getActionOrderSetting()
+    T.check(persisted_after[2] == persisted_before[2] and persisted_after[4] == persisted_before[4],
+        "hold reorder leaves persisted hidden slots untouched")
+
+    -- With 2 rows per page, holding ↓ on row 1 follows it to page 2.
+    part_editor.per_page = 2
+    part_editor.buttons_page = 1
+    part_editor:rebuild()
+    holdBoxAt(part_editor, down_x, list_top + 10)
+    T.check(part_editor.buttons_page == 2,
+        "holding ↓ to last active slot updates pagination via followAction")
 
     -- followAction tracks a hidden item to the tail page of the partitioned list.
     part_editor.per_page = 3

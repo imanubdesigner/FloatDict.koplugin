@@ -94,6 +94,9 @@ msgstr "Annulla"
 msgid "Card height"
 msgstr "Altezza della scheda"
 
+msgid "Card transition animations"
+msgstr "Animazioni di transizione delle schede"
+
 msgid "Card height: %1 % of screen"
 msgstr "Altezza della scheda: %1 % dello schermo"
 

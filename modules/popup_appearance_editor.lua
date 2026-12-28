@@ -65,6 +65,8 @@ local PopupAppearanceEditor = InputContainer:extend({
 	set_minimal = nil,
 	is_fixed_height = nil,
 	set_fixed_height = nil,
+	is_animations_enabled = nil,
+	set_animations_enabled = nil,
 	get_card_height = nil,
 	set_card_height = nil,
 	get_font_size = nil,
@@ -121,6 +123,11 @@ function PopupAppearanceEditor:init()
 
 	-- Fixed outer geometry sized for the tallest state (Kindle with 6 steppers)
 	-- so switching styles or toggling Minimal mode never resizes or ghosts.
+	-- On short screens the preview gives up height first so no row is clipped.
+	local overflow = self:computeCardHeight(6) - self.max_h
+	if overflow > 0 then
+		self.preview_h = math.max(S(96), self.preview_h - overflow)
+	end
 	self.H = math.min(self.max_h, self:computeCardHeight(6))
 	self.ox = math.floor((sw - self.W) / 2)
 	self.oy = math.floor((sh - self.H) / 2)
@@ -173,7 +180,7 @@ function PopupAppearanceEditor:computeCardHeight(stepper_count)
 		+ self.preview_h + S(6)
 		+ self.seg_h + S(6)
 		+ self.seg_h + S(4)
-		+ self.toggle_h + S(4)
+		+ 2 * self.toggle_h + S(4)
 		+ stepper_count * self.row_h
 		+ S(8) + self.footer_h
 end
@@ -483,6 +490,7 @@ function PopupAppearanceEditor:build()
 	local pos_mode = self.get_position and self.get_position() or C.POPUP_POSITION_NEAR_WORD
 	local minimal = self.is_minimal and self.is_minimal() or false
 	local fixed_height = self.is_fixed_height and self.is_fixed_height() or false
+	local animations = self.is_animations_enabled and self.is_animations_enabled() or false
 	local ratio = self.get_card_height and self.get_card_height() or C.PANEL_MAX_HEIGHT_RATIO
 	local ratio_pct = math.floor(ratio * 100 + 0.5)
 	local font_pt = self.get_font_size and self.get_font_size() or C.POPUP_FONT_SIZE_DEFAULT
@@ -580,7 +588,8 @@ function PopupAppearanceEditor:build()
 		},
 	}, false) + S(4)
 
-	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant)
+	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant),
+	-- followed by a full-width Card transition animations toggle
 	local tog_y = y
 	local check_sz = S(20)
 	local half_w = math.floor(self.inner_w / 2)
@@ -588,6 +597,8 @@ function PopupAppearanceEditor:build()
 	local right_w = self.inner_w - half_w
 	local min_tw = self:textw(_("Minimal mode"), self.f_body, half_w - check_sz - S(16), black)
 	local fix_tw = self:textw(_("Fixed card height"), self.f_body, right_w - check_sz - S(16), black)
+	local anim_y = tog_y + self.toggle_h
+	local anim_tw = self:textw(_("Card transition animations"), self.f_body, self.inner_w - check_sz - S(16), black)
 	self:addHitBox(self.pad, tog_y, half_w, self.toggle_h, function()
 		if self.set_minimal then
 			self.set_minimal(not minimal)
@@ -597,6 +608,12 @@ function PopupAppearanceEditor:build()
 	self:addHitBox(right_x, tog_y, right_w, self.toggle_h, function()
 		if self.set_fixed_height then
 			self.set_fixed_height(not fixed_height)
+			self:rebuild()
+		end
+	end)
+	self:addHitBox(self.pad, anim_y, self.inner_w, self.toggle_h, function()
+		if self.set_animations_enabled then
+			self.set_animations_enabled(not animations)
 			self:rebuild()
 		end
 	end)
@@ -610,9 +627,14 @@ function PopupAppearanceEditor:build()
 		local fsz = fix_tw:getSize()
 		fix_tw:paintTo(bb, ox + right_x + check_sz + S(10), oy + tog_y + math.floor((self.toggle_h - fsz.h) / 2))
 
-		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, oy + tog_y + self.toggle_h - 1, self.inner_w, 1, light_gray)
+		local anim_check_y = oy + anim_y + math.floor((self.toggle_h - check_sz) / 2)
+		paintCheckbox(bb, ox + self.pad, anim_check_y, check_sz, animations, black, white, dark_gray)
+		local asz = anim_tw:getSize()
+		anim_tw:paintTo(bb, ox + self.pad + check_sz + S(10), oy + anim_y + math.floor((self.toggle_h - asz.h) / 2))
+
+		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, oy + anim_y + self.toggle_h - 1, self.inner_w, 1, light_gray)
 	end
-	y = tog_y + self.toggle_h + S(4)
+	y = anim_y + self.toggle_h + S(4)
 
 	-- Inline steppers (tap value -> SpinWidget)
 	local min_pct = math.floor(C.CARD_HEIGHT_RATIO_MIN * 100 + 0.5)

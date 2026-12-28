@@ -265,8 +265,30 @@ T.check(plugin:isCardHeightFixed() == true, "Fixed card height checkbox enables 
 tapBoxAt(ed, fix_x, min_y)
 T.check(plugin:isCardHeightFixed() == false, "Fixed card height checkbox disables fixed height")
 
+-- Card transition animations checkbox (directly below Minimal mode / Fixed card height)
+local anim_y = min_y + ed.toggle_h
+T.check(plugin:areAnimationsEnabled() == true, "animations start enabled by default")
+tapBoxAt(ed, ed.pad + 20, anim_y)
+T.check(plugin:areAnimationsEnabled() == false, "Card transition animations checkbox disables animations")
+tapBoxAt(ed, ed.pad + 20, anim_y)
+T.check(plugin:areAnimationsEnabled() == true, "Card transition animations checkbox re-enables animations")
+tapBoxAt(ed, ed.pad + 20, anim_y)
+T.check(plugin:areAnimationsEnabled() == false, "animations stay false before Done flush")
+
+-- Bidirectional sync: changing setting externally reflects on rebuild
+plugin:setAnimationsEnabled(true)
+ed:rebuild()
+tapBoxAt(ed, ed.pad + 20, anim_y)
+T.check(plugin:areAnimationsEnabled() == false, "external animation change reflects after rebuild")
+local anim_box_y = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + ed.toggle_h
+local anim_hit = nil
+for _i, hb in ipairs(ed._hit_boxes) do
+    if hb.y == anim_box_y then anim_hit = hb end
+end
+T.check(anim_hit ~= nil, "Card transition animations hit-box exists directly after Fixed card height")
+
 -- Steppers: Card height, Font size, Border thickness, Border darkness
-local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + ed.toggle_h + 4
+local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + 2 * ed.toggle_h + 4
 local inc_x = ed.pad + ed.inner_w - 20
 local dec_x = ed.pad + ed.inner_w - 44 - 4 - 78 - 4 - 22
 local val_x = ed.pad + ed.inner_w - 44 - 4 - 39

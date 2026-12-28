@@ -94,6 +94,9 @@ msgstr "Cancelar"
 msgid "Card height"
 msgstr "Altura do cartão"
 
+msgid "Card transition animations"
+msgstr "Animações de transição do cartão"
+
 msgid "Card height: %1 % of screen"
 msgstr "Altura do cartão: %1 % do ecrã"
 

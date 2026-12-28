@@ -2902,6 +2902,7 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 		is_pin_close_right = function() return self:isPinCloseRightEnabled() end,
 		set_pin_close_right = function(enabled) self:setPinCloseRightEnabled(enabled) end,
 		move_visible_action = function(id, delta) moveVisibleAction(self, id, delta) end,
+		move_visible_action_to = function(id, pos) moveVisibleActionTo(self, id, pos) end,
 		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
 		get_font_items = opts.show_font_tab and function() return self:genFontFamilyMenu() end or nil,
 		on_font_selected = opts.on_close,

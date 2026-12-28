@@ -956,6 +956,8 @@ function FloatingDictionary:showPopupAppearanceEditor(touchmenu_instance)
 		set_minimal = function(v) self:setMinimalModeEnabled(v) end,
 		is_fixed_height = function() return self:isCardHeightFixed() end,
 		set_fixed_height = function(v) self:setCardHeightFixed(v) end,
+		is_animations_enabled = function() return self:areAnimationsEnabled() end,
+		set_animations_enabled = function(v) self:setAnimationsEnabled(v) end,
 		get_card_height = function() return self:getCardHeightRatio() end,
 		set_card_height = function(r) self:setCardHeightRatio(r) end,
 		get_font_size = function() return self:getPopupFontSize() end,

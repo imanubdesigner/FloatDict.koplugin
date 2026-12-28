@@ -86,6 +86,7 @@ local ButtonBarEditor = InputContainer:extend({
 	is_pin_close_right = nil,
 	set_pin_close_right = nil,
 	move_visible_action = nil,
+	move_visible_action_to = nil,
 	on_open_inspector = nil,
 	get_font_items = nil,
 	on_font_selected = nil,
@@ -102,6 +103,7 @@ function ButtonBarEditor:init()
 		self.ges_events = {
 			Tap = { GestureRange:new({ ges = "tap", range = self.dimen }) },
 			Swipe = { GestureRange:new({ ges = "swipe", range = self.dimen }) },
+			Hold = { GestureRange:new({ ges = "hold", range = self.dimen }) },
 		}
 	end
 	if Device.hasKeys and Device:hasKeys() and Device.input and Device.input.group and Device.input.group.Back then
@@ -216,7 +218,7 @@ function ButtonBarEditor:makeIconWidget(spec, size, dim)
 	return nil
 end
 
-function ButtonBarEditor:addHitBox(x, y, w, h, on_tap)
+function ButtonBarEditor:addHitBox(x, y, w, h, on_tap, on_hold)
 	if on_tap then
 		self._hit_boxes[#self._hit_boxes + 1] = {
 			x = x,
@@ -224,6 +226,7 @@ function ButtonBarEditor:addHitBox(x, y, w, h, on_tap)
 			w = w,
 			h = h,
 			on_tap = on_tap,
+			on_hold = on_hold,
 		}
 	end
 end
@@ -714,6 +717,16 @@ function ButtonBarEditor:buildButtonsBody(y)
 		if show_reorder then
 			up_tw = self:textw("↑", self.f_body, arrow_w, can_up and black or disabled_arrow)
 			down_tw = self:textw("↓", self.f_body, arrow_w, can_down and black or disabled_arrow)
+			-- Tap moves by one slot; hold jumps to the first / last active slot.
+			local function moveTo(target_pos)
+				return function()
+					if self.move_visible_action_to then
+						self.move_visible_action_to(action_id, target_pos)
+					end
+					self:followAction(action_id)
+					self:rebuild()
+				end
+			end
 			if can_up then
 				self:addHitBox(up_x, row_y, arrow_w, self.row_h, function()
 					if self.move_visible_action then
@@ -721,7 +734,7 @@ function ButtonBarEditor:buildButtonsBody(y)
 					end
 					self:followAction(action_id)
 					self:rebuild()
-				end)
+				end, moveTo(1))
 			end
 			if can_down then
 				self:addHitBox(down_x, row_y, arrow_w, self.row_h, function()
@@ -730,7 +743,7 @@ function ButtonBarEditor:buildButtonsBody(y)
 					end
 					self:followAction(action_id)
 					self:rebuild()
-				end)
+				end, moveTo(visible_total))
 			end
 		end
 
@@ -1102,6 +1115,16 @@ function ButtonBarEditor:onTap(_arg, ges)
 	end
 	if box and box.on_tap then
 		box.on_tap()
+	end
+	return true
+end
+
+-- Consumes every hold so it never leaks to the reader below; only boxes
+-- with an on_hold handler (the ↑/↓ arrows) react to it.
+function ButtonBarEditor:onHold(_arg, ges)
+	local box = self:hitTest(ges)
+	if box and box.on_hold then
+		box.on_hold()
 	end
 	return true
 end
