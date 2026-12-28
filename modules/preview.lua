@@ -183,13 +183,31 @@ end
 -- is open. Kept separate from the dictionary popup_stack machinery (it's
 -- never pushed onto/popped off that stack, and never counted as a cascade
 -- frame) since it's a sibling card, not part of the dictionary cascade.
-function FloatingDictionary:closeActionMenu()
+function FloatingDictionary:closeActionMenu(skip_anim)
+	if skip_anim then
+		self._action_menu_token = (self._action_menu_token or 0) + 1
+	end
 	if self.action_menu_popup then
 		local popup = self.action_menu_popup
 		self.action_menu_popup = nil
-		pcall(function()
-			FloatingDictAnim.animateClose(popup, true)
-		end)
+		if skip_anim then
+			local ok_close, err_close = pcall(function()
+				UIManager:close(popup)
+			end)
+			if not ok_close then
+				logger.warn("FloatingDictionary: closeActionMenu close failed:", err_close)
+			end
+		else
+			local ok, err = pcall(function()
+				FloatingDictAnim.animateClose(popup, true)
+			end)
+			if not ok then
+				logger.warn("FloatingDictionary: closeActionMenu animation failed:", err)
+				pcall(function()
+					UIManager:close(popup)
+				end)
+			end
+		end
 	end
 end
 
@@ -211,8 +229,8 @@ end
 
 -- Closes every card in the stack, bottom to top. Used when a brand new
 -- (non-cascaded) lookup starts and should replace the whole trail.
-function FloatingDictionary:closeAllCards(invoke_callbacks)
-	self:closeActionMenu()
+function FloatingDictionary:closeAllCards(invoke_callbacks, skip_anim)
+	self:closeActionMenu(skip_anim)
 	while (self.popup_stack and #self.popup_stack > 0)
 		or (self.cascade_history and #self.cascade_history > 0) do
 		self:closeStackTop(invoke_callbacks)

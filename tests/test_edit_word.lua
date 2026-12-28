@@ -218,7 +218,58 @@ do
     T.check(menu_calls == 1 and close_all_calls == 2, "runAction(Settings) closes cards and calls onFloatDictOpenMenu")
 
     plugin:runSmallMenuAction(C.ACTION_SETTINGS, fake_dict, "x", "x", noop)
-    T.check(menu_calls == 2 and action_menu_closed == 1, "runSmallMenuAction(Settings) closes small menu and calls onFloatDictOpenMenu")
+    T.check(menu_calls == 2 and close_all_calls == 3, "runSmallMenuAction(Settings) closes all cards and calls onFloatDictOpenMenu")
+
+    -- Small menu Note/Highlight close both action menu and dict cards with skip_anim = true
+    -- while keeping selection_snapshot intact; Save keeps the dict card open.
+    local close_all_args = {}
+    local saved_close_all = plugin.closeAllCards
+    local saved_close_menu = plugin.closeActionMenu
+    local menu_close_calls = 0
+    local save_calls = 0
+    plugin.selection_snapshot = { selected_text = { pos0 = 1, pos1 = 2, sboxes = { { x = 1, y = 2, w = 3, h = 4 } } } }
+    plugin.closeAllCards = function(_, invoke_cbs, skip_anim)
+        table.insert(close_all_args, { invoke_cbs = invoke_cbs, skip_anim = skip_anim })
+    end
+    plugin.closeActionMenu = function() menu_close_calls = menu_close_calls + 1 end
+    plugin.addSelectionToWordReview = function() save_calls = save_calls + 1; return true end
+    plugin:runSmallMenuAction(C.SMALL_MENU_ACTION_ADD_NOTE, fake_dict, "x", "x", noop)
+    T.check(#close_all_args == 1 and close_all_args[1].invoke_cbs == false and close_all_args[1].skip_anim == true
+        and plugin.selection_snapshot ~= nil and note_calls == 2,
+        "runSmallMenuAction(Note) calls closeAllCards(false, true) and preserves selection_snapshot")
+    plugin:runSmallMenuAction(C.ACTION_VOCABULARY, fake_dict, "x", "x", noop)
+    T.check(#close_all_args == 1 and menu_close_calls == 1 and save_calls == 1,
+        "runSmallMenuAction(Save) closes only small menu and keeps dictionary card open")
+    plugin.closeAllCards = saved_close_all
+    plugin.closeActionMenu = saved_close_menu
+
+    -- Real closeActionMenu guarantees UIManager:close even if animateClose throws,
+    -- and bumps _action_menu_token when skip_anim = true.
+    local Preview = dofile(T.plugin .. "/modules/preview.lua")
+    local PreviewPlugin = {}
+    PreviewPlugin.__index = PreviewPlugin
+    Preview.attach(PreviewPlugin)
+    local anim_mod = package.loaded["floatingdictionary.modules/animation"]
+    local orig_animate_close = anim_mod.animateClose
+    local uim = package.loaded["ui/uimanager"]
+    local orig_uim_close = uim.close
+    local closed_menu_widgets = {}
+    uim.close = function(_, w) table.insert(closed_menu_widgets, w) end
+    anim_mod.animateClose = function() error("wipe failed") end
+    local real_menu_plugin = setmetatable({}, PreviewPlugin)
+    local dummy_menu = { id = "small_menu" }
+    real_menu_plugin.action_menu_popup = dummy_menu
+    real_menu_plugin:closeActionMenu(false)
+    T.check(real_menu_plugin.action_menu_popup == nil and #closed_menu_widgets == 1 and closed_menu_widgets[1] == dummy_menu,
+        "closeActionMenu guarantees UIManager:close fallback when animateClose errors")
+    local prev_token = real_menu_plugin._action_menu_token or 0
+    real_menu_plugin.action_menu_popup = dummy_menu
+    real_menu_plugin:closeActionMenu(true)
+    T.check(real_menu_plugin.action_menu_popup == nil and #closed_menu_widgets == 2
+        and (real_menu_plugin._action_menu_token or 0) == prev_token + 1,
+        "closeActionMenu(true) closes directly and bumps _action_menu_token")
+    anim_mod.animateClose = orig_animate_close
+    uim.close = orig_uim_close
 end
 
 -- 9. Compact top-aligned Edit note dialog (showCompactNoteDialog + addNoteForSelection)

@@ -310,14 +310,14 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	if action_id == C.ACTION_WIKIPEDIA then
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
-			self:closeActionMenu()
+			self:closeAllCards(false, true)
 			self:lookupWikipedia(dict_self, word, dict_close_callback)
 		end)
 		return true
 	elseif action_id == C.ACTION_TRANSLATE then
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
-			self:closeActionMenu()
+			self:closeAllCards(false, true)
 			-- Keep the selection/highlight state around: translating
 			-- doesn't consume the selection, and the translation viewer is
 			-- a separate popup layered on top, same reasoning as the
@@ -333,7 +333,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
 		local action = self:getActionById(action_id)
 		if not action or not action.ext_key then
-			self:closeActionMenu()
+			self:closeActionMenu(true)
 			return true
 		end
 		local ext_specs = self:discoverExternalButtons(
@@ -344,7 +344,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 				if self:isAssistantButtonId(candidate.id) then
 					self:armAssistantHighlightCleanup(dict_self)
 				end
-				self:closeActionMenu()
+				self:closeAllCards(false, true)
 				local ok, err = pcall(candidate.callback)
 				if not ok then
 					logger.warn("FloatingDictionary: external small-menu button failed:", err)
@@ -354,12 +354,32 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 			end
 		end
 		if not matched then
-			self:closeActionMenu()
+			self:closeActionMenu(true)
 		end
 		return true
 	end
 
-	self:closeActionMenu()
+	if action_id == C.ACTION_VOCABULARY then
+		-- Save only shows a brief toast; keep the dictionary card open so
+		-- the user can continue reading the definition.
+		self:closeActionMenu()
+		return self:addSelectionToWordReview(review_word or word, review_definition)
+	elseif action_id == C.ACTION_EDIT_WORD then
+		self:closeActionMenu(true)
+		return self:showEditWordDialog(dict_self, word)
+	elseif action_id == C.ACTION_SEARCH_DICT then
+		self:closeActionMenu(true)
+		return self:showEditWordDialog(dict_self, "", true)
+	elseif action_id == C.ACTION_CLOSE_POPUP then
+		self:closeActionMenu(true)
+		return self:popCard()
+	end
+
+	-- Remaining actions open a separate dialog/view or end the lookup
+	-- session: close both the small menu and any open dictionary cards
+	-- immediately (skip_anim = true) without invoking dict_close_callbacks,
+	-- keeping selection_snapshot/sboxes intact for Highlight/Add Note.
+	self:closeAllCards(false, true)
 
 	if action_id == C.ACTION_HIGHLIGHT then
 		-- Do not clear the selection before highlighting -- ReaderHighlight
@@ -367,20 +387,12 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		return self:highlightSelection(dict_self, dict_close_callback)
 	elseif action_id == C.SMALL_MENU_ACTION_ADD_NOTE then
 		return self:addNoteForSelection(dict_self, dict_close_callback)
-	elseif action_id == C.ACTION_VOCABULARY then
-		return self:addSelectionToWordReview(review_word or word, review_definition)
-	elseif action_id == C.ACTION_EDIT_WORD then
-		return self:showEditWordDialog(dict_self, word)
-	elseif action_id == C.ACTION_SEARCH_DICT then
-		return self:showEditWordDialog(dict_self, "", true)
 	elseif action_id == C.ACTION_LOOKUP_HISTORY then
 		return self:showLookupHistory(dict_self)
 	elseif action_id == C.ACTION_OPEN_VOCAB then
 		return self:openVocabBuilder()
 	elseif action_id == C.ACTION_SETTINGS then
 		return self:onFloatDictOpenMenu()
-	elseif action_id == C.ACTION_CLOSE_POPUP then
-		return self:popCard()
 	elseif action_id == C.ACTION_SEARCH_BOOK then
 		self.selection_snapshot = nil
 		self:clearOriginalHighlight(dict_self)
@@ -1585,7 +1597,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		if action_id == C.ACTION_LOOKUP_HISTORY and type(self.captureCascadeContext) == "function" then
 			restore_context = self:captureCascadeContext()
 		end
-		self:closeAllCards(false)
+		self:closeAllCards(false, action_id == C.SMALL_MENU_ACTION_ADD_NOTE or action_id == C.ACTION_HIGHLIGHT)
 
 		if action_id == C.ACTION_HIGHLIGHT then
 			-- Do not clear the selection before highlighting. ReaderHighlight

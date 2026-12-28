@@ -162,7 +162,12 @@ function FloatingDictionary:patchDictionary()
 			and not plugin.opening_original_popup and hasDefinition(results)
 		if is_root_selection and not plugin.native_dict_popup_active
 			and plugin:isSmallMenuEnabled() and not card_only then
+			local menu_token = (plugin._action_menu_token or 0) + 1
+			plugin._action_menu_token = menu_token
 			UIManager:scheduleIn(0.05, function()
+				if plugin._action_menu_token ~= menu_token then
+					return
+				end
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
 			end)
 		end
