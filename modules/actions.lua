@@ -600,12 +600,148 @@ function FloatingDictionary:maybeAutoSaveLookup(word, results, is_root_selection
 	return true
 end
 
+-- Compact, top-aligned replacement for KOReader's full-height
+-- BookmarkBrowser:editBookmarkNote dialog. Keeps the dialog and its buttons
+-- above the virtual keyboard while reusing KOReader's standard highlight,
+-- bookmark, PDF annotation, and AnnotationsModified APIs.
+function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note, new_note)
+	local ui = highlight and highlight.ui
+	local anno = ui and ui.annotation and ui.annotation.annotations and ui.annotation.annotations[index]
+	if not anno then
+		return false
+	end
+
+	local CenterContainer = require("ui/widget/container/centercontainer")
+	local Device = require("device")
+	local Geom = require("ui/geometry")
+	local TopContainer = require("ui/widget/container/topcontainer")
+	local VerticalGroup = require("ui/widget/verticalgroup")
+	local VerticalSpan = require("ui/widget/verticalspan")
+	local Screen = Device.screen
+
+	local sw, sh = Screen:getWidth(), Screen:getHeight()
+	local dialog_width = math.floor(sw * 0.88)
+	local text_height = math.max(
+		Screen:scaleBySize(96),
+		math.min(Screen:scaleBySize(150), math.floor(sh * 0.22))
+	)
+	local top_margin = Screen:scaleBySize(18)
+
+	local old_type = anno.drawer and (anno.note and "note" or "highlight") or "bookmark"
+	local page_str = ui.bookmark and type(ui.bookmark.getBookmarkPageString) == "function"
+		and ui.bookmark:getBookmarkPageString(anno.page)
+		or nil
+	local initial_text = anno.note
+	if new_note then
+		initial_text = initial_text and (initial_text .. "\n\n" .. new_note) or new_note
+	end
+
+	local DialogClass = InputDialog
+	if type(InputDialog.extend) == "function" then
+		DialogClass = InputDialog:extend({})
+		function DialogClass.init(dlg, ...)
+			InputDialog.init(dlg, ...)
+			local frame = dlg.movable or dlg.dialog_frame
+			if not frame then
+				return
+			end
+			local kb_h = (dlg.keyboard_visible and dlg._input_widget and type(dlg._input_widget.getKeyboardDimen) == "function")
+				and dlg._input_widget:getKeyboardDimen().h
+				or 0
+			local avail_h = math.max(0, dlg.screen_height - kb_h)
+			local frame_h = frame:getSize().h
+			local top_pad = math.max(0, math.min(top_margin, avail_h - frame_h))
+			dlg[1] = TopContainer:new({
+				dimen = Geom:new({ w = dlg.screen_width, h = avail_h }),
+				VerticalGroup:new({
+					align = "center",
+					VerticalSpan:new({ width = top_pad }),
+					CenterContainer:new({
+						dimen = Geom:new({ w = dlg.screen_width, h = frame_h }),
+						frame,
+					}),
+				}),
+			})
+		end
+	end
+
+	local dialog
+	dialog = DialogClass:new({
+		title = _("Edit note"),
+		description = page_str and T(_("Page %1"), page_str) or nil,
+		input = initial_text or "",
+		width = dialog_width,
+		text_height = text_height,
+		allow_newline = true,
+		add_scroll_buttons = true,
+		use_available_height = false,
+		buttons = {
+			{
+				{
+					text = _("Cancel"),
+					id = "close",
+					callback = function()
+						UIManager:close(dialog)
+						if is_new_note and ui.bookmark and type(ui.bookmark.removeItemByIndex) == "function" then
+							ui.bookmark:removeItemByIndex(index)
+						end
+					end,
+				},
+				{
+					text = _("Paste"),
+					enabled = anno.text ~= nil,
+					callback = function()
+						if dialog.addTextToInput then
+							dialog:addTextToInput(anno.text)
+						end
+					end,
+				},
+				{
+					text = _("Save"),
+					is_enter_default = true,
+					callback = function()
+						local value = dialog:getInputText()
+						value = value ~= "" and value or nil
+						UIManager:close(dialog)
+						anno.note = value
+						local new_type = anno.drawer and (anno.note and "note" or "highlight") or "bookmark"
+						local type_changed = old_type ~= new_type
+						local datetime_updated
+						if old_type ~= "bookmark" and type(highlight.writePdfAnnotation) == "function" then
+							highlight:writePdfAnnotation("content", anno, value or "")
+						end
+						if old_type ~= "bookmark" and type_changed and ui.handleEvent then
+							if old_type == "highlight" then
+								ui:handleEvent(Event:new("AnnotationsModified", { anno, nb_highlights_added = -1, nb_notes_added = 1 }))
+							else
+								ui:handleEvent(Event:new("AnnotationsModified", { anno, nb_highlights_added = 1, nb_notes_added = -1 }))
+							end
+							if highlight.view and highlight.view.highlight and highlight.view.highlight.note_mark then
+								UIManager:setDirty(highlight.dialog or ui.dialog, "ui")
+							end
+							datetime_updated = true
+						end
+						if not datetime_updated and ui.handleEvent then
+							ui:handleEvent(Event:new("AnnotationsModified", { anno }))
+						end
+					end,
+				},
+			},
+		},
+	})
+	UIManager:show(dialog)
+	if dialog.onShowKeyboard then
+		dialog:onShowKeyboard()
+	end
+	return true
+end
+
 -- "Add Note" counterpart to the existing highlightSelection above: restores
--- the snapshotted selection and calls straight into KOReader's own
--- ReaderHighlight:addNote, exactly the same native entry point the stock
--- "Highlight / Add Note / Search" prompt itself uses for its own "Add Note"
--- option, so note-taking behaves identically (same edit dialog, same
--- storage) whether it was reached from there or from this card.
+-- the snapshotted selection and invokes KOReader's native
+-- ReaderHighlight:addNote(), temporarily overriding highlight.editNote on the
+-- instance (never on the class) so FloatDict's compact top-aligned Edit note
+-- dialog opens above the virtual keyboard. Always restores the original
+-- editNote on first invocation or if addNote() raises an error.
 function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 	local highlight = self:restoreSelection(dict_self)
 
@@ -629,12 +765,37 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 		return self:notify(_("No selection to annotate."))
 	end
 
+	local can_compact = type(highlight.editNote) == "function"
+		and highlight.ui
+		and highlight.ui.annotation
+		and highlight.ui.bookmark
+
 	-- Deferred by a tick, same as highlightSelection/lookupWikipedia
-	-- elsewhere in this file: addNote paints its own dialog, and calling it
-	-- synchronously from inside the showDict callstack (itself invoked from
-	-- deep inside the document engine's own event handling) can otherwise
-	-- race with KOReader's own hold-release cleanup.
+	-- elsewhere in this file: calling it synchronously from inside the
+	-- showDict callstack can race with KOReader's own hold-release cleanup.
 	UIManager:scheduleIn(0.05, function()
+		local orig_edit_note = rawget(highlight, "editNote")
+		local restored = false
+		local function restoreEditNote()
+			if not restored then
+				restored = true
+				highlight.editNote = orig_edit_note
+			end
+		end
+		if can_compact then
+			highlight.editNote = function(hl_self, index, is_new_note, text)
+				restoreEditNote()
+				if index and self:showCompactNoteDialog(hl_self, index, is_new_note, text) then
+					return
+				end
+				if orig_edit_note then
+					return orig_edit_note(hl_self, index, is_new_note, text)
+				elseif type(hl_self.editNote) == "function" then
+					return hl_self:editNote(index, is_new_note, text)
+				end
+			end
+		end
+
 		local ok, err = pcall(function()
 			highlight:addNote()
 		end)
@@ -645,6 +806,7 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 		end
 
 		if not ok then
+			restoreEditNote()
 			logger.warn("FloatingDictionary: addNoteForSelection failed:", err)
 		end
 	end)

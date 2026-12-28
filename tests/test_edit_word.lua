@@ -57,6 +57,12 @@ G_reader_settings = {
 
 local C = dofile(T.plugin .. "/modules/constants.lua")
 local ButtonSettings = dofile(T.plugin .. "/modules/button_settings.lua")
+package.loaded["ffi/util"] = {
+    template = function(fmt, ...)
+        local args = { ... }
+        return (fmt:gsub("%%(%d+)", function(n) return tostring(args[tonumber(n)] or "") end))
+    end,
+}
 local Actions = dofile(T.plugin .. "/modules/actions.lua")
 
 local Plugin = {}
@@ -213,6 +219,253 @@ do
 
     plugin:runSmallMenuAction(C.ACTION_SETTINGS, fake_dict, "x", "x", noop)
     T.check(menu_calls == 2 and action_menu_closed == 1, "runSmallMenuAction(Settings) closes small menu and calls onFloatDictOpenMenu")
+end
+
+-- 9. Compact top-aligned Edit note dialog (showCompactNoteDialog + addNoteForSelection)
+do
+    local prev_event = package.loaded["ui/event"]
+    local prev_event_new = prev_event and rawget(prev_event, "new")
+    local prev_device = package.loaded["device"]
+    local prev_geom = package.loaded["ui/geometry"]
+    local prev_cc = package.loaded["ui/widget/container/centercontainer"]
+    local prev_tc = package.loaded["ui/widget/container/topcontainer"]
+    local prev_vg = package.loaded["ui/widget/verticalgroup"]
+    local prev_bad_vg = package.loaded["ui/widget/container/verticalgroup"]
+    local prev_vs = package.loaded["ui/widget/verticalspan"]
+    local prev_uim = package.loaded["ui/uimanager"]
+    local prev_uim_schedule = prev_uim.scheduleIn
+    local prev_uim_dirty = prev_uim.setDirty
+    local orig_input_dialog = package.loaded["ui/widget/inputdialog"]
+
+    local screen_w, screen_h, scale = 600, 800, 1
+    local scheduled = {}
+    local dirty_calls = {}
+    local events_fired = {}
+    local pdf_calls = {}
+    local removed_indices = {}
+    local last_note_dlg = nil
+
+    if prev_event then
+        prev_event.new = function(_, name, data) return { name = name, data = data } end
+    end
+    package.loaded["device"] = {
+        screen = {
+            getWidth = function() return screen_w end,
+            getHeight = function() return screen_h end,
+            scaleBySize = function(_, v) return math.floor(v * scale + 0.5) end,
+        },
+    }
+    package.loaded["ui/geometry"] = { new = function(_, o) return o end }
+    package.loaded["ui/widget/container/centercontainer"] = { new = function(_, o) o._kind = "center"; return o end }
+    package.loaded["ui/widget/container/topcontainer"] = { new = function(_, o) o._kind = "top"; return o end }
+    package.loaded["ui/widget/verticalgroup"] = { new = function(_, o) o._kind = "vgroup"; return o end }
+    package.loaded["ui/widget/container/verticalgroup"] = {
+        new = function() error("wrong require path: ui/widget/container/verticalgroup") end,
+    }
+    package.loaded["ui/widget/verticalspan"] = { new = function(_, o) o._kind = "vspan"; return o end }
+    prev_uim.scheduleIn = function(_, _delay, fn) table.insert(scheduled, fn) end
+    prev_uim.setDirty = function(_, target, mode) table.insert(dirty_calls, { target = target, mode = mode }) end
+
+    -- Attach extend + init onto cached InputDialog table (actions.lua already captured it)
+    orig_input_dialog.init = function(self)
+        self.screen_width = screen_w
+        self.screen_height = screen_h
+        self.keyboard_visible = true
+        self._input_widget = { getKeyboardDimen = function() return { h = 300 } end }
+        self.dialog_frame = { getSize = function() return { w = self.width, h = 240 } end }
+        self[1] = { _kind = "original_center" }
+    end
+    orig_input_dialog.extend = function(base, sub)
+        sub = sub or {}
+        sub.__index = sub
+        setmetatable(sub, { __index = base })
+        sub.new = function(cls, opts)
+            local obj = setmetatable({}, cls)
+            local text = opts.input or ""
+            for k, v in pairs(opts) do obj[k] = v end
+            obj.keyboard_shown = false
+            obj.getInputText = function() return text end
+            obj.addTextToInput = function(_, s) text = text .. s end
+            obj.onShowKeyboard = function(self) self.keyboard_shown = true end
+            if obj.init then obj:init() end
+            last_note_dlg = obj
+            return obj
+        end
+        return sub
+    end
+
+    local anno = {
+        page = "p1",
+        text = "selected phrase",
+        drawer = "lighten",
+        note = nil,
+    }
+    local fake_ui = {
+        dialog = { id = "reader" },
+        annotation = { annotations = { [3] = anno } },
+        bookmark = {
+            getBookmarkPageString = function(_, p) return p == "p1" and "42" or "?" end,
+            removeItemByIndex = function(_, idx) table.insert(removed_indices, idx) end,
+        },
+        handleEvent = function(_, ev) table.insert(events_fired, ev) end,
+    }
+    local native_edit_calls = 0
+    local ReaderHighlightProto = {
+        editNote = function(_, idx, is_new, txt)
+            native_edit_calls = native_edit_calls + 1
+            return idx, is_new, txt
+        end,
+    }
+    ReaderHighlightProto.__index = ReaderHighlightProto
+    local fake_hl = setmetatable({
+        ui = fake_ui,
+        dialog = fake_ui.dialog,
+        view = { highlight = { note_mark = true } },
+        selected_text = { pos0 = 1, pos1 = 2 },
+        writePdfAnnotation = function(_, kind, item, content)
+            table.insert(pdf_calls, { kind = kind, item = item, content = content })
+        end,
+        addNote = function(hl_self, text)
+            hl_self:editNote(3, true, text)
+        end,
+    }, ReaderHighlightProto)
+
+    local note_plugin = newPlugin()
+    note_plugin.restoreSelection = function() return fake_hl end
+
+    -- Run addNoteForSelection -> real highlight:addNote() -> intercepted instance editNote -> showCompactNoteDialog
+    local ok = note_plugin:addNoteForSelection({}, nil)
+    T.check(ok == true and #scheduled == 1, "addNoteForSelection schedules highlight:addNote()")
+    scheduled[1]()
+    T.check(rawget(fake_hl, "editNote") == nil and native_edit_calls == 0,
+        "instance editNote override is restored immediately on first invocation")
+
+    T.check(last_note_dlg ~= nil, "compact Edit note dialog opened")
+    T.check(last_note_dlg.title == "Edit note" and last_note_dlg.description == "Page 42",
+        "Edit note dialog sets localized title and compact page description")
+    T.check(last_note_dlg.width == math.floor(600 * 0.88),
+        "Edit note dialog width is 88% of screen width")
+    T.check(last_note_dlg.text_height == 150,
+        "Edit note dialog text_height is 150dp on 800dp screen")
+    T.check(last_note_dlg.use_available_height == false,
+        "Edit note dialog disables use_available_height")
+    T.check(last_note_dlg.keyboard_shown == true,
+        "Edit note dialog opens the virtual keyboard")
+    T.check(last_note_dlg[1] and last_note_dlg[1]._kind == "top" and last_note_dlg[1].dimen.h == 500,
+        "Edit note dialog wraps content in TopContainer above virtual keyboard")
+    T.check(last_note_dlg[1][1] and last_note_dlg[1][1][1] and last_note_dlg[1][1][1].width == 18,
+        "Edit note dialog uses compact top margin")
+
+    -- Re-init simulates keyboard toggle: must keep TopContainer alignment
+    last_note_dlg:init()
+    T.check(last_note_dlg[1]._kind == "top",
+        "Edit note dialog stays top-aligned after init/reinit")
+
+    -- Paste appends highlighted text
+    local btn_row = last_note_dlg.buttons[1]
+    T.check(btn_row[2].enabled == true, "Paste button enabled when annotation has text")
+    btn_row[2].callback()
+    T.check(last_note_dlg:getInputText() == "selected phrase",
+        "Paste appends highlighted annotation text")
+
+    -- Save persists note, updates PDF annotation, fires AnnotationsModified, refreshes note_mark
+    btn_row[3].callback()
+    T.check(anno.note == "selected phrase", "Save persists note onto annotation")
+    T.check(#pdf_calls == 1 and pdf_calls[1].kind == "content" and pdf_calls[1].content == "selected phrase",
+        "Save writes PDF annotation content")
+    T.check(#events_fired == 1 and events_fired[1].name == "AnnotationsModified"
+        and events_fired[1].data.nb_highlights_added == -1
+        and events_fired[1].data.nb_notes_added == 1,
+        "Save emits AnnotationsModified switching highlight -> note")
+    T.check(#dirty_calls == 1 and dirty_calls[1].mode == "ui",
+        "Save refreshes note marker when enabled")
+
+    -- Cancel removes the newly saved highlight when is_new_note = true
+    anno.note = nil
+    note_plugin:showCompactNoteDialog(fake_hl, 3, true)
+    last_note_dlg.buttons[1][1].callback()
+    T.check(#removed_indices == 1 and removed_indices[1] == 3,
+        "Cancel removes newly created highlight when is_new_note is true")
+
+    -- Cancel preserves existing highlight when editing existing note (is_new_note = false)
+    removed_indices = {}
+    anno.note = "keep me"
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, "extra")
+    T.check(last_note_dlg.input == "keep me\n\nextra",
+        "showCompactNoteDialog appends new_note text to existing note")
+    last_note_dlg.buttons[1][1].callback()
+    T.check(#removed_indices == 0,
+        "Cancel does NOT remove highlight when editing existing note")
+
+    -- Async prompt flow: editNote is invoked later, still restores cleanly
+    local pending_prompt_cb
+    fake_hl.addNote = function(hl_self, text)
+        pending_prompt_cb = function() hl_self:editNote(3, true, text) end
+    end
+    scheduled = {}
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(type(rawget(fake_hl, "editNote")) == "function",
+        "override stays active while waiting for async highlight prompt")
+    pending_prompt_cb()
+    T.check(rawget(fake_hl, "editNote") == nil and last_note_dlg ~= nil,
+        "async prompt triggers compact dialog and restores editNote")
+
+    -- Error inside addNote() still restores editNote
+    fake_hl.addNote = function() error("boom") end
+    scheduled = {}
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(rawget(fake_hl, "editNote") == nil,
+        "editNote override is restored if addNote() errors")
+
+    -- Short landscape screen clamps text_height to 22% of screen height
+    screen_w, screen_h = 800, 500
+    anno.note = nil
+    note_plugin:showCompactNoteDialog(fake_hl, 3, true)
+    T.check(last_note_dlg.text_height == 110,
+        "Edit note text_height clamps to 22% on shorter screens")
+
+    -- Blank Save clears existing note and switches note -> highlight
+    anno.note = "existing"
+    events_fired = {}
+    pdf_calls = {}
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false)
+    last_note_dlg.getInputText = function() return "" end
+    last_note_dlg.buttons[1][3].callback()
+    T.check(anno.note == nil and #pdf_calls == 1 and pdf_calls[1].content == ""
+        and #events_fired == 1 and events_fired[1].data.nb_notes_added == -1
+        and events_fired[1].data.nb_highlights_added == 1,
+        "blank Save clears note and emits note -> highlight event")
+
+    -- Fallback to native highlight:addNote when editNote/bookmark/annotation APIs are absent
+    local fallback_called = 0
+    scheduled = {}
+    note_plugin.restoreSelection = function()
+        return {
+            selected_text = { pos0 = 1, pos1 = 2 },
+            addNote = function() fallback_called = fallback_called + 1 end,
+        }
+    end
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(fallback_called == 1, "addNoteForSelection falls back to highlight:addNote when APIs unavailable")
+
+    -- Restore globals/modules
+    orig_input_dialog.init = nil
+    orig_input_dialog.extend = nil
+    if prev_event then
+        prev_event.new = prev_event_new
+    end
+    package.loaded["device"] = prev_device
+    package.loaded["ui/geometry"] = prev_geom
+    package.loaded["ui/widget/container/centercontainer"] = prev_cc
+    package.loaded["ui/widget/container/topcontainer"] = prev_tc
+    package.loaded["ui/widget/verticalgroup"] = prev_vg
+    package.loaded["ui/widget/container/verticalgroup"] = prev_bad_vg
+    package.loaded["ui/widget/verticalspan"] = prev_vs
+    prev_uim.scheduleIn = prev_uim_schedule
+    prev_uim.setDirty = prev_uim_dirty
 end
 
 T.finish("test_edit_word")

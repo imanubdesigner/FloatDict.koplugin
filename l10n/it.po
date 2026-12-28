@@ -763,8 +763,17 @@ msgstr "Solo Ripasso parole"
 msgid "Edit"
 msgstr "Modifica"
 
+msgid "Edit note"
+msgstr "Modifica nota"
+
 msgid "Edit word"
 msgstr "Modifica parola"
+
+msgid "Page %1"
+msgstr "Pagina %1"
+
+msgid "Paste"
+msgstr "Incolla"
 
 msgid "Enter word to look up"
 msgstr "Inserisci la parola da cercare"

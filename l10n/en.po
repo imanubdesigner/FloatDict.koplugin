@@ -763,8 +763,17 @@ msgstr "Word Review only"
 msgid "Edit"
 msgstr "Edit"
 
+msgid "Edit note"
+msgstr "Edit note"
+
 msgid "Edit word"
 msgstr "Edit word"
+
+msgid "Page %1"
+msgstr "Page %1"
+
+msgid "Paste"
+msgstr "Paste"
 
 msgid "Enter word to look up"
 msgstr "Enter word to look up"

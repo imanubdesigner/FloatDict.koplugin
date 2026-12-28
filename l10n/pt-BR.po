@@ -763,8 +763,17 @@ msgstr "Apenas Revisão de Palavras"
 msgid "Edit"
 msgstr "Editar"
 
+msgid "Edit note"
+msgstr "Editar nota"
+
 msgid "Edit word"
 msgstr "Editar palavra"
+
+msgid "Page %1"
+msgstr "Página %1"
+
+msgid "Paste"
+msgstr "Colar"
 
 msgid "Enter word to look up"
 msgstr "Digite a palavra para pesquisar"
