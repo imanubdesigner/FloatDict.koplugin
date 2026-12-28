@@ -8,20 +8,20 @@ const editors = [
   {
     num: "01",
     label: "Dictionary Bar",
-    caption: "Live SVG strip, display modes, icon sets, and direct row controls.",
+    caption: "Live SVG strip, Pin Close right, hold ↑ / ↓ reorder, and direct row controls.",
     variant: "charcoal" as const,
     src: `${base}assets/screenshots/bar.png`,
-    alt: "FloatDict Dictionary bar buttons editor showing Duotone icons, active controls, and dimmed hidden rows on KOReader.",
+    alt: "FloatDict Dictionary bar buttons editor showing Duotone icons, pinned Close button on the right, 8 active rows, Other plugins, and Pin Close right on KOReader.",
     href: `${base}docs/settings/#buttons--icons`,
   },
   {
     num: "02",
     label: "Popup Appearance",
-    caption: "Fixed-height modal with live preview, 4-way positioning, Fixed card height, and numeric steppers.",
+    caption: "Fixed-height modal with live preview, 4-way positioning, Fixed card height, Card transition animations, and steppers.",
     variant: "sage" as const,
     featured: true,
     src: `${base}assets/screenshots/look.png`,
-    alt: "FloatDict Customize appearance editor showing Kobo Compact style preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, and numeric steppers on KOReader.",
+    alt: "FloatDict Customize appearance editor showing Kobo Compact style preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, Card transition animations, and numeric steppers on KOReader.",
     href: `${base}docs/settings/#appearance`,
   },
   {
@@ -39,7 +39,7 @@ const editors = [
 <section class="editors-showcase" aria-labelledby="editors-title">
   <div class="container">
     <header class="editors-header">
-      <h2 id="editors-title">Visual editors, built for e-ink</h2>
+      <h2 id="editors-title">Visual editors, <span class="heading-accent">built for e-ink</span></h2>
       <p class="editors-lead">
         Configure buttons, popup appearance, and highlight styles directly on your reader with live previews.
       </p>
@@ -87,18 +87,20 @@ const editors = [
   }
 
   .editors-header h2 {
-    font-size: clamp(1.75rem, 2vw + 0.85rem, 2.5rem);
+    font-size: clamp(1.75rem, 2.1vw + 0.85rem, 2.65rem);
     font-weight: var(--weight-medium);
-    line-height: 1.1;
-    letter-spacing: var(--tracking-title);
+    line-height: 1.09;
+    letter-spacing: var(--tracking-display);
     color: var(--color-ink);
+    text-wrap: balance;
   }
 
   .editors-lead {
     margin-top: var(--space-sm);
     font-size: var(--text-md);
-    line-height: 1.55;
+    line-height: 1.56;
     color: var(--color-ink-2);
+    text-wrap: pretty;
   }
 
   .editors-grid {

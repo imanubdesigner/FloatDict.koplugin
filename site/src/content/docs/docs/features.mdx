@@ -22,12 +22,12 @@ Popup position has four modes: **Near word (hug the selection)**, **Screen edge 
 
 Card height scales from **20% to 100%** of the screen via inline steppers or a numeric wheel (step 5%, hold 10%). Short entries shrink to fit by default; turn on **Fixed card height** to always keep the card at the configured maximum height. At **85% or taller**, FloatDict adds a top-right **Close** button (with a customizable icon) and reserves clearance for the top status bar so you are never trapped on devices without a Back key.
 
-The **Customize appearance** editor groups style, 4-way position, side-by-side **Minimal mode** and **Fixed card height** toggles, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
+The **Customize appearance** editor groups style, 4-way position, side-by-side **Minimal mode** and **Fixed card height** toggles, **Card transition animations**, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
 
 <DocShot
-  title="Customize appearance editor with 4-way position and Fixed card height"
+  title="Customize appearance editor with 4-way position, Fixed card height, and Card transition animations"
   src="/FloatDict.koplugin/assets/screenshots/look.png"
-  alt="FloatDict Customize appearance editor showing live wireframe preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, inline steppers, and disabled Kindle bar rows on KOReader."
+  alt="FloatDict Customize appearance editor showing Kobo Compact preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, Card transition animations, inline steppers, and disabled Kindle bar rows on KOReader."
   width={1236}
   height={1648}
   variant="sage"
@@ -82,15 +82,16 @@ The **Buttons & Icons** screen opens a unified visual editor for the dictionary 
 - **Button display:** segmented control for **Icons**, **Text**, or **Mixed** globally.
 - **Icon set:** segmented control for **Line** (Editorial Line), **Duotone** (Bold Duotone), or **Custom** folder (including hidden dotfiles paths) through KOReader's path chooser.
 - **Live SVG preview strip:** renders the active bar horizontally in solid black with overflow arrows; tap any slot to inspect it.
-- **Direct row controls:** toggle **Shown** with the checkbox on the left, reorder active rows with inline **↑ / ↓** arrows on the right (disabled arrows remain visible in mid-gray), and see hidden rows dimmed across icon, label, and chevron.
+- **Direct row controls:** toggle **Shown** with the checkbox on the left, reorder active rows with inline **↑ / ↓** arrows on the right (hold **↑** or **↓** to jump straight to the top or bottom; disabled arrows remain visible in mid-gray), and see hidden rows dimmed across icon, label, and chevron.
+- **Pin Close right:** footer checkbox (on by default) that locks **Close popup** flush right behind a separator in the preview strip and card bar, excluding it from `1..N` numbering and reorder arrows.
 - **Mini-inspector:** tap the icon or label area of any row to open **Use icon** (switches automatically to **Mixed** when needed), **Icon…** with multi-token filename search and page jump, **Text label…**, **Reset icon**, and **Move to position…**.
 
 FloatDict ships **50 English monochrome 40×40 SVG icons** (25 **Editorial Line** and 25 **Bold Duotone**, including **Close**, **Got It**, and **Forgot**). Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
 
 <DocShot
-  title="Dictionary bar buttons visual editor"
+  title="Dictionary bar buttons visual editor with Pin Close right"
   src="/FloatDict.koplugin/assets/screenshots/bar.png"
-  alt="FloatDict Dictionary bar buttons visual editor showing Duotone icons, live preview strip, direct checkboxes, and dimmed hidden rows on KOReader."
+  alt="FloatDict Dictionary bar buttons visual editor showing Duotone icons, pinned Close button on the right of the preview strip, 8 active rows, Other plugins, and Pin Close right on KOReader."
   width={1236}
   height={1648}
   variant="charcoal"
@@ -99,6 +100,7 @@ FloatDict ships **50 English monochrome 40×40 SVG icons** (25 **Editorial Line*
 ## Selection & Small menu
 
 - **Small menu:** compact text-only bar with up to five actions (including **Add Note**, **Close popup**, and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). It turns off automatically when card height is **60% or taller**.
+- **Compact Edit note dialog:** when adding or editing a note via FloatDict, a compact **Edit note** dialog uses **Smart Near-Word** positioning above the virtual keyboard so the selected word stays readable on screen.
 - **Smart Highlight:** treats selections of two or more words as an instant highlight with no popup, leaving single words (including hyphenated words like `well-known`) unaffected. Off by default.
 
 ## Highlights and appearance
@@ -142,7 +144,7 @@ When `xray.koplugin` is active for the current book, FloatDict queries it in-pro
 
 ## FastDict
 
-FastDict answers exact-word StarDict lookups in-process using LuaJIT and FFI. Fuzzy searches, special queries, unsupported dictionaries, and cold indexes over 4 MiB fall back to `sdcv` automatically. See [FastDict](../fastdict/).
+FastDict answers exact-word StarDict lookups in-process using LuaJIT and FFI. On an exact miss, a built-in pure-Lua morphological stemmer checks inflected forms and enclitics in-process across **IT, ES, PT, FR, DE, and EN** with no fuzzy search or `sdcv` spawn. Fuzzy searches, special queries, unsupported dictionaries, and cold indexes over 4 MiB fall back to `sdcv` automatically. See [FastDict](../fastdict/).
 
 ## Word Review
 

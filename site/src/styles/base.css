@@ -11,6 +11,12 @@ html {
   scrollbar-color: var(--color-muted) var(--color-paper);
   scroll-padding-top: var(--space-3xl);
   background-color: var(--color-paper);
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
@@ -20,9 +26,13 @@ body {
   font-family: var(--font-body);
   font-size: var(--text-md);
   font-weight: var(--weight-regular);
-  line-height: 1.55;
+  line-height: 1.56;
   font-size-adjust: from-font;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   caret-color: var(--color-accent);
 }
@@ -43,13 +53,19 @@ a {
   text-underline-offset: 0.18em;
 }
 
-h1, h2, h3 {
+h1, h2, h3, h4 {
   margin: 0;
   font-family: var(--font-display);
+  font-kerning: normal;
+  font-optical-sizing: auto;
   font-synthesis: none;
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
+}
+
+strong, b {
+  font-weight: var(--weight-semibold);
 }
 
 p {
