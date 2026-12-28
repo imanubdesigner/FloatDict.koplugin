@@ -377,6 +377,8 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		return self:showLookupHistory(dict_self)
 	elseif action_id == C.ACTION_OPEN_VOCAB then
 		return self:openVocabBuilder()
+	elseif action_id == C.ACTION_SETTINGS then
+		return self:onFloatDictOpenMenu()
 	elseif action_id == C.ACTION_CLOSE_POPUP then
 		return self:popCard()
 	elseif action_id == C.ACTION_SEARCH_BOOK then
@@ -1301,6 +1303,10 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			-- needs the original selected_text/hold_pos to create the
 			-- annotation.
 			return self:highlightSelection(dict_self, dict_close_callback)
+		elseif action_id == C.SMALL_MENU_ACTION_ADD_NOTE then
+			-- Do not clear the selection before adding a note. ReaderHighlight
+			-- needs the original selected_text/hold_pos to create the annotation.
+			return self:addNoteForSelection(dict_self, dict_close_callback)
 		elseif action_id == C.ACTION_WIKIPEDIA then
 			return self:lookupWikipedia(dict_self, search_text, dict_close_callback)
 		elseif action_id == C.ACTION_VOCABULARY then
@@ -1317,6 +1323,8 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			return self:showLookupHistory(dict_self, restore_context)
 		elseif action_id == C.ACTION_OPEN_VOCAB then
 			return self:openVocabBuilder()
+		elseif action_id == C.ACTION_SETTINGS then
+			return self:onFloatDictOpenMenu()
 		elseif action_id == C.ACTION_TRANSLATE then
 			-- Keep the selection/highlight state around, same reasoning as
 			-- ACTION_VOCABULARY: translating doesn't consume the selection,

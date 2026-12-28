@@ -160,7 +160,7 @@ T.check(plugin:getActionIconSpec("ext:srs_got_it").icon_file:find("Got It (Duoto
     "ext:srs_got_it resolves Bold Duotone Got It (Duotone).svg")
 plugin:setIconSet(C.ICON_SET_LINE)
 
--- Verify bundled icon count in floatingdictionary-images/ (50 SVGs + logo.svg)
+-- Verify bundled icon count in floatingdictionary-images/ (52 SVGs + logo.svg)
 local count = 0
 local p = io.popen('ls -1 "' .. T.plugin .. '/floatingdictionary-images"/*.svg')
 if p then
@@ -171,7 +171,7 @@ if p then
     end
     p:close()
 end
-T.check(count == 50, "floatingdictionary-images has 50 bundled button icon SVGs (got " .. count .. ")")
+T.check(count == 52, "floatingdictionary-images has 52 bundled button icon SVGs (got " .. count .. ")")
 
 -- 3b. Unknown external buttons fall back naturally to initial letters, and
 -- "Use icon" stays tappable (opens the icon picker directly)
@@ -1003,6 +1003,29 @@ do
     settings[C.SETTING_ACTION_CUSTOM_ICONS] = saved_icons
     settings[C.SETTING_ICON_SET] = saved_set
     plugin.plugin_icon_cache = {}
+end
+
+-- Add Note and Settings actions are registered in C.ACTIONS (hidden by default)
+-- and Add Note is not duplicated in Small Menu candidates.
+do
+    local note_action = C.ACTION_BY_ID[C.SMALL_MENU_ACTION_ADD_NOTE]
+    local settings_action = C.ACTION_BY_ID[C.ACTION_SETTINGS]
+    T.check(note_action ~= nil and note_action.default_hidden == true,
+        "Add Note is registered in C.ACTIONS with default_hidden=true")
+    T.check(settings_action ~= nil and settings_action.default_hidden == true,
+        "Settings is registered in C.ACTIONS with default_hidden=true")
+    T.check(plugin:isActionVisible(C.SMALL_MENU_ACTION_ADD_NOTE) == false,
+        "Add Note is hidden by default in dictionary bar")
+    T.check(plugin:isActionVisible(C.ACTION_SETTINGS) == false,
+        "Settings is hidden by default in dictionary bar")
+
+    local sm_note_count = 0
+    for _, item in ipairs(plugin:genSmallMenuButtonsMenu()) do
+        if item and item.text and item.text:find("Add Note", 1, true) then
+            sm_note_count = sm_note_count + 1
+        end
+    end
+    T.check(sm_note_count <= 1, "Add Note is not duplicated in small menu candidates")
 end
 
 T.finish("test_default_icons")

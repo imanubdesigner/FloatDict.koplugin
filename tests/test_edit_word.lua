@@ -190,4 +190,29 @@ plugin.ui.vocabbuilder = {}
 plugin:runAction(C.ACTION_OPEN_VOCAB, fake_dict, "x", noop)
 T.check(events == 1, "Vocab action fires ShowVocabBuilder when available")
 
+-- 8. Add Note and Settings actions: hidden by default, wired in runAction and runSmallMenuAction
+do
+    local note_sp = C.ACTION_BY_ID[C.SMALL_MENU_ACTION_ADD_NOTE]
+    local settings_sp = C.ACTION_BY_ID[C.ACTION_SETTINGS]
+    T.check(note_sp and note_sp.default_hidden == true, "Add Note is hidden by default")
+    T.check(settings_sp and settings_sp.default_hidden == true, "Settings is hidden by default")
+    T.check(newPlugin():isActionVisible(C.SMALL_MENU_ACTION_ADD_NOTE) == false, "Add Note not visible by default")
+    T.check(newPlugin():isActionVisible(C.ACTION_SETTINGS) == false, "Settings not visible by default")
+
+    local note_calls, menu_calls = 0, 0
+    plugin.addNoteForSelection = function() note_calls = note_calls + 1; return true end
+    plugin.onFloatDictOpenMenu = function() menu_calls = menu_calls + 1; return true end
+    close_all_calls = 0
+    action_menu_closed = 0
+
+    plugin:runAction(C.SMALL_MENU_ACTION_ADD_NOTE, fake_dict, "x", noop)
+    T.check(note_calls == 1 and close_all_calls == 1, "runAction(Add Note) closes cards and calls addNoteForSelection")
+
+    plugin:runAction(C.ACTION_SETTINGS, fake_dict, "x", noop)
+    T.check(menu_calls == 1 and close_all_calls == 2, "runAction(Settings) closes cards and calls onFloatDictOpenMenu")
+
+    plugin:runSmallMenuAction(C.ACTION_SETTINGS, fake_dict, "x", "x", noop)
+    T.check(menu_calls == 2 and action_menu_closed == 1, "runSmallMenuAction(Settings) closes small menu and calls onFloatDictOpenMenu")
+end
+
 T.finish("test_edit_word")

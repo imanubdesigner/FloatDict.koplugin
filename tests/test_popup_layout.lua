@@ -419,6 +419,35 @@ do
     -- Tapping the promoted close button invokes ACTION_CLOSE_POPUP's original action callback.
     p_close_wrap._close_button:onTapSelectButton()
     T.check(close_called == 1, "tapping pinned close_popup calls original action callback")
+
+    -- Single-row Kobo Compact with icon Close button does not stack an extra
+    -- header_gap on top of Close's inward 44dp left touch padding.
+    local p_close_single = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        html_body = "<p>Definition.</p>",
+        header_word = "Word",
+        header_font_face = { size = 38 },
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        card_height_ratio = 0.4,
+        actions = {
+            { id = C.SMALL_MENU_ACTION_ADD_NOTE, spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_SETTINGS, spec = { icon = "appbar.settings" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+        },
+        anchor_top = true,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local hdr_single = p_close_single:makeHeaderWithButtons(900, false)
+    T.check(hdr_single:getSize().w == 900, "single-row header with close_popup fills exact content_width (900)")
+    T.check(p_close_single._close_button.align == "right" and p_close_single._close_button.padding_right == 0,
+        "single-row close_popup stays flush right with padding_right = 0")
+    -- With 24*SCALE icon inside >=44*SCALE touch box, inward left pad >=20*SCALE
+    -- covers button_compact_gap + Size.padding.button, so no extra HorizontalSpan
+    -- is inserted between buttons_group (#hdr_single == 4: left, spacer, buttons, close).
+    T.check(#hdr_single == 4 and containsWidget(hdr_single[4], p_close_single._close_button),
+        "single-row header omits redundant header_gap before Close icon button")
 end
 
 -- 5. 100% max card height: symmetric margins, full-screen Kindle, automatic

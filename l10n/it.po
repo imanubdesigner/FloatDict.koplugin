@@ -1185,3 +1185,6 @@ msgstr "Prima dei dizionari"
 
 msgid "After dictionaries"
 msgstr "Dopo i dizionari"
+
+msgid "Settings"
+msgstr "Impostazioni"

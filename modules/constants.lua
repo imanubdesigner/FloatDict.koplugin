@@ -237,11 +237,14 @@ Constants.ACTION_SEARCH_DICT = "search_dict"
 Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
 Constants.ACTION_OPEN_VOCAB = "open_vocab"
 Constants.ACTION_CLOSE_POPUP = "close_popup"
+Constants.ACTION_SETTINGS = "settings"
 Constants.ACTION_NAV_PREV = "nav_prev"
 Constants.ACTION_NAV_NEXT = "nav_next"
 Constants.ACTION_WORD_PREV = "word_prev"
 Constants.ACTION_WORD_NEXT = "word_next"
 Constants.ACTION_EXTERNAL = "external_plugins"
+
+Constants.SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
 
 -- Order here is also the default order buttons are drawn in the footer
 -- (the user can reorder and hide them from the gear-icon settings popup).
@@ -256,6 +259,8 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
 	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
 	{ id = Constants.ACTION_OPEN_VOCAB, label = _("Vocabulary Builder"), short_label = _("Vocab"), default_hidden = true },
+	{ id = Constants.SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note"), default_hidden = true },
+	{ id = Constants.ACTION_SETTINGS, label = _("Settings"), short_label = _("Settings"), default_hidden = true },
 	{ id = Constants.ACTION_CLOSE_POPUP, label = _("Close popup"), short_label = _("Close"), default_hidden = true },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
 	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
@@ -268,7 +273,6 @@ for _, action in ipairs(Constants.ACTIONS) do
 	Constants.ACTION_BY_ID[action.id] = action
 end
 
-Constants.SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
 Constants.SMALL_MENU_ACTIONS = {
 	{ id = Constants.SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note") },
 }
@@ -305,6 +309,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_LOOKUP_HISTORY] = "History",
 	[Constants.ACTION_OPEN_VOCAB] = "Vocabulary",
 	[Constants.ACTION_CLOSE_POPUP] = "Close",
+	[Constants.ACTION_SETTINGS] = "Settings",
 	[Constants.ACTION_NAV_PREV] = "Arrow Left",
 	[Constants.ACTION_NAV_NEXT] = "Arrow Right",
 	[Constants.ACTION_WORD_PREV] = "Arrow Up",

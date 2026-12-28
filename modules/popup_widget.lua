@@ -1123,7 +1123,16 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 	local button_count = #button_widgets
 	local gap_count = math.max(0, button_count - 1)
 	local needs_gap = button_count > 0 and header_gap or 0
-	local close_slot_w = close_btn and (close_w + header_gap) or 0
+	-- Icon-based Close buttons reserve a 44dp touch box aligned flush right
+	-- (padding_right = 0), so their inward empty left padding already
+	-- separates them from the last action button. Only add residual gap so
+	-- the space beside Close matches normal button spacing without overlap.
+	local close_is_icon = close_btn and (close_btn.icon_file or close_btn.icon)
+	local close_left_pad = close_is_icon and math.max(0, close_w - compact_icon_size) or 0
+	local close_slot_gap = close_btn
+		and (close_is_icon and math.max(0, button_gap + Size.padding.button - close_left_pad) or header_gap)
+		or 0
+	local close_slot_w = close_btn and (close_w + close_slot_gap) or 0
 	local row1_avail_w = math.max(1, content_width - close_slot_w)
 
 	local word_face = self.header_font_face or self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
@@ -1240,7 +1249,9 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 		local left_sz = left_group:getSize()
 		local left_w = (left_sz and left_sz.w or 0)
 		local left_h = (left_sz and left_sz.h or 0)
-		local right_gap = (buttons_group and close_btn) and header_gap or 0
+		local right_gap = (buttons_group and close_btn)
+			and (close_is_icon and math.max(0, single_row_gap + Size.padding.button - close_left_pad) or header_gap)
+			or 0
 		local right_w = buttons_w + right_gap + close_w
 		local spacer_w = math.max(0, content_width - left_w - right_w)
 		local row_h = math.max(left_h, buttons_h, close_h)
