@@ -746,4 +746,213 @@ do
     pin_ed:onClose()
 end
 
+-- 7. Grouped hidden headings in ButtonBarEditor: compact height, alphabetical
+--    plugin order, "(plugins off)" on heading, exact Y hit-testing after
+--    multiple headings, non-interactive headings, and anti-orphan pagination.
+do
+    local saved_ext_fn = plugin.getExternalActions
+    local saved_ext_by_id = plugin._ext_actions_by_id
+    local saved_ext_enabled = plugin:isShowExternalButtonsEnabled()
+    local saved_order = {}
+    for i, id in ipairs(plugin:getActionOrderSetting()) do saved_order[i] = id end
+    local saved_vis = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do saved_vis[a.id] = plugin:isActionVisible(a.id) end
+    local saved_inspector = plugin.openButtonInspector
+    local inspector_calls = {}
+    plugin.openButtonInspector = function(_, id) inspector_calls[#inspector_calls + 1] = id end
+
+    local multi_ext = {
+        { id = "ext:xray_lookup", label = "X-Ray", short_label = "X-Ray", kind = "external_button", source_plugin = "X-Ray" },
+        { id = "ext:wordreference", label = "WordReference", short_label = "WR", kind = "external_button", source_plugin = "WordReference" },
+        { id = "ext:aidictionary_3", label = "AI Dictionary", short_label = "AI Dict", kind = "external_button", source_plugin = "AI Dictionary" },
+        { id = "ext:aidictionary_1", label = "AI Explain", short_label = "AI Explain", kind = "external_button", source_plugin = "AI Dictionary" },
+        { id = "ext:assistant_dictionary", label = "Dictionary (AI)", short_label = "Dict (AI)", kind = "external_button", source_plugin = "AI Assistant" },
+        { id = "ext:forgot", label = "Forgot", short_label = "Forgot", kind = "external_button", source_plugin = "Vocabulary Builder" },
+    }
+    local multi_by_id = {}
+    for _i, a in ipairs(multi_ext) do multi_by_id[a.id] = a end
+    plugin._ext_actions = multi_ext
+    plugin._ext_actions_by_id = multi_by_id
+    plugin.getExternalActions = function(self)
+        self._ext_actions = multi_ext
+        self._ext_actions_by_id = multi_by_id
+        return multi_ext
+    end
+
+    -- Active: Highlight + AI Dictionary (same action/plugin name -> "(Plugin)") + Dictionary (AI)
+    plugin:setShowExternalButtonsEnabled(true)
+    plugin:setActionOrderSetting({
+        C.ACTION_HIGHLIGHT,
+        "ext:aidictionary_3",
+        "ext:assistant_dictionary",
+        C.ACTION_WIKIPEDIA,
+        "ext:xray_lookup",
+        "ext:forgot",
+        "ext:wordreference",
+        "ext:aidictionary_1",
+    })
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        plugin:setActionVisible(a.id, a.id == C.ACTION_HIGHLIGHT or a.id == "ext:aidictionary_3" or a.id == "ext:assistant_dictionary")
+    end
+
+    local ed = plugin:showButtonBarEditor(nil)
+    ed.per_page = 30 -- fit active + all hidden FloatDict & plugin headings on one page
+    ed.buttons_page = 1
+    ed:rebuild()
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+
+    local saw_aidict_plugin, saw_asst_label = false, false
+    local heading_ys = {}
+    local row_ys = {}
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "2. AI Dictionary (Plugin)" then saw_aidict_plugin = true end
+        if t.text == "3. Dictionary (AI) (AI Assistant)" then saw_asst_label = true end
+        if t.text == "Hidden · FloatDict"
+            or t.text == "AI Dictionary"
+            or t.text == "Vocabulary Builder"
+            or t.text == "WordReference"
+            or t.text == "X-Ray" then
+            heading_ys[t.text] = t.y
+        end
+        if t.text == "AI Explain" or t.text == "Forgot" or t.text == "WordReference" then
+            -- disambiguate WordReference row vs heading by lowest y
+            if not row_ys[t.text] or t.y > row_ys[t.text] then
+                row_ys[t.text] = t.y
+            end
+        end
+    end
+    T.check(saw_aidict_plugin and saw_asst_label,
+        "active external rows use Action (Plugin) and AI Dictionary (Plugin) when names match")
+    T.check(heading_ys["Hidden · FloatDict"] ~= nil
+        and heading_ys["AI Dictionary"] ~= nil
+        and heading_ys["Vocabulary Builder"] ~= nil
+        and heading_ys["WordReference"] ~= nil
+        and heading_ys["X-Ray"] ~= nil,
+        "hidden section renders FloatDict and alphabetical plugin group headings")
+    T.check(heading_ys["Hidden · FloatDict"] < heading_ys["AI Dictionary"]
+        and heading_ys["AI Dictionary"] < heading_ys["Vocabulary Builder"]
+        and heading_ys["Vocabulary Builder"] < heading_ys["WordReference"]
+        and heading_ys["WordReference"] < heading_ys["X-Ray"],
+        "hidden group headings are ordered FloatDict then alphabetical plugin names")
+
+    -- Derive list_top from first active row checkbox hit-box; verify exact hit-testing
+    -- after compact headings (row 1..3 + heading + hidden core rows + heading + AI Explain)
+    local list_top
+    for _i, hb in ipairs(ed._hit_boxes) do
+        if hb.x == ed.pad and hb.w < 100 and hb.h == ed.row_h then
+            if not list_top or hb.y < list_top then list_top = hb.y end
+        end
+    end
+    local ai_explain_hb
+    for _i, hb in ipairs(ed._hit_boxes) do
+        local ly = row_ys["AI Explain"] and (row_ys["AI Explain"] - ed.oy) or nil
+        if hb.x > ed.pad and hb.h == ed.row_h and ly and ly >= hb.y and ly < hb.y + hb.h then
+            ai_explain_hb = hb
+            break
+        end
+    end
+    local forgot_hb
+    for _i, hb in ipairs(ed._hit_boxes) do
+        local ly = row_ys["Forgot"] and (row_ys["Forgot"] - ed.oy) or nil
+        if hb.x > ed.pad and hb.h == ed.row_h and ly and ly >= hb.y and ly < hb.y + hb.h then
+            forgot_hb = hb
+            break
+        end
+    end
+    T.check(ai_explain_hb ~= nil and forgot_hb ~= nil,
+        "found exact hit-boxes aligned to painted Y after multiple compact headings")
+    T.check(forgot_hb.y - (ai_explain_hb.y + ed.row_h) == ed.heading_h,
+        "compact heading_h separates AI Explain and Forgot hit-boxes with zero Y drift")
+
+    -- Now verify exact hit-testing on the REAL card geometry (per_page = 8)
+    -- by jumping straight to ext:forgot via followAction, after multiple headings.
+    ed.per_page = 8
+    ed:followAction("ext:forgot")
+    ed:rebuild()
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+    local real_row_ys = {}
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "AI Explain" or t.text == "Forgot" then
+            real_row_ys[t.text] = t.y
+        end
+    end
+    local real_explain_hb, real_forgot_hb
+    for _i, hb in ipairs(ed._hit_boxes) do
+        local ly_e = real_row_ys["AI Explain"] and (real_row_ys["AI Explain"] - ed.oy) or nil
+        local ly_f = real_row_ys["Forgot"] and (real_row_ys["Forgot"] - ed.oy) or nil
+        if hb.x > ed.pad and hb.h == ed.row_h then
+            if ly_e and ly_e >= hb.y and ly_e < hb.y + hb.h then real_explain_hb = hb end
+            if ly_f and ly_f >= hb.y and ly_f < hb.y + hb.h then real_forgot_hb = hb end
+        end
+    end
+    T.check(real_explain_hb ~= nil and real_forgot_hb ~= nil
+        and real_forgot_hb.y - (real_explain_hb.y + ed.row_h) == ed.heading_h,
+        "real-page hit-boxes align to painted Y with exact heading_h gap")
+
+    inspector_calls = {}
+    local heading_tap_y = real_explain_hb.y + ed.row_h + math.floor(ed.heading_h / 2)
+    tapBoxAt(ed, ed.pad + 60, heading_tap_y)
+    T.check(#inspector_calls == 0, "tapping compact plugin heading row is a no-op")
+
+    tapBoxAt(ed, real_forgot_hb.x + 20, real_forgot_hb.y + math.floor(ed.row_h / 2))
+    T.check(inspector_calls[1] == "ext:forgot",
+        "tapping row label after multiple compact headings opens inspector for exact action ext:forgot")
+    tapBoxAt(ed, ed.pad + 12, real_forgot_hb.y + math.floor(ed.row_h / 2))
+    T.check(plugin:isActionVisible("ext:forgot") == true,
+        "tapping checkbox after multiple compact headings toggles exact action ext:forgot")
+
+    -- When Other plugins is OFF, "(plugins off)" moves onto external group headings
+    plugin:setShowExternalButtonsEnabled(false)
+    plugin:setActionVisible("ext:forgot", false)
+    ed:rebuild()
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+    local saw_heading_off, saw_row_off = false, false
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "AI Dictionary (plugins off)" then saw_heading_off = true end
+        if type(t.text) == "string" and t.text:find("^AI Explain %(plugins off%)") then saw_row_off = true end
+    end
+    T.check(saw_heading_off and not saw_row_off,
+        "when Other plugins is OFF, (plugins off) appears on group heading rather than each row")
+
+    -- Anti-orphan pagination: small page height never leaves a heading alone at page bottom
+    ed.per_page = 3
+    ed.buttons_page = 1
+    ed:rebuild()
+    for p_idx = 1, 6 do
+        ed:setPage(p_idx)
+        if ed.buttons_page ~= p_idx then break end
+        fake_bb.texts = {}
+        ed:paintTo(fake_bb, 0, 0)
+        local max_y, max_is_heading = -1, false
+        for _i, t in ipairs(fake_bb.texts) do
+            local ly = t.y and (t.y - ed.oy) or nil
+            if ly and ly >= list_top and ly < list_top + ed.per_page * ed.row_h then
+                local is_h = (t.text == "Hidden · FloatDict"
+                    or t.text == "AI Assistant (plugins off)"
+                    or t.text == "AI Dictionary (plugins off)"
+                    or t.text == "Vocabulary Builder (plugins off)"
+                    or t.text == "WordReference (plugins off)"
+                    or t.text == "X-Ray (plugins off)")
+                if ly > max_y then
+                    max_y = ly
+                    max_is_heading = is_h
+                end
+            end
+        end
+        T.check(not max_is_heading, "page " .. p_idx .. " never leaves an orphaned heading at bottom")
+    end
+
+    -- Restore
+    ed:onClose()
+    plugin.openButtonInspector = saved_inspector
+    plugin.getExternalActions = saved_ext_fn
+    plugin._ext_actions_by_id = saved_ext_by_id
+    plugin:setShowExternalButtonsEnabled(saved_ext_enabled)
+    plugin:setActionOrderSetting(saved_order)
+    for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
+end
+
 T.finish("test_button_bar_editor")

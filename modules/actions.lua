@@ -328,34 +328,26 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	end
 
 	-- External buttons registered by other dictionary plugins (ids of the
-	-- form "ext:<key>"). Reuses the exact same discoverExternalButtons
-	-- source "Other plugins" already uses -- no second detection path.
+	-- form "ext:<key>"). Always executable when explicitly enabled in the
+	-- small menu, regardless of SETTING_SHOW_EXTERNAL_BUTTONS on the main bar.
+	-- Delegates to runExternalButtonCallback so the plugin reads live
+	-- popup/selection context before cards close and highlight cleanup tracks
+	-- the opened plugin window via UIManager._window_stack.
 	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+		self:getExternalActions()
 		local action = self:getActionById(action_id)
 		if not action or not action.ext_key then
 			self:closeActionMenu(true)
 			return true
 		end
 		local ext_specs = self:discoverExternalButtons(
-			dict_self, word, results and results[1], 1, results, boxes, nil)
-		local matched = false
+			dict_self, word, results and results[1], 1, results, boxes, nil, true)
 		for _, candidate in ipairs(ext_specs) do
 			if self:getExternalButtonKey(candidate) == action.ext_key then
-				if self:isAssistantButtonId(candidate.id) then
-					self:armAssistantHighlightCleanup(dict_self)
-				end
-				self:closeAllCards(false, true)
-				local ok, err = pcall(candidate.callback)
-				if not ok then
-					logger.warn("FloatingDictionary: external small-menu button failed:", err)
-				end
-				matched = true
-				break
+				return self:runExternalButtonCallback(dict_self, candidate, false, true)
 			end
 		end
-		if not matched then
-			self:closeActionMenu(true)
-		end
+		self:closeActionMenu(true)
 		return true
 	end
 

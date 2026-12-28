@@ -316,10 +316,10 @@ local saw_save_src, saw_forgot_src, saw_wr_nodup = false, false, false
 for _, entry in ipairs(in_bar_rows) do
     if entry.txt:find("Save with meaning %(Vocabulary Builder%)", 1, false) then saw_save_src = true end
     if entry.txt:find("Forgot %(Vocabulary Builder%)", 1, false) then saw_forgot_src = true end
-    if entry.txt:find("WordReference$", 1, false) then saw_wr_nodup = true end
+    if entry.txt:find("WordReference %(Plugin%)$", 1, false) then saw_wr_nodup = true end
 end
 T.check(saw_save_src and saw_forgot_src, "In bar external buttons display source plugin name")
-T.check(saw_wr_nodup, "WordReference does not duplicate identical source plugin name")
+T.check(saw_wr_nodup, "WordReference uses (Plugin) suffix instead of duplicating identical name")
 
 -- Hidden external button also shows source plugin name
 plugin:setActionVisible("ext:save_with_meaning", false)

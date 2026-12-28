@@ -117,6 +117,7 @@ end
 -- and never fires again on ordinary page turns or while reading, which is
 -- exactly the behavior requested for the review popup.
 function FloatingDictionary:onReaderReady()
+	self._ext_actions = nil
 	if self.word_review_shown_for_this_book then
 		return
 	end

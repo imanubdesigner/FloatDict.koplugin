@@ -1,4 +1,3 @@
-local Event = require("ui/event")
 local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -28,14 +27,179 @@ local C = requireLocal("modules/constants")
 -- discoverExternalButtons(), written by the addToDictButtons patch.
 local modern_plugin_buttons_shared = {}
 
-local KNOWN_EXTERNAL_PLUGIN_NAMES = {
-	vocabbuilder = "Vocabulary Builder",
-	ankiconnect = "Anki",
-	anki = "Anki",
-	wordreference = "WordReference",
-	assistant = "AI Assistant",
-	xray = "X-Ray",
+-- Declarative adapter registry for buttons harvested from other plugins.
+-- Priority order matters: "xray" precedes AI/assistant adapters so buttons
+-- like assistant_term_xray receive the X-Ray icon while still resolving their
+-- source plugin from the originating .koplugin directory when available.
+local EXTERNAL_ADAPTERS = {
+	{
+		id = "xray",
+		plugin_name = "X-Ray",
+		icon_basename = "X-Ray",
+		short_label = "X-Ray",
+		footer_label = "X-Ray",
+		tokens = { "xray", "x_ray", "x-ray" },
+	},
+	{
+		id = "koassistant",
+		plugin_name = "KOAssistant",
+		icon_basename = "AI",
+		short_label = "AI",
+		footer_label = "AI",
+		keep_highlight_on_open = true,
+		tokens = { "koassistant" },
+	},
+	{
+		id = "aiassistant",
+		plugin_name = "AI Assistant",
+		icon_basename = "AI",
+		short_label = "AI",
+		footer_label = "AI",
+		keep_highlight_on_open = true,
+		tokens = { "aiassistant", "ai_assistant", "ai-assistant" },
+	},
+	{
+		id = "dictionaryai",
+		plugin_name = "AI Dictionary",
+		icon_basename = "AI",
+		short_label = "AI Dict",
+		footer_label = "AI-D",
+		keep_highlight_on_open = true,
+		highlight_dialog_prefixes = { "aidictionary_" },
+		tokens = { "aidictionary", "dictionaryai", "dictionary_ai", "dictionary-ai", "ai_dict", "ai_dictionary" },
+	},
+	{
+		id = "assistant",
+		plugin_name = "AI Assistant",
+		icon_basename = "AI",
+		short_label = "AI",
+		footer_label = "AI",
+		keep_highlight_on_open = true,
+		tokens = { "assistant" },
+	},
+	{
+		id = "ai_generic",
+		icon_basename = "AI",
+		short_label = "AI",
+		footer_label = "AI",
+		keep_highlight_on_open = true,
+		match_patterns = {
+			"^ai$",
+			"^ai[%s_%-%p]",
+			"[%s_%-%p]ai$",
+			"[%s_%-%p]ai[%s_%-%p]",
+			"openai",
+			"chatgpt",
+			"claude",
+			"gemini",
+			"ollama",
+			"deepseek",
+			"%(ai%)",
+			"^llm$",
+			"^llm[%s_%-%p]",
+			"[%s_%-%p]llm$",
+			"[%s_%-%p]llm[%s_%-%p]",
+		},
+	},
+	{
+		id = "anki",
+		plugin_name = "Anki",
+		icon_basename = "Anki",
+		short_label = "Anki",
+		footer_label = "Anki",
+		tokens = { "anki", "ankiconnect" },
+	},
+	{
+		id = "wordreference",
+		plugin_name = "WordReference",
+		icon_basename = "Translator",
+		short_label = "WR",
+		footer_label = "WR",
+		tokens = { "wordreference" },
+	},
+	{
+		id = "translator",
+		icon_basename = "Translator",
+		tokens = { "translator" },
+	},
+	{
+		id = "vocab_save",
+		plugin_name = "Vocabulary Builder",
+		icon_basename = "Bookmark",
+		tokens = { "save_with_meaning", "save with meaning" },
+	},
+	{
+		id = "vocab_forgot",
+		plugin_name = "Vocabulary Builder",
+		icon_basename = "Forgot",
+		tokens = { "forgot" },
+	},
+	{
+		id = "vocab_got_it",
+		plugin_name = "Vocabulary Builder",
+		icon_basename = "Got It",
+		tokens = { "got_it", "got it" },
+	},
+	{
+		id = "vocab",
+		plugin_name = "Vocabulary Builder",
+		tokens = { "vocab" },
+	},
 }
+
+local function adapterMatchesValue(adapter, value)
+	if type(value) ~= "string" or value == "" then
+		return false
+	end
+	if adapter.tokens then
+		for _, tok in ipairs(adapter.tokens) do
+			if value:find(tok, 1, true) then
+				return true
+			end
+		end
+	end
+	if adapter.match_patterns then
+		for _, pat in ipairs(adapter.match_patterns) do
+			if value:find(pat) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function matchAdapter(value)
+	if type(value) ~= "string" or value == "" then
+		return nil
+	end
+	local lower = value:lower()
+	for _, adapter in ipairs(EXTERNAL_ADAPTERS) do
+		if adapterMatchesValue(adapter, lower) then
+			return adapter
+		end
+	end
+	return nil
+end
+
+local function resolvePluginDir(spec)
+	if type(spec) ~= "table" then
+		return nil
+	end
+	if type(spec._plugin_dir) == "string" and spec._plugin_dir ~= "" then
+		return spec._plugin_dir
+	end
+	if type(spec.callback) == "function" then
+		local ok, info = pcall(debug.getinfo, spec.callback, "S")
+		local src = ok and info and info.source or nil
+		if type(src) == "string" then
+			local dir_name = src:match("([^/\\]+)%.koplugin[/\\]")
+			if dir_name and dir_name:lower() ~= "floatdict" then
+				return dir_name
+			end
+		end
+	end
+	return nil
+end
 
 local function prettifyPluginId(raw)
 	if type(raw) ~= "string" then
@@ -45,8 +209,9 @@ local function prettifyPluginId(raw)
 	if key == "" then
 		return nil
 	end
-	if KNOWN_EXTERNAL_PLUGIN_NAMES[key] then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES[key]
+	local adapter = matchAdapter(key)
+	if adapter and adapter.plugin_name then
+		return adapter.plugin_name
 	end
 	local cleaned = key:gsub("[_%-%./]+", " "):gsub("%s+", " ")
 	local titled = cleaned:gsub("(%a)([%w']*)", function(first, rest)
@@ -55,39 +220,165 @@ local function prettifyPluginId(raw)
 	return titled ~= "" and titled or nil
 end
 
-local function resolveExternalPluginName(spec, key)
+local function resolveIconAdapter(key, label, plugin_dir)
+	local combined = (tostring(key or "") .. " " .. tostring(label or "")):lower()
+	local adapter = matchAdapter(combined)
+	if adapter and adapter.icon_basename then
+		return adapter
+	end
+	local dir_adapter = matchAdapter(plugin_dir)
+	if dir_adapter and dir_adapter.icon_basename then
+		return dir_adapter
+	end
+	return adapter or dir_adapter
+end
+
+local function resolveExternalPluginName(spec, key, plugin_dir)
 	if type(spec) == "table" and type(spec.source_plugin) == "string" and spec.source_plugin ~= "" then
 		return spec.source_plugin
 	end
-	if type(spec) == "table" and type(spec.callback) == "function" then
-		local ok, info = pcall(debug.getinfo, spec.callback, "S")
-		local src = ok and info and info.source or nil
-		if type(src) == "string" then
-			local dir_name = src:match("([^/\\]+)%.koplugin[/\\]")
-			if dir_name and dir_name:lower() ~= "floatdict" then
-				return prettifyPluginId(dir_name)
-			end
-		end
+	plugin_dir = plugin_dir or resolvePluginDir(spec)
+	if plugin_dir then
+		return prettifyPluginId(plugin_dir)
 	end
-	local lower_key = type(key) == "string" and key:lower() or ""
-	if lower_key:find("vocab", 1, true)
-		or lower_key:find("save_with_meaning", 1, true)
-		or lower_key:find("forgot", 1, true)
-		or lower_key:find("got_it", 1, true) then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES.vocabbuilder
-	elseif lower_key:find("assistant", 1, true) then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES.assistant
-	elseif lower_key:find("xray", 1, true) then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES.xray
-	elseif lower_key:find("anki", 1, true) then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES.anki
-	elseif lower_key:find("wordreference", 1, true) then
-		return KNOWN_EXTERNAL_PLUGIN_NAMES.wordreference
+	local adapter = matchAdapter(key)
+	if adapter and adapter.plugin_name then
+		return adapter.plugin_name
 	end
 	return nil
 end
 
+local function resolveExternalLabels(adapter, key, label)
+	if not adapter then
+		return label, nil
+	end
+	if adapter.icon_basename == "AI" then
+		local combined = (tostring(key or "") .. " " .. tostring(label or "")):lower()
+		local is_assistant = (adapter.id == "assistant" or adapter.id == "aiassistant")
+		local is_dict_ai = (adapter.id == "dictionaryai")
+		if is_assistant then
+			if combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+				return "Wiki (AI)", "Ast-W"
+			elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+				return "Dict (AI)", "Ast-D"
+			elseif combined:find("translate", 1, true) then
+				return "Trans (AI)", "Ast-T"
+			elseif combined:find("explain", 1, true) then
+				return "Explain (AI)", "Ast-E"
+			elseif combined:find("simplify", 1, true) then
+				return "Simplify (AI)", "Ast-S"
+			end
+			return "AI", "Ast"
+		elseif is_dict_ai then
+			if combined:find("explain", 1, true) then
+				return "AI Explain", "AID-E"
+			elseif combined:find("simplify", 1, true) then
+				return "AI Simplify", "AID-S"
+			elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+				return "AI Dict", "AID-D"
+			elseif combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+				return "AI Wiki", "AID-W"
+			elseif combined:find("translate", 1, true) then
+				return "AI Trans", "AID-T"
+			end
+			return "AI Dict", "AID"
+		end
+		if combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+			return "AI Wiki", "AI-W"
+		elseif combined:find("explain", 1, true) then
+			return "AI Explain", "AI-E"
+		elseif combined:find("simplify", 1, true) then
+			return "AI Simplify", "AI-S"
+		elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+			return "AI Dict", "AI-D"
+		elseif combined:find("translate", 1, true) then
+			return "AI Trans", "AI-T"
+		end
+	end
+	return adapter.short_label or label, adapter.footer_label
+end
+
+local function isHighlightDialogCandidate(idx, fn_button, seen_plugin_dirs)
+	if type(idx) ~= "string" or type(fn_button) ~= "function" then
+		return false, nil
+	end
+	local lower_idx = idx:lower()
+	for _, adapter in ipairs(EXTERNAL_ADAPTERS) do
+		if adapter.highlight_dialog_prefixes then
+			for _, prefix in ipairs(adapter.highlight_dialog_prefixes) do
+				if lower_idx:sub(1, #prefix) == prefix then
+					return true, resolvePluginDir({ callback = fn_button })
+				end
+			end
+		end
+	end
+	local plugin_dir = resolvePluginDir({ callback = fn_button })
+	if plugin_dir and not (seen_plugin_dirs and seen_plugin_dirs[plugin_dir:lower()]) then
+		local dir_adapter = matchAdapter(plugin_dir)
+		if dir_adapter and dir_adapter.highlight_dialog_prefixes then
+			return true, plugin_dir
+		end
+	end
+	return false, nil
+end
+
+local function computeDictButtonsFingerprint(self)
+	local native_specs = self.ui and self.ui.dictionary and self.ui.dictionary._dict_buttons
+	local hl_buttons = self.ui and self.ui.highlight and self.ui.highlight._highlight_buttons
+	local parts = {}
+	if type(native_specs) == "table" then
+		for id in pairs(native_specs) do
+			parts[#parts + 1] = "n:" .. tostring(id)
+		end
+	end
+	for id in pairs(modern_plugin_buttons_shared) do
+		parts[#parts + 1] = "s:" .. tostring(id)
+	end
+	if type(hl_buttons) == "table" then
+		for idx, fn_button in pairs(hl_buttons) do
+			if isHighlightDialogCandidate(idx, fn_button) then
+				parts[#parts + 1] = "h:" .. tostring(idx)
+			end
+		end
+	end
+	if #parts == 0 then
+		return ""
+	end
+	table.sort(parts)
+	return table.concat(parts, "\0")
+end
+
 local M = {}
+
+M.EXTERNAL_ADAPTERS = EXTERNAL_ADAPTERS
+
+function M.resolveAdapter(key, label, plugin_dir)
+	return resolveIconAdapter(key, label, plugin_dir)
+end
+
+function M.getIconBasename(action_id, label, action)
+	if type(action_id) ~= "string" or action_id:sub(1, 4) ~= "ext:" then
+		return nil
+	end
+	local plugin_dir = action and action._plugin_dir or nil
+	local adapter = resolveIconAdapter(action_id:sub(5), label, plugin_dir)
+	return adapter and adapter.icon_basename or nil
+end
+
+function M.shouldKeepHighlightOnOpen(spec)
+	if type(spec) ~= "table" then
+		return false
+	end
+	if spec.keep_highlight_on_open then
+		return true
+	end
+	local key = spec.id or (spec.text and ("text:" .. tostring(spec.text))) or ""
+	local adapter = resolveIconAdapter(key, spec.menu_text or spec.text, resolvePluginDir(spec))
+	local dir_adapter = matchAdapter(resolvePluginDir(spec))
+	return (adapter and adapter.keep_highlight_on_open == true)
+		or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
+		or false
+end
 
 function M.recordModernButton(spec)
 	if spec and spec.id then
@@ -104,7 +395,8 @@ function M.attach(FloatingDictionary)
 -- settings menus clear the cache when they open so newly installed plugins
 -- are picked up.
 function FloatingDictionary:getExternalActions()
-	if self._ext_actions then
+	local fp = computeDictButtonsFingerprint(self)
+	if self._ext_actions and self._ext_actions_fp == fp then
 		return self._ext_actions
 	end
 
@@ -117,13 +409,21 @@ function FloatingDictionary:getExternalActions()
 			local key = self:getExternalButtonKey(spec)
 			if key and not by_id["ext:" .. key] then
 				local label = tostring(spec.menu_text or spec.text or key)
+				local plugin_dir = resolvePluginDir(spec)
+				local adapter = resolveIconAdapter(key, label, plugin_dir)
+				local short_label, footer_label = resolveExternalLabels(adapter, key, label)
 				local action = {
 					id = "ext:" .. key,
 					label = label,
-					short_label = label,
+					short_label = short_label,
+					footer_label = footer_label,
 					kind = "external_button",
 					ext_key = key,
-					source_plugin = resolveExternalPluginName(spec, key),
+					_plugin_dir = plugin_dir,
+					source_plugin = resolveExternalPluginName(spec, key, plugin_dir),
+					keep_highlight_on_open = spec.keep_highlight_on_open == true
+						or (adapter and adapter.keep_highlight_on_open == true)
+						or false,
 				}
 				by_id[action.id] = action
 				table.insert(list, action)
@@ -135,6 +435,10 @@ function FloatingDictionary:getExternalActions()
 	-- Don't cache an empty result: plugins may still be registering.
 	if #list > 0 then
 		self._ext_actions = list
+		self._ext_actions_fp = fp
+	else
+		self._ext_actions = nil
+		self._ext_actions_fp = nil
 	end
 	return list
 end
@@ -242,51 +546,20 @@ function FloatingDictionary:setExternalButtonVisible(key, visible)
 	G_reader_settings:saveSetting("floatingdictionary_external_buttons_visibility", saved)
 end
 
--- Assistant needs the selected text to build the book context, so the
--- selection/highlight can't be cleared when its button is tapped. Instead,
--- clear it when Assistant's answer window (assistant_viewer) is closed.
--- The class is wrapped once; the owner and dict_self are refreshed on every
--- arm so a reloaded plugin instance always takes over.
-function FloatingDictionary:armAssistantHighlightCleanup(dict_self)
-	local ok, Viewer = pcall(require, "assistant_viewer")
-	if not ok or type(Viewer) ~= "table" or type(Viewer.onCloseWidget) ~= "function" then
-		return
-	end
-
-	self.assistant_cleanup_pending = true
-	self.assistant_cleanup_dict_self = dict_self
-	Viewer._floatingdictionary_owner = self
-
-	if Viewer._floatingdictionary_close_patched then
-		return
-	end
-	Viewer._floatingdictionary_close_patched = true
-
-	local original_onCloseWidget = Viewer.onCloseWidget
-	Viewer.onCloseWidget = function(viewer, ...)
-		local result = original_onCloseWidget(viewer, ...)
-		local owner = Viewer._floatingdictionary_owner
-		if owner and owner.assistant_cleanup_pending then
-			owner.assistant_cleanup_pending = false
-			local pending_dict_self = owner.assistant_cleanup_dict_self
-			owner.assistant_cleanup_dict_self = nil
-			owner.selection_snapshot = nil
-			pcall(function()
-				owner:clearOriginalHighlight(pending_dict_self)
-				owner:clearSelection()
-			end)
+-- Runs a button from another plugin, tapped (or held) in the dictionary card
+-- or small menu. Executes the plugin's callback while the dictionary popup
+-- and highlight are still live (so plugins like AI Assistant or Anki can
+-- inspect the definition/sentence selection), then closes FloatDict's own
+-- cards and clears the original highlight once any window opened by the
+-- plugin closes (tracked generically on UIManager._window_stack).
+function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_hold, skip_anim)
+	if not candidate or candidate.disabled then
+		if type(self.closeActionMenu) == "function" then
+			self:closeActionMenu(true)
 		end
-		return result
+		return true
 	end
-end
-
--- Runs a button from another plugin, tapped (or held) in the dictionary card.
--- Executes the plugin's callback while the dictionary popup and highlight are
--- still live (so plugins like Anki can inspect the definition/selection), then
--- closes FloatDict's own cards and clears the original highlight once any
--- window opened by the plugin closes.
-function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_hold)
-	local cb = (is_hold and candidate and candidate.hold_callback) or (candidate and candidate.callback)
+	local cb = (is_hold and candidate.hold_callback) or candidate.callback
 	if type(cb) ~= "function" then
 		return true
 	end
@@ -300,11 +573,6 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 		end
 	end
 
-	local is_assistant = self:isAssistantButtonId(candidate.id)
-	if is_assistant then
-		self:armAssistantHighlightCleanup(dict_self)
-	end
-
 	local ok, err = pcall(cb)
 	if not ok then
 		logger.warn("FloatingDictionary: external dict button failed:", err)
@@ -312,18 +580,20 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 
 	-- Small menu and dictionary cards vanish after the callback has read any
 	-- live popup/selection state, without touching newly opened plugin windows.
-	self:closeAllCards(false)
+	self:closeAllCards(false, skip_anim)
 
-	if not is_assistant then
-		self:armExternalHighlightCleanup(dict_self, before)
-	end
+	self:armExternalHighlightCleanup(dict_self, before, {
+		keep_highlight_on_open = M.shouldKeepHighlightOnOpen(candidate),
+	})
 	return true
 end
 
 -- Clears the selection/highlight of the original word once the window the
 -- external plugin opened is closed. If no new window shows up (the plugin
 -- did something without one), clears it after a short wait instead.
-function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
+function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, opts)
+	opts = opts or {}
+	local max_attempts = opts.keep_highlight_on_open and 20 or 8
 	local owner = self
 	local function finish()
 		owner.selection_snapshot = nil
@@ -361,8 +631,8 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 					pending = pending - 1
 					if pending == 0 then
 						-- Re-check shortly in case a temporary loading popup
-						-- (e.g. WordReference's Trapper message) was just
-						-- replaced by the plugin's actual result window.
+						-- (e.g. WordReference or Assistant's Trapper message)
+						-- was just replaced by the plugin's actual window.
 						UIManager:scheduleIn(0.2, function()
 							local replacement_found = false
 							for _, entry in ipairs(UIManager._window_stack or {}) do
@@ -373,6 +643,7 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 								end
 							end
 							if replacement_found then
+								attempts = 0
 								poll()
 							else
 								finish()
@@ -385,7 +656,7 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 			return
 		end
 
-		if attempts < 8 then
+		if attempts < max_attempts then
 			UIManager:scheduleIn(0.25, poll)
 		else
 			finish()
@@ -444,11 +715,17 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		getButtonById = function() return dummy_button end,
 	}
 
+	local active_hl = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+	local sel = (active_hl and active_hl.selected_text)
+		or (self.selection_snapshot and self.selection_snapshot.selected_text)
+	local pos0 = sel and sel.pos0 or nil
+	local pos1 = sel and sel.pos1 or nil
+
 	local plugin_owner = self
 	local fake_popup = setmetatable({
 		ui = self.ui,
 		dialog = dict_self and dict_self.dialog,
-		highlight = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight),
+		highlight = active_hl,
 
 		word = word,
 		lookupword = result.word or word,
@@ -460,6 +737,8 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		results = results,
 		word_boxes = boxes,
 		selected_link = link,
+		pos0 = pos0,
+		pos1 = pos1,
 		is_wiki = false,
 		is_wiki_fullpage = false,
 
@@ -499,6 +778,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 
 	local discovered = {}
 	local seen_ids = {}
+	local seen_plugin_dirs = {}
 
 	-- 1. Harvest buttons registered via the modern addToDictButtons API
 	-- (e.g. X-Ray on newer KOReader versions). Iterated in a stable
@@ -551,20 +831,27 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 			end
 
 			local enabled = spec.enabled ~= false
-			if not include_hidden and type(spec.enable_func) == "function" then
+			if (not include_hidden or word ~= nil) and type(spec.enable_func) == "function" then
 				local ok_en, res = pcall(spec.enable_func, fake_popup)
 				if ok_en then
 					enabled = res and true or false
 				end
 			end
 
+			local plugin_dir = resolvePluginDir(spec)
+			local adapter = resolveIconAdapter(spec.id, spec.menu_text or btn_text, plugin_dir)
+			local dir_adapter = matchAdapter(plugin_dir)
 			table.insert(discovered, {
 				id = spec.id,
 				menu_text = spec.menu_text,
 				text = btn_text,
 				icon = spec.icon,
 				disabled = not enabled,
-				source_plugin = resolveExternalPluginName(spec, spec.id),
+				_plugin_dir = plugin_dir,
+				source_plugin = resolveExternalPluginName(spec, spec.id, plugin_dir),
+				keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
+					or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
+					or false,
 				callback = function()
 					return spec.callback(fake_popup)
 				end,
@@ -575,6 +862,9 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 			if spec.id then
 				seen_ids[spec.id] = true
 			end
+			if plugin_dir then
+				seen_plugin_dirs[plugin_dir:lower()] = true
+			end
 		end
 	end
 
@@ -583,34 +873,116 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 	local button_rows = {}
 
 	local ok, err = pcall(function()
+		local Event = require("ui/event")
 		self.ui:handleEvent(Event:new("DictButtonsReady", fake_popup, button_rows))
 	end)
 
 	if not ok then
 		logger.warn("FloatingDictionary: DictButtonsReady discovery failed:", err)
-		return discovered
+	else
+		for _, row in ipairs(button_rows) do
+			if type(row) == "table" then
+				for _, spec in ipairs(row) do
+					-- Skip the vocabulary button: we already surface it as a
+					-- first-class, icon-capable action above. Also skip any id
+					-- already harvested via addToDictButtons above, in case a
+					-- plugin registers through both APIs at once.
+					if type(spec) == "table"
+						and spec.id ~= C.ACTION_VOCABULARY
+						and type(spec.callback) == "function"
+						and not (spec.id and seen_ids[spec.id]) then
+						local copy = {}
+						for k, v in pairs(spec) do
+							copy[k] = v
+						end
+						local ext_key = self:getExternalButtonKey(spec)
+						local plugin_dir = resolvePluginDir(spec)
+						local adapter = resolveIconAdapter(ext_key, spec.menu_text or spec.text, plugin_dir)
+						local dir_adapter = matchAdapter(plugin_dir)
+						copy._plugin_dir = plugin_dir
+						copy.source_plugin = resolveExternalPluginName(spec, ext_key, plugin_dir)
+						copy.keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
+							or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
+							or false
+						table.insert(discovered, copy)
+						if spec.id then
+							seen_ids[spec.id] = true
+						end
+						if plugin_dir then
+							seen_plugin_dirs[plugin_dir:lower()] = true
+						end
+					end
+				end
+			end
+		end
 	end
 
-	for _, row in ipairs(button_rows) do
-		if type(row) == "table" then
-			for _, spec in ipairs(row) do
-				-- Skip the vocabulary button: we already surface it as a
-				-- first-class, icon-capable action above. Also skip any id
-				-- already harvested via addToDictButtons above, in case a
-				-- plugin registers through both APIs at once.
-				if type(spec) == "table"
-					and spec.id ~= C.ACTION_VOCABULARY
-					and type(spec.callback) == "function"
-					and not (spec.id and seen_ids[spec.id]) then
-					local copy = {}
-					for k, v in pairs(spec) do
-						copy[k] = v
-					end
-					copy.source_plugin = resolveExternalPluginName(spec, self:getExternalButtonKey(spec))
-					table.insert(discovered, copy)
-					if spec.id then
-						seen_ids[spec.id] = true
-					end
+	-- 3. Harvest highlight-dialog-only AI dictionary plugins (e.g.
+	-- AI_Dictionary.koplugin / "benedict", which registers aidictionary_1..3
+	-- solely via ReaderHighlight:addToHighlightDialog and never touches
+	-- addToDictButtons or DictButtonsReady). Restricted by EXTERNAL_ADAPTERS
+	-- highlight_dialog_prefixes so KOReader built-ins and plugins already
+	-- harvested above are never duplicated.
+	local hl_buttons = active_hl and active_hl._highlight_buttons
+	if type(hl_buttons) == "table" then
+		local hl_ids = {}
+		for idx, fn_button in pairs(hl_buttons) do
+			local matched = isHighlightDialogCandidate(idx, fn_button, seen_plugin_dirs)
+			if matched and not seen_ids[idx] then
+				hl_ids[#hl_ids + 1] = idx
+			end
+		end
+		table.sort(hl_ids)
+
+		local hl_arg = active_hl
+		if not (hl_arg and hl_arg.selected_text) then
+			hl_arg = { ui = self.ui, selected_text = { text = word or "" } }
+		end
+
+		for _, idx in ipairs(hl_ids) do
+			local fn_button = hl_buttons[idx]
+			local ok_spec, spec = pcall(fn_button, hl_arg)
+			if ok_spec and type(spec) == "table" and type(spec.callback) == "function" then
+				local should_show = true
+				if not include_hidden and type(spec.show_in_highlight_dialog_func) == "function" then
+					local ok_show, res = pcall(spec.show_in_highlight_dialog_func)
+					should_show = ok_show and res
+				end
+				if should_show then
+					local btn_text = spec.text or idx
+					local enabled = spec.enabled ~= false
+					local plugin_dir = resolvePluginDir(spec) or resolvePluginDir({ callback = fn_button })
+					local adapter = resolveIconAdapter(idx, btn_text, plugin_dir)
+					local dir_adapter = matchAdapter(plugin_dir)
+					local orig_cb = spec.callback
+					local orig_hold = spec.hold_callback
+					table.insert(discovered, {
+						id = idx,
+						menu_text = btn_text,
+						text = btn_text,
+						icon = spec.icon,
+						disabled = not enabled,
+						_plugin_dir = plugin_dir,
+						source_plugin = resolveExternalPluginName(spec, idx, plugin_dir),
+						keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
+							or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
+							or false,
+						callback = function()
+							if active_hl and not active_hl.selected_text
+								and type(plugin_owner.restoreSelection) == "function" then
+								plugin_owner:restoreSelection(dict_self)
+							end
+							return orig_cb()
+						end,
+						hold_callback = type(orig_hold) == "function" and function()
+							if active_hl and not active_hl.selected_text
+								and type(plugin_owner.restoreSelection) == "function" then
+								plugin_owner:restoreSelection(dict_self)
+							end
+							return orig_hold()
+						end or nil,
+					})
+					seen_ids[idx] = true
 				end
 			end
 		end

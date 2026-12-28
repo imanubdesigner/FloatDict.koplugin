@@ -1203,3 +1203,6 @@ msgstr "Ajustes"
 
 msgid "Pin Close right"
 msgstr "Cerrar a la derecha"
+
+msgid "%1 (Plugin)"
+msgstr "%1 (Plugin)"

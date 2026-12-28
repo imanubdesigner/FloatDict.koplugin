@@ -29,6 +29,7 @@ local L10n = requireLocal("l10n")
 local _ = L10n.gettext
 local C = requireLocal("modules/constants")
 local U = requireLocal("modules/utils")
+local ExternalPlugins = requireLocal("modules/external_plugins")
 local ButtonWidgets = requireLocal("modules/button_widgets")
 local PreviewButton = ButtonWidgets.PreviewButton
 local OverlayWidgets = requireLocal("modules/overlay_widgets")
@@ -244,7 +245,7 @@ end
 -- and stays in sync with ACTIONS even if it changes between versions: any
 -- id missing from the saved order is appended, and any id no longer in
 -- ACTIONS (e.g. a removed action) is dropped.
-function FloatingDictionary:getActionOrderSetting()
+function FloatingDictionary:getActionOrderSetting(include_dormant)
 	local saved = G_reader_settings:readSetting(C.SETTING_ACTIONS_ORDER)
 	if type(saved) ~= "table" then
 		saved = {}
@@ -262,9 +263,13 @@ function FloatingDictionary:getActionOrderSetting()
 	local order = {}
 	local ext_insert_pos
 	for _, action_id in ipairs(saved) do
+		local is_dormant_ext = include_dormant
+			and type(action_id) == "string"
+			and action_id:sub(1, 4) == "ext:"
+			and not ext_by_id[action_id]
 		if action_id == C.ACTION_EXTERNAL then
 			ext_insert_pos = ext_insert_pos or (#order + 1)
-		elseif (C.ACTION_BY_ID[action_id] or ext_by_id[action_id]) and not seen[action_id] then
+		elseif (C.ACTION_BY_ID[action_id] or ext_by_id[action_id] or is_dormant_ext) and not seen[action_id] then
 			seen[action_id] = true
 			table.insert(order, action_id)
 		end
@@ -316,10 +321,11 @@ function FloatingDictionary:getOrderedActions()
 	return ordered
 end
 
--- Swaps action_id with its neighbor in the given direction (-1 = up/earlier,
--- 1 = down/later) and persists the new order. No-op at either end of the list.
+-- Swaps action_id with its nearest active neighbor in the given direction
+-- (-1 = up/earlier, 1 = down/later) while preserving dormant ext:* slots in
+-- the persisted order. No-op at either end of the list.
 function FloatingDictionary:moveAction(action_id, direction)
-	local order = self:getActionOrderSetting()
+	local order = self:getActionOrderSetting(true)
 
 	local current_pos
 	for pos, id in ipairs(order) do
@@ -333,6 +339,9 @@ function FloatingDictionary:moveAction(action_id, direction)
 	end
 
 	local target_pos = current_pos + direction
+	while target_pos >= 1 and target_pos <= #order and not self:getActionById(order[target_pos]) do
+		target_pos = target_pos + direction
+	end
 	if target_pos < 1 or target_pos > #order then
 		return
 	end
@@ -395,51 +404,83 @@ function FloatingDictionary:isSmallMenuButtonEnabled(action_id)
 	return false
 end
 
+-- Raw saved small-menu order preserving dormant ext:* IDs so temporarily
+-- missing/uninstalled plugins keep their slot when other buttons change.
+local function readRawSmallMenuIds(self)
+	local saved = G_reader_settings:readSetting(C.SETTING_SMALL_MENU_BUTTONS)
+	local raw = {}
+	local seen = {}
+	if type(saved) == "table" then
+		for _, id in ipairs(saved) do
+			local is_dormant_ext = type(id) == "string" and id:sub(1, 4) == "ext:" and not self:getActionById(id)
+			if (self:getActionById(id) or is_dormant_ext) and not seen[id] then
+				seen[id] = true
+				table.insert(raw, id)
+			end
+		end
+	end
+	if #raw == 0 then
+		for _, id in ipairs(self:getSmallMenuButtonIds()) do
+			raw[#raw + 1] = id
+		end
+	end
+	return raw
+end
+
 -- Enables/disables one action, appending newly-enabled ones to the end of
 -- the current order. Refuses to enable a button beyond SMALL_MENU_MAX_BUTTONS
--- (returns false plus a user-facing message) rather than silently dropping
--- one of the existing ones -- the user must free up a slot first.
+-- active slots (returns false plus a user-facing message). Dormant ext:* IDs
+-- from uninstalled plugins are preserved in place without consuming active slots.
 function FloatingDictionary:toggleSmallMenuButton(action_id)
-	local order = self:getSmallMenuButtonIds()
+	local active = self:getSmallMenuButtonIds()
+	local raw = readRawSmallMenuIds(self)
 
-	for pos, id in ipairs(order) do
+	for pos, id in ipairs(raw) do
 		if id == action_id then
-			table.remove(order, pos)
-			self:setSmallMenuButtonIds(order)
+			table.remove(raw, pos)
+			self:setSmallMenuButtonIds(raw)
 			return true
 		end
 	end
 
-	if #order >= C.SMALL_MENU_MAX_BUTTONS then
+	if #active >= C.SMALL_MENU_MAX_BUTTONS then
 		return false, T(_("Maximum of %1 buttons. Remove one first."), C.SMALL_MENU_MAX_BUTTONS)
 	end
 
-	table.insert(order, action_id)
-	self:setSmallMenuButtonIds(order)
+	table.insert(raw, action_id)
+	self:setSmallMenuButtonIds(raw)
 	return true
 end
 
 function FloatingDictionary:moveSmallMenuButton(action_id, direction)
-	local order = self:getSmallMenuButtonIds()
-
-	local current_pos
-	for pos, id in ipairs(order) do
+	local active = self:getSmallMenuButtonIds()
+	local active_pos
+	for pos, id in ipairs(active) do
 		if id == action_id then
-			current_pos = pos
+			active_pos = pos
 			break
 		end
 	end
-	if not current_pos then
+	local neighbor_id = active_pos and active[active_pos + direction] or nil
+	if not neighbor_id then
 		return
 	end
 
-	local target_pos = current_pos + direction
-	if target_pos < 1 or target_pos > #order then
+	local raw = readRawSmallMenuIds(self)
+	local idx_a, idx_b
+	for pos, id in ipairs(raw) do
+		if id == action_id then
+			idx_a = pos
+		elseif id == neighbor_id then
+			idx_b = pos
+		end
+	end
+	if not idx_a or not idx_b then
 		return
 	end
 
-	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
-	self:setSmallMenuButtonIds(order)
+	raw[idx_a], raw[idx_b] = raw[idx_b], raw[idx_a]
+	self:setSmallMenuButtonIds(raw)
 end
 
 -- Settings submenu for the small selection menu: a checkbox row per
@@ -461,8 +502,25 @@ end
 -- Candidates are labelled by source so the user can tell at a glance which
 -- is which, and no id is ever listed twice even if it appears in more than
 -- one source (deduplication is by id).
--- Shared candidate list for Small menu buttons (plain actions, Add Note, and
--- buttons harvested from other dictionary plugins), deduplicated by id.
+local function formatActionDisplayName(action)
+	if not action then
+		return ""
+	end
+	local label = action.label or action.id or ""
+	if action.kind == "external_button"
+		and type(action.source_plugin) == "string"
+		and action.source_plugin ~= "" then
+		if action.source_plugin:lower() == label:lower() then
+			return T(_("%1 (Plugin)"), label)
+		end
+		return T("%1 (%2)", label, action.source_plugin)
+	end
+	return label
+end
+
+-- Shared candidate list for Small menu buttons (FloatDict core actions,
+-- Add Note, and external plugins grouped alphabetically by source_plugin,
+-- with unknown plugins placed last under "Other plugins"). Deduplicated by id.
 local function buildSmallMenuCandidates(self)
 	local candidates = {}
 	local seen = {}
@@ -471,7 +529,7 @@ local function buildSmallMenuCandidates(self)
 		if not action.kind and not seen[action.id] then
 			seen[action.id] = true
 			table.insert(candidates, {
-				id = action.id, label = action.label, source = _("Text buttons"),
+				id = action.id, label = action.label, source = "FloatDict",
 			})
 		end
 	end
@@ -480,19 +538,51 @@ local function buildSmallMenuCandidates(self)
 		if not seen[action.id] then
 			seen[action.id] = true
 			table.insert(candidates, {
-				id = action.id, label = action.label, source = _("Text buttons"),
+				id = action.id, label = action.label, source = "FloatDict",
 			})
 		end
 	end
 
+	local other_label = _("Other plugins")
+	local ext_groups = {}
+	local ext_group_names = {}
 	self:getExternalActions()
 	for __, action in ipairs(self._ext_actions or {}) do
 		if not seen[action.id] then
 			seen[action.id] = true
-			table.insert(candidates, {
-				id = action.id, label = action.label, source = _("Other plugins"),
+			local group_name = (type(action.source_plugin) == "string" and action.source_plugin ~= "")
+				and action.source_plugin or other_label
+			if not ext_groups[group_name] then
+				ext_groups[group_name] = {}
+				ext_group_names[#ext_group_names + 1] = group_name
+			end
+			table.insert(ext_groups[group_name], {
+				id = action.id,
+				label = action.label,
+				short_label = action.short_label,
+				source = group_name,
+				source_plugin = action.source_plugin,
 				external = true,
 			})
+		end
+	end
+
+	table.sort(ext_group_names, function(a, b)
+		if a == other_label and b ~= other_label then return false end
+		if b == other_label and a ~= other_label then return true end
+		return a:lower() < b:lower()
+	end)
+	for __, group_name in ipairs(ext_group_names) do
+		local group = ext_groups[group_name]
+		table.sort(group, function(a, b)
+			local la, lb = tostring(a.label):lower(), tostring(b.label):lower()
+			if la ~= lb then
+				return la < lb
+			end
+			return tostring(a.id) < tostring(b.id)
+		end)
+		for _j, cand in ipairs(group) do
+			table.insert(candidates, cand)
 		end
 	end
 
@@ -500,9 +590,10 @@ local function buildSmallMenuCandidates(self)
 end
 
 -- Visual paginated modal for Small menu buttons: Selected section with inline
--- ↑/↓/× controls + Available section with direct checkboxes (and tap-to-edit
--- custom text label for external plugin buttons). Reuses ReorderListPopup.
+-- ↑/↓/× controls + Available section grouped by FloatDict and plugin name.
+-- Reuses ReorderListPopup.
 function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
+	self._ext_actions = nil
 	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
 
 	local popup = ReorderListPopup:new({
@@ -525,7 +616,8 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 				for pos, action_id in ipairs(enabled_order) do
 					local action = self:getActionById(action_id)
 					local custom = self:getSmallMenuCustomLabel(action_id)
-					local label = custom or (action and action.label or action_id)
+					local base_label = action and (action.kind == "external_button" and formatActionDisplayName(action) or action.label) or action_id
+					local label = custom and T('%1 → "%2"', base_label, custom) or base_label
 					table.insert(rows, {
 						kind = "selected",
 						id = action_id,
@@ -551,14 +643,15 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 				end
 			end
 
-			table.insert(rows, {
-				kind = "heading",
-				text = _("Available buttons"),
-			})
-
 			local function makeAvailableRow(cand, separator_dark)
-				local custom = cand.external and self:getSmallMenuCustomLabel(cand.id) or nil
-				local label = custom and T("%1 (%2)", cand.label, custom) or cand.label
+				local label = cand.label
+				if cand.external then
+					local custom = self:getSmallMenuCustomLabel(cand.id)
+					local effective = custom or cand.short_label or cand.label
+					if effective ~= cand.label or custom then
+						label = T('%1 → "%2"', cand.label, effective)
+					end
+				end
 				return {
 					kind = "available",
 					id = cand.id,
@@ -582,7 +675,7 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 						}
 						self:showActionCustomLabelDialog(cand.id, shim, function() return {} end, {
 							description = _("Text shown on this button. Leave blank to use the plugin's own name."),
-							input_hint = cand.label,
+							input_hint = cand.short_label or cand.label,
 							get = function(id) return self:getSmallMenuCustomLabel(id) end,
 							set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
 						})
@@ -608,23 +701,22 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 				end
 			end
 
-			local core_candidates, ext_candidates = {}, {}
-			local ext_heading
+			local group_order = {}
+			local groups = {}
 			for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
-				if candidate.external then
-					ext_heading = ext_heading or candidate.source
-					ext_candidates[#ext_candidates + 1] = candidate
-				else
-					core_candidates[#core_candidates + 1] = candidate
+				local g = candidate.source or "FloatDict"
+				if not groups[g] then
+					groups[g] = {}
+					group_order[#group_order + 1] = g
 				end
+				groups[g][#groups[g] + 1] = candidate
 			end
-			appendPartitioned(core_candidates)
-			if #ext_candidates > 0 then
+			for __, g in ipairs(group_order) do
 				table.insert(rows, {
 					kind = "heading",
-					text = ext_heading,
+					text = g,
 				})
-				appendPartitioned(ext_candidates)
+				appendPartitioned(groups[g])
 			end
 
 			return rows
@@ -640,6 +732,7 @@ function FloatingDictionary:showSmallMenuButtonsPopup(touchmenu_instance)
 end
 
 function FloatingDictionary:genSmallMenuButtonsMenu()
+	self._ext_actions = nil
 	local items = {}
 
 	table.insert(items, {
@@ -653,7 +746,8 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 		local action = self:getActionById(action_id)
 		table.insert(items, {
 			text_func = function()
-				return T("%1. %2", pos, action and action.label or action_id)
+				local display = action and (action.kind == "external_button" and formatActionDisplayName(action) or action.label) or action_id
+				return T("%1. %2", pos, display)
 			end,
 			keep_menu_open = true,
 			sub_item_table_func = function()
@@ -718,8 +812,6 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 
 	local current_source = nil
 	for __, candidate in ipairs(buildSmallMenuCandidates(self)) do
-		-- Only "Other plugins" gets a heading; the plain text buttons are
-		-- listed directly, without any title of their own.
 		if candidate.source ~= current_source then
 			current_source = candidate.source
 			if candidate.external then
@@ -828,6 +920,9 @@ function FloatingDictionary:getActionButtonLabel(action)
 	local custom = self:getActionCustomLabel(action.id)
 	if custom then
 		return custom
+	end
+	if action.footer_label then
+		return action.footer_label
 	end
 	return U.getButtonInitial(action.short_label or action.label)
 end
@@ -1401,37 +1496,13 @@ function FloatingDictionary:getVisibleActions()
 	return visible
 end
 
-local function getExternalBundleBasename(action_id, label)
-	if type(action_id) ~= "string" or action_id:sub(1, 4) ~= "ext:" then
-		return nil
-	end
-	local key = (action_id:sub(5) .. " " .. tostring(label or "")):lower()
-	-- Check "xray" before "assistant" so assistant_term_xray gets X-Ray.svg.
-	if key:find("xray", 1, true) then
-		return "X-Ray"
-	elseif key:find("assistant", 1, true) then
-		return "AI"
-	elseif key:find("anki", 1, true) then
-		return "Anki"
-	elseif key:find("wordreference", 1, true) or key:find("translator", 1, true) then
-		return "Translator"
-	elseif key:find("save_with_meaning", 1, true) or key:find("save with meaning", 1, true) then
-		return "Bookmark"
-	elseif key:find("forgot", 1, true) then
-		return "Forgot"
-	elseif key:find("got_it", 1, true) or key:find("got it", 1, true) then
-		return "Got It"
-	end
-	return nil
-end
-
 function FloatingDictionary:getDefaultBundleIconBasename(action_id)
 	if C.DEFAULT_BUNDLE_ICONS[action_id] then
 		return C.DEFAULT_BUNDLE_ICONS[action_id]
 	end
 	local action = type(action_id) == "string" and action_id:sub(1, 4) == "ext:"
 		and self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil
-	return getExternalBundleBasename(action_id, action and action.label)
+	return ExternalPlugins.getIconBasename(action_id, action and action.label, action)
 end
 
 local function normalizeIconMatchKey(name)
@@ -1595,7 +1666,7 @@ local function getReorderableVisibleActions(self)
 end
 
 local function moveVisibleActionTo(self, action_id, target_idx)
-	local order = self:getActionOrderSetting()
+	local order = self:getActionOrderSetting(true)
 	local visible_positions = {}
 	local cur_idx
 	for pos, id in ipairs(order) do
@@ -1656,20 +1727,6 @@ local function formatButtonBadge(self, action)
 		return _("[Ico]")
 	end
 	return T(_("[Txt: %1]"), self:getActionButtonLabel(action))
-end
-
-local function formatActionDisplayName(action)
-	if not action then
-		return ""
-	end
-	local label = action.label or action.id or ""
-	if action.kind == "external_button"
-		and type(action.source_plugin) == "string"
-		and action.source_plugin ~= ""
-		and action.source_plugin:lower() ~= label:lower() then
-		return T("%1 (%2)", label, action.source_plugin)
-	end
-	return label
 end
 
 local function formatIconStatusLabel(self, action_id)

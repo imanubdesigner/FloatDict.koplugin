@@ -278,16 +278,18 @@ local selected_count_before = #plugin:getSmallMenuButtonIds()
 T.check(srows[1].kind == "heading" and srows[1].text == string.format("Selected (%d/%d)", selected_count_before, C.SMALL_MENU_MAX_BUTTONS),
     "Small menu popup shows Selected (N/max) heading")
 
--- Available buttons groups all checked items first, followed by unchecked items,
--- with separator_dark on the boundary row.
-local avail_heading_idx
+-- FloatDict heading groups all checked items first, followed by unchecked items,
+-- with separator_dark on the boundary row. External plugin gets its own heading.
+local avail_heading_idx, ext_heading_idx
 for i, row in ipairs(srows) do
-    if row.kind == "heading" and row.text == "Available buttons" then
+    if row.kind == "heading" and row.text == "FloatDict" then
         avail_heading_idx = i
-        break
+    elseif row.kind == "heading" and row.text == "AI" then
+        ext_heading_idx = i
     end
 end
-T.check(avail_heading_idx ~= nil, "Available buttons heading present")
+T.check(avail_heading_idx ~= nil and ext_heading_idx ~= nil and ext_heading_idx > avail_heading_idx,
+    "FloatDict heading precedes external plugin heading")
 local saw_unchecked = false
 local saw_boundary_sep = false
 local interleaved = false

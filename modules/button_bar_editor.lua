@@ -120,6 +120,7 @@ function ButtonBarEditor:init()
 	self.f_body = safeGetFace("cfont", 16, "smallinfofont")
 	self.f_small = safeGetFace("smallinfofont", 13, "cfont")
 	self.f_badge = safeGetFace("smallinfofont", 14, "cfont")
+	self.f_heading = safeGetFace("smalltfont", 14, "cfont")
 
 	self._icon_widget_mod = loadIconWidget()
 	self._resolve_icon_file = loadResolveIconFile()
@@ -143,6 +144,7 @@ function ButtonBarEditor:init()
 	self.seg_h = S(36)
 	self.preview_h = S(48)
 	self.row_h = math.max(S(44), S(48))
+	self.heading_h = S(28)
 	self.pager_h = S(44)
 	self.footer_h = S(46)
 
@@ -297,12 +299,142 @@ local function getPartitionedActions(self)
 	return list, #active, #hidden, #pinned
 end
 
+-- Builds the single authoritative vertical layout list for ButtonBarEditor:
+--   1. Active reorderable rows (1..N) in exact bar order
+--   2. Optional pinned Close row (above the dark_gray boundary)
+--   3. Hidden rows grouped by FloatDict core first, then each external plugin
+--      sorted alphabetically (unknown plugins last under "Other plugins"), each
+--      preceded by a compact non-interactive heading row.
+local function buildButtonItems(self)
+	local ordered, active_count, hidden_count, pinned_count = getPartitionedActions(self)
+	local ext_enabled = self.is_external_enabled and self.is_external_enabled() or false
+	local items = {}
+	local vis_pos = 0
+
+	for idx = 1, active_count + pinned_count do
+		local action = ordered[idx]
+		local is_pinned = idx > active_count
+		if not is_pinned then
+			vis_pos = vis_pos + 1
+		end
+		local is_boundary = (idx == active_count and (pinned_count > 0 or hidden_count > 0))
+			or (pinned_count > 0 and idx == active_count + pinned_count and hidden_count > 0)
+		items[#items + 1] = {
+			kind = "action",
+			action = action,
+			h = self.row_h,
+			in_bar = true,
+			is_pinned = is_pinned,
+			vis_pos = not is_pinned and vis_pos or nil,
+			separator_dark = is_boundary,
+		}
+	end
+
+	if hidden_count > 0 then
+		local core_hidden = {}
+		local ext_groups = {}
+		local ext_names = {}
+		local other_label = _("Other plugins")
+		for idx = active_count + pinned_count + 1, #ordered do
+			local action = ordered[idx]
+			if action.kind == "external_button" then
+				local group_name = (type(action.source_plugin) == "string" and action.source_plugin ~= "")
+					and action.source_plugin or other_label
+				if not ext_groups[group_name] then
+					ext_groups[group_name] = {}
+					ext_names[#ext_names + 1] = group_name
+				end
+				ext_groups[group_name][#ext_groups[group_name] + 1] = action
+			else
+				core_hidden[#core_hidden + 1] = action
+			end
+		end
+
+		local heading_h = self.heading_h or S(28)
+		if #core_hidden > 0 then
+			items[#items + 1] = {
+				kind = "heading",
+				text = T("%1 · %2", _("Hidden"), "FloatDict"),
+				h = heading_h,
+			}
+			for _i, action in ipairs(core_hidden) do
+				items[#items + 1] = {
+					kind = "action",
+					action = action,
+					h = self.row_h,
+					in_bar = false,
+				}
+			end
+		end
+
+		table.sort(ext_names, function(a, b)
+			if a == other_label and b ~= other_label then return false end
+			if b == other_label and a ~= other_label then return true end
+			return a:lower() < b:lower()
+		end)
+		for _i, group_name in ipairs(ext_names) do
+			local group = ext_groups[group_name]
+			table.sort(group, function(a, b)
+				local la, lb = tostring(a.label or a.id):lower(), tostring(b.label or b.id):lower()
+				if la ~= lb then
+					return la < lb
+				end
+				return tostring(a.id) < tostring(b.id)
+			end)
+			items[#items + 1] = {
+				kind = "heading",
+				text = ext_enabled and group_name or (group_name .. " " .. _("(plugins off)")),
+				h = heading_h,
+			}
+			for _j, action in ipairs(group) do
+				items[#items + 1] = {
+					kind = "action",
+					action = action,
+					h = self.row_h,
+					in_bar = false,
+					hide_source = true,
+				}
+			end
+		end
+	end
+
+	return items, vis_pos
+end
+
+-- Packs items into pages strictly bounded by page_h, ensuring a heading never
+-- sits orphaned at the bottom of a page without its first action row.
+local function paginateButtonItems(self, items)
+	local page_h = self.per_page * self.row_h
+	local pages = { {} }
+	local cur_y = 0
+	for _i, item in ipairs(items) do
+		local need_break = false
+		if #pages[#pages] > 0 then
+			if cur_y + item.h > page_h then
+				need_break = true
+			elseif item.kind == "heading" and (cur_y + item.h + self.row_h > page_h) then
+				need_break = true
+			end
+		end
+		if need_break then
+			pages[#pages + 1] = {}
+			cur_y = 0
+		end
+		local page = pages[#pages]
+		page[#page + 1] = { item = item, y_offset = cur_y }
+		cur_y = cur_y + item.h
+	end
+	return pages
+end
+
 function ButtonBarEditor:followAction(action_id)
-	local ordered = getPartitionedActions(self)
-	for idx, action in ipairs(ordered) do
-		if action.id == action_id then
-			self.buttons_page = math.floor((idx - 1) / self.per_page) + 1
-			return
+	local pages = paginateButtonItems(self, buildButtonItems(self))
+	for page_idx, page in ipairs(pages) do
+		for _i, entry in ipairs(page) do
+			if entry.item.kind == "action" and entry.item.action.id == action_id then
+				self.buttons_page = page_idx
+				return
+			end
 		end
 	end
 end
@@ -323,7 +455,7 @@ function ButtonBarEditor:setPage(page)
 			self:rebuild()
 		end
 	else
-		local total = math.max(1, math.ceil(#self:getOrdered() / self.per_page))
+		local total = math.max(1, #paginateButtonItems(self, buildButtonItems(self)))
 		local target = math.max(1, math.min(total, page))
 		if target ~= self.buttons_page then
 			self.buttons_page = target
@@ -633,22 +765,15 @@ function ButtonBarEditor:buildButtonsBody(y)
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
-	-- Paginated compact list (active reorderable 1..N first, optional pinned Close, hidden rows below)
-	local ordered, active_count, hidden_count, pinned_count = getPartitionedActions(self)
-	local visible_pos_by_id = {}
-	local visible_total = 0
-	for _i, a in ipairs(self:getVisible()) do
-		if not isPinnedClose(self, a) then
-			visible_total = visible_total + 1
-			visible_pos_by_id[a.id] = visible_total
-		end
-	end
-	local total_pages = math.max(1, math.ceil(#ordered / self.per_page))
+	-- Paginated compact list (active reorderable 1..N first, optional pinned Close,
+	-- then hidden rows grouped under compact non-interactive headings).
+	local items, visible_total = buildButtonItems(self)
+	local pages = paginateButtonItems(self, items)
+	local total_pages = math.max(1, #pages)
 	self.buttons_page = math.max(1, math.min(total_pages, self.buttons_page))
 
 	local list_top = y
-	local start_idx = (self.buttons_page - 1) * self.per_page + 1
-	local end_idx = math.min(#ordered, start_idx + self.per_page - 1)
+	local page_entries = pages[self.buttons_page] or {}
 
 	local check_col_w = S(44)
 	local check_sz = S(20)
@@ -657,149 +782,158 @@ function ButtonBarEditor:buildButtonsBody(y)
 	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(22), S(22))
 	local arrow_w = S(44)
 	local chevron_w = S(18)
-	local ext_enabled = self.is_external_enabled and self.is_external_enabled()
 
-	for idx = start_idx, end_idx do
-		local action = ordered[idx]
-		local action_id = action.id
-		local row_y = list_top + (idx - start_idx) * self.row_h
-		local is_checked = self.is_action_visible and self.is_action_visible(action_id) or false
-		local in_bar = self:isInBar(action)
-		local is_pinned = in_bar and isPinnedClose(self, action)
-		local show_reorder = in_bar and not is_pinned
-		local vis_pos = show_reorder and visible_pos_by_id[action_id] or nil
-		local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
-		local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
-		local badge_tw = nil
-		if not icon_w then
-			local lbl = (spec and spec.text) or (self.get_action_label and self.get_action_label(action)) or "?"
-			badge_tw = self:textw(lbl, self.f_small, icon_col_w - S(8), in_bar and black or dark_gray)
-		end
+	for _idx, entry in ipairs(page_entries) do
+		local item = entry.item
+		local row_y = list_top + entry.y_offset
+		local rh = item.h
 
-		local name_str = self.format_action_name and self.format_action_name(action) or (action.label or action_id)
-		if action.kind == "external_button" and not ext_enabled then
-			name_str = name_str .. " " .. _("(plugins off)")
-		end
-		if show_reorder and vis_pos then
-			name_str = T("%1. %2", vis_pos, name_str)
-		end
-
-		local tap_x = self.pad + check_col_w + gutter
-		local right_controls_w = show_reorder and (2 * arrow_w + gutter) or 0
-		local name_x = tap_x + icon_col_w
-		local name_w = math.max(S(40), self.inner_w - check_col_w - gutter - icon_col_w - chevron_w - right_controls_w - S(2))
-		local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
-		local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, in_bar and dark_gray or disabled_arrow) or nil
-
-		-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter).
-		-- Stay on the current page instead of jumping to the hidden/active tail;
-		-- buildButtonsBody clamps buttons_page and refreshes the preview strip.
-		self:addHitBox(self.pad, row_y, check_col_w, self.row_h, function()
-			if self.set_action_visible then
-				self.set_action_visible(action_id, not is_checked)
+		if item.kind == "heading" then
+			local h_tw = self:textw(item.text or "", self.f_heading, self.inner_w - S(16), dark_gray)
+			self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+				local ry = oy + row_y
+				paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + S(2), self.inner_w, rh - S(4), light_gray)
+				local hsz = h_tw:getSize()
+				h_tw:paintTo(bb, ox + self.pad + S(8), ry + math.floor((rh - hsz.h) / 2))
 			end
-			self:rebuild()
-		end)
+		else
+			local action = item.action
+			local action_id = action.id
+			local is_checked = self.is_action_visible and self.is_action_visible(action_id) or false
+			local in_bar = item.in_bar
+			local is_pinned = item.is_pinned
+			local show_reorder = in_bar and not is_pinned
+			local vis_pos = item.vis_pos
+			local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
+			local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
+			local badge_tw = nil
+			if not icon_w then
+				local lbl = (spec and spec.text) or (self.get_action_label and self.get_action_label(action)) or "?"
+				badge_tw = self:textw(lbl, self.f_small, icon_col_w - S(8), in_bar and black or dark_gray)
+			end
 
-		-- Entire center zone (icon + name + chevron) opens mini-inspector
-		if self.on_open_inspector then
-			local tap_w = icon_col_w + name_w + chevron_w + S(2)
-			self:addHitBox(tap_x, row_y, tap_w, self.row_h, function()
-				self.on_open_inspector(action_id, self)
+			local name_str
+			if item.hide_source then
+				name_str = action.label or action_id
+			else
+				name_str = self.format_action_name and self.format_action_name(action) or (action.label or action_id)
+			end
+			if show_reorder and vis_pos then
+				name_str = T("%1. %2", vis_pos, name_str)
+			end
+
+			local tap_x = self.pad + check_col_w + gutter
+			local right_controls_w = show_reorder and (2 * arrow_w + gutter) or 0
+			local name_x = tap_x + icon_col_w
+			local name_w = math.max(S(40), self.inner_w - check_col_w - gutter - icon_col_w - chevron_w - right_controls_w - S(2))
+			local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
+			local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, in_bar and dark_gray or disabled_arrow) or nil
+
+			-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter).
+			self:addHitBox(self.pad, row_y, check_col_w, rh, function()
+				if self.set_action_visible then
+					self.set_action_visible(action_id, not is_checked)
+				end
+				self:rebuild()
 			end)
-		end
 
-		local up_tw, down_tw
-		local can_up = show_reorder and vis_pos and vis_pos > 1
-		local can_down = show_reorder and vis_pos and vis_pos < visible_total
-		local up_x = self.pad + self.inner_w - 2 * arrow_w
-		local down_x = self.pad + self.inner_w - arrow_w
-		if show_reorder then
-			up_tw = self:textw("↑", self.f_body, arrow_w, can_up and black or disabled_arrow)
-			down_tw = self:textw("↓", self.f_body, arrow_w, can_down and black or disabled_arrow)
-			-- Tap moves by one slot; hold jumps to the first / last active slot.
-			local function moveTo(target_pos)
-				return function()
-					if self.move_visible_action_to then
-						self.move_visible_action_to(action_id, target_pos)
-					end
-					self:followAction(action_id)
-					self:rebuild()
-				end
-			end
-			if can_up then
-				self:addHitBox(up_x, row_y, arrow_w, self.row_h, function()
-					if self.move_visible_action then
-						self.move_visible_action(action_id, -1)
-					end
-					self:followAction(action_id)
-					self:rebuild()
-				end, moveTo(1))
-			end
-			if can_down then
-				self:addHitBox(down_x, row_y, arrow_w, self.row_h, function()
-					if self.move_visible_action then
-						self.move_visible_action(action_id, 1)
-					end
-					self:followAction(action_id)
-					self:rebuild()
-				end, moveTo(visible_total))
-			end
-		end
-
-		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
-			local ry = oy + row_y
-			paintCheckbox(
-				bb,
-				ox + self.pad + math.floor((check_col_w - check_sz) / 2),
-				ry + math.floor((self.row_h - check_sz) / 2),
-				check_sz,
-				is_checked,
-				black,
-				white,
-				dark_gray
-			)
-
-			local ix = ox + tap_x
-			if icon_w then
-				local draw_ix = ix + math.floor((icon_col_w - icon_sz) / 2)
-				local draw_iy = ry + math.floor((self.row_h - icon_sz) / 2)
-				icon_w:paintTo(bb, draw_ix, draw_iy)
-				-- Extra wash so thick black SVG strokes match the muted label on e-ink;
-				-- preview strip keeps dim = false and stays solid black.
-				if not in_bar and bb.lightenRect then
-					bb:lightenRect(draw_ix, draw_iy, icon_sz, icon_sz)
-				end
-			elseif badge_tw then
-				local bsz = badge_tw:getSize()
-				local bw = math.min(icon_col_w - S(4), bsz.w + S(8))
-				local bh = S(24)
-				local bx = ix + math.floor((icon_col_w - bw) / 2)
-				local by = ry + math.floor((self.row_h - bh) / 2)
-				paintFrame(bb, bx, by, bw, bh, thin, in_bar and dark_gray or light_gray, S(4))
-				badge_tw:paintTo(bb, bx + math.floor((bw - bsz.w) / 2), by + math.floor((bh - bsz.h) / 2))
+			-- Entire center zone (icon + name + chevron) opens mini-inspector
+			if self.on_open_inspector then
+				local tap_w = icon_col_w + name_w + chevron_w + S(2)
+				self:addHitBox(tap_x, row_y, tap_w, rh, function()
+					self.on_open_inspector(action_id, self)
+				end)
 			end
 
-			local nsz = name_tw:getSize()
-			name_tw:paintTo(bb, ox + name_x, ry + math.floor((self.row_h - nsz.h) / 2))
-
-			if chev_tw then
-				local csz = chev_tw:getSize()
-				chev_tw:paintTo(bb, ox + name_x + name_w + S(2), ry + math.floor((self.row_h - csz.h) / 2))
-			end
-
+			local up_tw, down_tw
+			local can_up = show_reorder and vis_pos and vis_pos > 1
+			local can_down = show_reorder and vis_pos and vis_pos < visible_total
+			local up_x = self.pad + self.inner_w - 2 * arrow_w
+			local down_x = self.pad + self.inner_w - arrow_w
 			if show_reorder then
-				local usz = up_tw:getSize()
-				local dsz = down_tw:getSize()
-				up_tw:paintTo(bb, ox + up_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((self.row_h - usz.h) / 2))
-				down_tw:paintTo(bb, ox + down_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((self.row_h - dsz.h) / 2))
+				up_tw = self:textw("↑", self.f_body, arrow_w, can_up and black or disabled_arrow)
+				down_tw = self:textw("↓", self.f_body, arrow_w, can_down and black or disabled_arrow)
+				-- Tap moves by one slot; hold jumps to the first / last active slot.
+				local function moveTo(target_pos)
+					return function()
+						if self.move_visible_action_to then
+							self.move_visible_action_to(action_id, target_pos)
+						end
+						self:followAction(action_id)
+						self:rebuild()
+					end
+				end
+				if can_up then
+					self:addHitBox(up_x, row_y, arrow_w, rh, function()
+						if self.move_visible_action then
+							self.move_visible_action(action_id, -1)
+						end
+						self:followAction(action_id)
+						self:rebuild()
+					end, moveTo(1))
+				end
+				if can_down then
+					self:addHitBox(down_x, row_y, arrow_w, rh, function()
+						if self.move_visible_action then
+							self.move_visible_action(action_id, 1)
+						end
+						self:followAction(action_id)
+						self:rebuild()
+					end, moveTo(visible_total))
+				end
 			end
 
-			local is_group_boundary = (idx == active_count and (pinned_count > 0 or hidden_count > 0))
-				or (pinned_count > 0 and idx == active_count + pinned_count and hidden_count > 0)
-			local sep_color = is_group_boundary and dark_gray or light_gray
-			local sep_h = is_group_boundary and math.max(1, thin) or 1
-			paintFilledRect(bb, Blitbuffer.isColor8(sep_color), ox + self.pad, ry + self.row_h - sep_h, self.inner_w, sep_h, sep_color)
+			local is_group_boundary = item.separator_dark
+			self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+				local ry = oy + row_y
+				paintCheckbox(
+					bb,
+					ox + self.pad + math.floor((check_col_w - check_sz) / 2),
+					ry + math.floor((rh - check_sz) / 2),
+					check_sz,
+					is_checked,
+					black,
+					white,
+					dark_gray
+				)
+
+				local ix = ox + tap_x
+				if icon_w then
+					local draw_ix = ix + math.floor((icon_col_w - icon_sz) / 2)
+					local draw_iy = ry + math.floor((rh - icon_sz) / 2)
+					icon_w:paintTo(bb, draw_ix, draw_iy)
+					if not in_bar and bb.lightenRect then
+						bb:lightenRect(draw_ix, draw_iy, icon_sz, icon_sz)
+					end
+				elseif badge_tw then
+					local bsz = badge_tw:getSize()
+					local bw = math.min(icon_col_w - S(4), bsz.w + S(8))
+					local bh = S(24)
+					local bx = ix + math.floor((icon_col_w - bw) / 2)
+					local by = ry + math.floor((rh - bh) / 2)
+					paintFrame(bb, bx, by, bw, bh, thin, in_bar and dark_gray or light_gray, S(4))
+					badge_tw:paintTo(bb, bx + math.floor((bw - bsz.w) / 2), by + math.floor((bh - bsz.h) / 2))
+				end
+
+				local nsz = name_tw:getSize()
+				name_tw:paintTo(bb, ox + name_x, ry + math.floor((rh - nsz.h) / 2))
+
+				if chev_tw then
+					local csz = chev_tw:getSize()
+					chev_tw:paintTo(bb, ox + name_x + name_w + S(2), ry + math.floor((rh - csz.h) / 2))
+				end
+
+				if show_reorder then
+					local usz = up_tw:getSize()
+					local dsz = down_tw:getSize()
+					up_tw:paintTo(bb, ox + up_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((rh - usz.h) / 2))
+					down_tw:paintTo(bb, ox + down_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((rh - dsz.h) / 2))
+				end
+
+				local sep_color = is_group_boundary and dark_gray or light_gray
+				local sep_h = is_group_boundary and math.max(1, thin) or 1
+				paintFilledRect(bb, Blitbuffer.isColor8(sep_color), ox + self.pad, ry + rh - sep_h, self.inner_w, sep_h, sep_color)
+			end
 		end
 	end
 
