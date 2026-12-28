@@ -381,11 +381,35 @@ do
         "Save refreshes note marker when enabled")
 
     -- Cancel removes the newly saved highlight when is_new_note = true
+    -- (prefers deleteHighlight so PDF annotations and e-ink ghosting are cleared)
     anno.note = nil
+    dirty_calls = {}
+    local deleted_indices = {}
+    fake_hl.deleteHighlight = function(_, idx) table.insert(deleted_indices, idx) end
     note_plugin:showCompactNoteDialog(fake_hl, 3, true)
     last_note_dlg.buttons[1][1].callback()
-    T.check(#removed_indices == 1 and removed_indices[1] == 3,
-        "Cancel removes newly created highlight when is_new_note is true")
+    T.check(#deleted_indices == 1 and deleted_indices[1] == 3,
+        "Cancel calls highlight:deleteHighlight when is_new_note is true")
+
+    -- Fallback when deleteHighlight is absent: removeItemByIndex + setDirty
+    fake_hl.deleteHighlight = nil
+    removed_indices = {}
+    dirty_calls = {}
+    note_plugin:showCompactNoteDialog(fake_hl, 3, true)
+    last_note_dlg.buttons[1][1].callback()
+    T.check(#removed_indices == 1 and removed_indices[1] == 3
+        and #dirty_calls == 1 and dirty_calls[1].mode == "ui",
+        "Cancel fallback removes highlight and marks reader dirty")
+
+    -- Paste is disabled and safely no-ops when annotation text is nil or empty
+    anno.text = nil
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false)
+    T.check(last_note_dlg.buttons[1][2].enabled == false, "Paste disabled when anno.text is nil")
+    last_note_dlg.buttons[1][2].callback()
+    anno.text = ""
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false)
+    T.check(last_note_dlg.buttons[1][2].enabled == false, "Paste disabled when anno.text is empty")
+    anno.text = "selected phrase"
 
     -- Cancel preserves existing highlight when editing existing note (is_new_note = false)
     removed_indices = {}
@@ -397,7 +421,9 @@ do
     T.check(#removed_indices == 0,
         "Cancel does NOT remove highlight when editing existing note")
 
-    -- Async prompt flow: editNote is invoked later, still restores cleanly
+    -- Async prompt flow (highlight_prompt set): editNote stays active until invoked, then restores
+    local prev_hl_prompt = G_reader_settings:readSetting("highlight_prompt")
+    G_reader_settings:saveSetting("highlight_prompt", "color")
     local pending_prompt_cb
     fake_hl.addNote = function(hl_self, text)
         pending_prompt_cb = function() hl_self:editNote(3, true, text) end
@@ -411,6 +437,26 @@ do
     T.check(rawget(fake_hl, "editNote") == nil and last_note_dlg ~= nil,
         "async prompt triggers compact dialog and restores editNote")
 
+    -- Safety timer restores editNote if async highlight prompt is cancelled/never invokes editNote
+    fake_hl.addNote = function() end
+    scheduled = {}
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(type(rawget(fake_hl, "editNote")) == "function" and #scheduled == 2,
+        "async prompt schedules safety timer to restore editNote")
+    scheduled[2]()
+    T.check(rawget(fake_hl, "editNote") == nil,
+        "safety timer restores editNote when async prompt never fires")
+    G_reader_settings:saveSetting("highlight_prompt", prev_hl_prompt)
+
+    -- Silent early return from addNote() without highlight_prompt restores editNote immediately
+    fake_hl.addNote = function() end
+    scheduled = {}
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(rawget(fake_hl, "editNote") == nil,
+        "editNote override is restored immediately when addNote() returns without calling editNote")
+
     -- Error inside addNote() still restores editNote
     fake_hl.addNote = function() error("boom") end
     scheduled = {}
@@ -419,12 +465,22 @@ do
     T.check(rawget(fake_hl, "editNote") == nil,
         "editNote override is restored if addNote() errors")
 
-    -- Short landscape screen clamps text_height to 22% of screen height
+    -- Short screen with sufficient avail_h clamps text_height to 22% of screen height
+    local prev_init_for_short = orig_input_dialog.init
     screen_w, screen_h = 800, 500
+    orig_input_dialog.init = function(self)
+        self.screen_width = screen_w
+        self.screen_height = screen_h
+        self.keyboard_visible = true
+        self._input_widget = { getKeyboardDimen = function() return { h = 200 } end }
+        self.dialog_frame = { getSize = function() return { w = self.width, h = 240 } end }
+        self[1] = { _kind = "original_center" }
+    end
     anno.note = nil
     note_plugin:showCompactNoteDialog(fake_hl, 3, true)
     T.check(last_note_dlg.text_height == 110,
         "Edit note text_height clamps to 22% on shorter screens")
+    orig_input_dialog.init = prev_init_for_short
 
     -- Blank Save clears existing note and switches note -> highlight
     anno.note = "existing"
@@ -450,6 +506,105 @@ do
     note_plugin:addNoteForSelection({}, nil)
     scheduled[1]()
     T.check(fallback_called == 1, "addNoteForSelection falls back to highlight:addNote when APIs unavailable")
+
+    -- Smart Near-Word positioning above virtual keyboard (avail_h = 800 - 300 = 500, frame_h = 240, min_y = 18, gap = 10)
+    screen_w, screen_h = 600, 800
+    anno.note = nil
+    anno.pboxes = nil
+    local saved_pos_mode = G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
+    local saved_style = G_reader_settings:readSetting(C.SETTING_POPUP_STYLE)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_NEAR_WORD)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_STYLE, C.POPUP_STYLE_KINDLE)
+
+    -- 1. Word at top (y=80, h=30 -> bottom=110): fits below (120..360 <= 490) even with Kindle style active
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 80, w = 120, h = 30 } })
+    T.check(last_note_dlg[1][1][1].width == 120,
+        "near_word places Edit note below top word (and ignores Kindle screen_edge clamp)")
+
+    -- 2. Word near keyboard (y=410, h=30 -> top=410): fits above (160..400 >= 18)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 410, w = 120, h = 30 } })
+    T.check(last_note_dlg[1][1][1].width == 160,
+        "near_word places Edit note above word near virtual keyboard")
+
+    -- 3. Word centered with tight avail_h (y=200, h=40): neither side fits -> pick side with more room (bottom: 260 > 200)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 200, w = 120, h = 40 } })
+    T.check(last_note_dlg[1][1][1].width == 250,
+        "near_word falls back to bottom anchor when centered word has more room below")
+
+    -- 4. Word centered slightly lower (y=260, h=40): neither side fits -> pick top (260 > 200)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 260, w = 120, h = 40 } })
+    T.check(last_note_dlg[1][1][1].width == 18,
+        "near_word falls back to top anchor when centered word has more room above")
+
+    -- 5. Explicit top mode pins to top_margin (18)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_TOP)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 80, w = 120, h = 30 } })
+    T.check(last_note_dlg[1][1][1].width == 18,
+        "top mode pins Edit note to top margin")
+
+    -- 6. Explicit bottom mode pins right above virtual keyboard (500 - 240 - 10 = 250)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_BOTTOM)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 410, w = 120, h = 30 } })
+    T.check(last_note_dlg[1][1][1].width == 250,
+        "bottom mode pins Edit note right above virtual keyboard")
+
+    -- 7. PDF anno.pboxes are ignored without pageToScreenTransform, transformed when available
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_NEAR_WORD)
+    anno.pboxes = { { x = 10, y = 20, w = 50, h = 10 } }
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, nil)
+    T.check(last_note_dlg[1][1][1].width == 18,
+        "raw PDF anno.pboxes are ignored when pageToScreenTransform is unavailable")
+    fake_hl.view.pageToScreenTransform = function(_, page, box)
+        if page == "p1" then
+            return { x = box.x * 4, y = box.y * 4, w = box.w * 4, h = box.h * 3 }
+        end
+    end
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, nil)
+    T.check(last_note_dlg[1][1][1].width == 120,
+        "anno.pboxes are converted via pageToScreenTransform before positioning")
+    fake_hl.view.pageToScreenTransform = nil
+    anno.pboxes = nil
+
+    -- 8. Landscape / low avail_h shrinks text_height so dialog fits above OSK
+    local orig_init_mock = orig_input_dialog.init
+    screen_w, screen_h = 800, 500
+    orig_input_dialog.init = function(self)
+        self.screen_width = 800
+        self.screen_height = 500
+        self.keyboard_visible = true
+        self._input_widget = { getKeyboardDimen = function() return { h = 280 } end }
+        local chrome_h = 160
+        local h = (self.text_height or 110) + chrome_h
+        self.dialog_frame = { getSize = function() return { w = self.width, h = h } end }
+        self[1] = { _kind = "original_center" }
+    end
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, nil)
+    T.check(last_note_dlg.text_height < 110 and last_note_dlg.dialog_frame.getSize().h <= 220,
+        "compact Edit note shrinks text_height to fit inside short landscape avail_h")
+    orig_input_dialog.init = orig_init_mock
+    screen_w, screen_h = 600, 800
+
+    -- 8. addNoteForSelection snapshots sboxes before highlight:addNote clears selection
+    fake_hl.selected_text = { pos0 = 1, pos1 = 2, sboxes = { { x = 50, y = 70, w = 100, h = 30 } } }
+    fake_hl.addNote = function(hl_self, text)
+        hl_self.selected_text = nil
+        hl_self:editNote(3, true, text)
+    end
+    scheduled = {}
+    note_plugin.restoreSelection = function() return fake_hl end
+    note_plugin:addNoteForSelection({}, nil)
+    scheduled[1]()
+    T.check(last_note_dlg[1][1][1].width == 110,
+        "addNoteForSelection snapshots sboxes before highlight:addNote() clears selection")
+
+    -- 9. Invalid/empty boxes degrade cleanly to top_margin (18)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { {}, { y = 10 }, { y = 10, h = 0 } })
+    T.check(last_note_dlg[1][1][1].width == 18,
+        "invalid sboxes degrade cleanly to top margin")
+
+    -- Restore settings
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, saved_pos_mode)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_STYLE, saved_style)
 
     -- Restore globals/modules
     orig_input_dialog.init = nil

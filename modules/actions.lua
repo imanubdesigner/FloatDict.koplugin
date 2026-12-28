@@ -600,11 +600,92 @@ function FloatingDictionary:maybeAutoSaveLookup(word, results, is_root_selection
 	return true
 end
 
--- Compact, top-aligned replacement for KOReader's full-height
+-- Computes the vertical offset (y) for the compact Edit note dialog inside
+-- the area above the virtual keyboard (avail_h = screen_height - kb_h).
+-- Avoids covering the selected word whenever space permits.
+local function computeNoteDialogY(sel_boxes, avail_h, frame_h, pos_mode, min_y, gap)
+	min_y = math.max(0, min_y or 0)
+	gap = math.max(0, gap or 0)
+	local max_y = avail_h - frame_h - gap
+	if frame_h >= avail_h or max_y < min_y then
+		return math.max(0, math.floor((avail_h - frame_h) / 2))
+	end
+	if pos_mode == C.POPUP_POSITION_TOP or pos_mode == C.POPUP_POSITION_SCREEN_EDGE then
+		return min_y
+	end
+	if pos_mode == C.POPUP_POSITION_BOTTOM then
+		return max_y
+	end
+
+	local sel_top, sel_bottom
+	for _, box in ipairs(sel_boxes or {}) do
+		if type(box) == "table" and type(box.y) == "number" and type(box.h) == "number" and box.h > 0 then
+			local y0, y1 = box.y, box.y + box.h
+			sel_top = sel_top and math.min(sel_top, y0) or y0
+			sel_bottom = sel_bottom and math.max(sel_bottom, y1) or y1
+		end
+	end
+	if not (sel_top and sel_bottom) then
+		return min_y
+	end
+
+	local top_candidate = sel_top - gap - frame_h
+	local bottom_candidate = sel_bottom + gap
+	local fits_top = top_candidate >= min_y
+	local fits_bottom = bottom_candidate + frame_h <= avail_h - gap
+
+	if fits_top and fits_bottom then
+		if (avail_h - sel_bottom) >= sel_top then
+			return bottom_candidate
+		end
+		return top_candidate
+	elseif fits_bottom then
+		return bottom_candidate
+	elseif fits_top then
+		return top_candidate
+	end
+
+	-- Neither side fits without touching the selection: anchor to whichever
+	-- side has more free space above the virtual keyboard.
+	if sel_top >= (avail_h - sel_bottom) then
+		return min_y
+	end
+	return max_y
+end
+
+-- Resolves screen-space selection boxes for positioning the Edit note dialog.
+-- Prefers snapshotted sboxes; falls back to PDF anno.pboxes only when they
+-- can be converted to screen coordinates via view:pageToScreenTransform.
+local function resolveNoteBoxes(sel_boxes, highlight, anno)
+	if type(sel_boxes) == "table" and #sel_boxes > 0 then
+		return sel_boxes
+	end
+	local pboxes = anno and anno.pboxes
+	local view = highlight and highlight.view
+	if type(pboxes) == "table" and #pboxes > 0
+		and anno.page ~= nil
+		and view and type(view.pageToScreenTransform) == "function" then
+		local out = {}
+		for _, box in ipairs(pboxes) do
+			local ok, sbox = pcall(function()
+				return view:pageToScreenTransform(anno.page, box)
+			end)
+			if ok and type(sbox) == "table" then
+				out[#out + 1] = sbox
+			end
+		end
+		if #out > 0 then
+			return out
+		end
+	end
+	return nil
+end
+
+-- Compact replacement for KOReader's full-height
 -- BookmarkBrowser:editBookmarkNote dialog. Keeps the dialog and its buttons
 -- above the virtual keyboard while reusing KOReader's standard highlight,
 -- bookmark, PDF annotation, and AnnotationsModified APIs.
-function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note, new_note)
+function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note, new_note, sel_boxes)
 	local ui = highlight and highlight.ui
 	local anno = ui and ui.annotation and ui.annotation.annotations and ui.annotation.annotations[index]
 	if not anno then
@@ -626,6 +707,15 @@ function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note,
 		math.min(Screen:scaleBySize(150), math.floor(sh * 0.22))
 	)
 	local top_margin = Screen:scaleBySize(18)
+	local word_gap = Screen:scaleBySize(10)
+
+	-- Read raw setting so Kindle style users still get smart near-word
+	-- positioning for notes instead of getPopupPositionMode()'s screen_edge clamp.
+	local raw_pos = G_reader_settings and G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
+	local pos_mode = (type(raw_pos) == "string" and C.VALID_POPUP_POSITION_MODES[raw_pos])
+		and raw_pos
+		or C.POPUP_POSITION_NEAR_WORD
+	local boxes = resolveNoteBoxes(sel_boxes, highlight, anno)
 
 	local old_type = anno.drawer and (anno.note and "note" or "highlight") or "bookmark"
 	local page_str = ui.bookmark and type(ui.bookmark.getBookmarkPageString) == "function"
@@ -650,7 +740,20 @@ function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note,
 				or 0
 			local avail_h = math.max(0, dlg.screen_height - kb_h)
 			local frame_h = frame:getSize().h
-			local top_pad = math.max(0, math.min(top_margin, avail_h - frame_h))
+			if dlg._note_fitted_avail_h ~= avail_h
+				and avail_h > 0
+				and frame_h > avail_h
+				and type(dlg.text_height) == "number" then
+				local min_text_h = Screen:scaleBySize(48)
+				local shrunk_h = math.max(min_text_h, dlg.text_height - (frame_h - avail_h) - Screen:scaleBySize(4))
+				if shrunk_h < dlg.text_height then
+					dlg._note_fitted_avail_h = avail_h
+					dlg.text_height = shrunk_h
+					dlg.orig_text_height = shrunk_h
+					return DialogClass.init(dlg, ...)
+				end
+			end
+			local top_pad = computeNoteDialogY(boxes, avail_h, frame_h, pos_mode, top_margin, word_gap)
 			dlg[1] = TopContainer:new({
 				dimen = Geom:new({ w = dlg.screen_width, h = avail_h }),
 				VerticalGroup:new({
@@ -682,16 +785,21 @@ function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note,
 					id = "close",
 					callback = function()
 						UIManager:close(dialog)
-						if is_new_note and ui.bookmark and type(ui.bookmark.removeItemByIndex) == "function" then
-							ui.bookmark:removeItemByIndex(index)
+						if is_new_note then
+							if type(highlight.deleteHighlight) == "function" then
+								highlight:deleteHighlight(index)
+							elseif ui.bookmark and type(ui.bookmark.removeItemByIndex) == "function" then
+								ui.bookmark:removeItemByIndex(index)
+								UIManager:setDirty(highlight.dialog or ui.dialog, "ui")
+							end
 						end
 					end,
 				},
 				{
 					text = _("Paste"),
-					enabled = anno.text ~= nil,
+					enabled = anno.text ~= nil and anno.text ~= "",
 					callback = function()
-						if dialog.addTextToInput then
+						if anno.text and anno.text ~= "" and dialog.addTextToInput then
 							dialog:addTextToInput(anno.text)
 						end
 					end,
@@ -770,22 +878,32 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 		and highlight.ui.annotation
 		and highlight.ui.bookmark
 
+	local sel_boxes = highlight.selected_text
+		and highlight.selected_text.sboxes
+		and U.copyTable(highlight.selected_text.sboxes)
+		or nil
+
 	-- Deferred by a tick, same as highlightSelection/lookupWikipedia
 	-- elsewhere in this file: calling it synchronously from inside the
 	-- showDict callstack can race with KOReader's own hold-release cleanup.
+	local has_prompt = G_reader_settings and G_reader_settings:readSetting("highlight_prompt")
 	UIManager:scheduleIn(0.05, function()
 		local orig_edit_note = rawget(highlight, "editNote")
 		local restored = false
-		local function restoreEditNote()
+		local restoreEditNote
+		restoreEditNote = function()
 			if not restored then
 				restored = true
 				highlight.editNote = orig_edit_note
+				if type(UIManager.unschedule) == "function" then
+					UIManager:unschedule(restoreEditNote)
+				end
 			end
 		end
 		if can_compact then
 			highlight.editNote = function(hl_self, index, is_new_note, text)
 				restoreEditNote()
-				if index and self:showCompactNoteDialog(hl_self, index, is_new_note, text) then
+				if index and self:showCompactNoteDialog(hl_self, index, is_new_note, text, sel_boxes) then
 					return
 				end
 				if orig_edit_note then
@@ -793,6 +911,10 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 				elseif type(hl_self.editNote) == "function" then
 					return hl_self:editNote(index, is_new_note, text)
 				end
+			end
+			if has_prompt then
+				-- Safety timer so an abandoned async prompt never leaves editNote hijacked.
+				UIManager:scheduleIn(15, restoreEditNote)
 			end
 		end
 
@@ -808,6 +930,11 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 		if not ok then
 			restoreEditNote()
 			logger.warn("FloatingDictionary: addNoteForSelection failed:", err)
+		elseif not has_prompt then
+			-- Without highlight_prompt, ReaderHighlight:showHighlightPrompt invokes
+			-- editNote synchronously; restoring here prevents leaking the override
+			-- if addNote() returned early without creating a highlight.
+			restoreEditNote()
 		end
 	end)
 
