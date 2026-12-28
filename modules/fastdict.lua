@@ -22,6 +22,7 @@ end
 local L10n = requireLocal("l10n")
 local _ = L10n.gettext
 local C = requireLocal("modules/constants")
+local MorphStemmer = requireLocal("modules/morph_stemmer")
 
 -- FastDict: in-process StarDict engine used to answer instant dictionary
 -- lookups. Pure LuaJIT module, no unconditional KOReader dependency of its own.
@@ -138,6 +139,82 @@ local function isWellFormedResults(results, words)
 		end
 	end
 	return true
+end
+
+local function hasAnyResult(results)
+	if type(results) ~= "table" then
+		return false
+	end
+	for i = 1, #results do
+		if type(results[i]) == "table" and #results[i] > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Detects lookup language(s) from book metadata first (doc_props.language),
+-- falling back to active dictionaries' .ifo lang= header (lang_in).
+local function getActiveLangs(rd, engine, dict_names)
+	local doc_lang = rd and rd.ui and rd.ui.doc_props and rd.ui.doc_props.language
+	local norm = MorphStemmer.normalizeLang(doc_lang)
+	if norm then
+		return { norm }
+	end
+	local langs, seen = {}, {}
+	local function addFromDict(d)
+		local raw = d and d.info and d.info.lang
+		if type(raw) ~= "string" or raw == "" then
+			return
+		end
+		local lang_in = raw:match("^([^%-_]+)") or raw
+		local code = MorphStemmer.normalizeLang(lang_in)
+		if code and not seen[code] then
+			seen[code] = true
+			langs[#langs + 1] = code
+		end
+	end
+	if engine then
+		if dict_names and #dict_names > 0 then
+			for _, name in ipairs(dict_names) do
+				addFromDict(engine.by_name and engine.by_name[name])
+			end
+		elseif engine.dicts then
+			for _, d in ipairs(engine.dicts) do
+				addFromDict(d)
+			end
+		end
+	end
+	return langs
+end
+
+local function tryMorphFallback(rd, engine, words, dict_names, results)
+	if #words == 0 or type(words[1]) ~= "string" or words[1] == "" then
+		return results, nil
+	end
+	local langs = getActiveLangs(rd, engine, dict_names)
+	if #langs == 0 then
+		return results, nil
+	end
+	local candidates = MorphStemmer.candidates(words[1], langs, 5)
+	if #candidates == 0 then
+		return results, nil
+	end
+	local tried = {}
+	for _, w in ipairs(words) do
+		tried[w] = true
+	end
+	for _, cand in ipairs(candidates) do
+		if not tried[cand] then
+			tried[cand] = true
+			local cand_results = engine:lookup_words({ cand }, dict_names)
+			if isWellFormedResults(cand_results, { cand }) and #cand_results[1] > 0 then
+				results[1] = cand_results[1]
+				return results, cand
+			end
+		end
+	end
+	return results, nil
 end
 
 local M = {}
@@ -386,6 +463,13 @@ function FloatingDictionary:patchFastDict()
 				local results, why = engine:lookup_words(words, dict_names)
 				if results ~= nil and not isWellFormedResults(results, words) then
 					return nil, "malformed engine result"
+				end
+				if results ~= nil and not hasAnyResult(results) then
+					local matched_cand
+					results, matched_cand = tryMorphFallback(rd, engine, words, dict_names, results)
+					if matched_cand then
+						logger.dbg(string.format("FastDict: morph fallback %q -> %q", words[1], matched_cand))
+					end
 				end
 				return results, why
 			end)
