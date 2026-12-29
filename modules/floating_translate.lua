@@ -325,6 +325,25 @@ function M.translateWithFallback(opts)
 	return { err = tostring(err or "Translation failed") }
 end
 
+local function closeHighlightDialog(plugin, ui_highlight)
+	local hl = (type(ui_highlight) == "table" and ui_highlight) or (plugin.ui and plugin.ui.highlight)
+	if hl and hl.highlight_dialog then
+		local hl_dialog = hl.highlight_dialog
+		hl.highlight_dialog = nil
+		pcall(UIManager.close, UIManager, hl_dialog)
+	end
+end
+
+local function snapshotWindowStack()
+	local before = {}
+	for _, entry in ipairs(UIManager._window_stack or {}) do
+		if entry and entry.widget then
+			before[entry.widget] = true
+		end
+	end
+	return before
+end
+
 local function extractBoxesFromHighlight(plugin, ui_highlight)
 	local hl = (type(ui_highlight) == "table" and ui_highlight) or (plugin.ui and plugin.ui.highlight)
 	local sel = (hl and hl.selected_text)
@@ -494,12 +513,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	local bridge_close_callback = opts.bridge_close_callback
 	local orig_ui_highlight = opts.ui_highlight
 	local ui_highlight = (type(orig_ui_highlight) == "table" and orig_ui_highlight) or nil
-	local active_hl = ui_highlight or (self.ui and self.ui.highlight)
-	if active_hl and active_hl.highlight_dialog then
-		local hl_dialog = active_hl.highlight_dialog
-		active_hl.highlight_dialog = nil
-		pcall(UIManager.close, UIManager, hl_dialog)
-	end
+	closeHighlightDialog(self, ui_highlight)
 	local note_index = opts.note_index
 	local orig_args = opts.orig_args
 	local translator_self = opts.translator_self
@@ -624,8 +638,11 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 		plugin:closeTranslatePopup()
 		local orig_fn = Translator._floatingdictionary_orig_showTranslation
 		if not orig_fn then
+			invokeBridgeClose()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 			return true
 		end
+		local before = snapshotWindowStack()
 		plugin._opening_native_translator = true
 		local detailed_view = true
 		if orig_args and orig_args.detailed_view ~= nil then
@@ -645,6 +662,14 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 		plugin._opening_native_translator = false
 		if not ok then
 			logger.warn("FloatingDictionary: native translator fallback failed:", err)
+			invokeBridgeClose()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
+		elseif type(plugin.armExternalHighlightCleanup) == "function" then
+			plugin:armExternalHighlightCleanup(dict_self, before, {
+				keep_highlight_on_open = true,
+				ui_highlight = ui_highlight,
+				on_finish = invokeBridgeClose,
+			})
 		end
 		return true
 	end
@@ -803,7 +828,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	end
 
 	local popup = CardRenderer.createPopup(self, payload, {
-		dialog = nil,
+		dialog = (self.ui and self.ui.dialog) or (dict_self and dict_self.dialog) or self.ui,
 		result_count = 1,
 		anchor_top = U.shouldAnchorTop(boxes),
 		boxes = boxes,
@@ -856,11 +881,45 @@ function FloatingDictionary:patchTranslator()
 		local boxes = (bridge and bridge.boxes) or extractBoxesFromHighlight(plugin, ui_highlight)
 		local cascade_ctx = bridge and bridge.cascade_ctx or nil
 		local bridge_close_callback = bridge and bridge.close_callback or nil
+		local abort_cleaned = false
+
+		local function cleanupOnAbort()
+			if abort_cleaned then
+				return
+			end
+			abort_cleaned = true
+			closeHighlightDialog(plugin, ui_highlight)
+			if bridge_close_callback then
+				pcall(bridge_close_callback)
+			end
+			CardRenderer.clearSession(plugin, plugin.ui and plugin.ui.dictionary, ui_highlight)
+		end
 
 		local function runOnline()
+			local before_wifi = snapshotWindowStack()
+			local rerun_started = false
 			if NetworkMgr:willRerunWhenOnline(function()
+				rerun_started = true
+				if bridge then
+					plugin._pending_bridge_ctx = bridge
+				end
 				Translator.showTranslation(translator_self, text, detailed_view, source_lang, target_lang, ui_highlight, index)
 			end) then
+				if type(plugin.armExternalHighlightCleanup) == "function" then
+					plugin:armExternalHighlightCleanup(plugin.ui and plugin.ui.dictionary, before_wifi, {
+						keep_highlight_on_open = true,
+						ui_highlight = ui_highlight,
+						skip_if = function()
+							return rerun_started
+						end,
+						on_finish = function()
+							closeHighlightDialog(plugin, ui_highlight)
+							if bridge_close_callback then
+								pcall(bridge_close_callback)
+							end
+						end,
+					})
+				end
 				return
 			end
 
@@ -911,6 +970,7 @@ function FloatingDictionary:patchTranslator()
 					return
 				end
 				if not completed then
+					cleanupOnAbort()
 					plugin:notify(_("Translation interrupted."))
 					return
 				end
@@ -937,6 +997,7 @@ function FloatingDictionary:patchTranslator()
 				else
 					local err = type(result) == "table" and result.err or ""
 					logger.warn("FloatingDictionary: translation failed:", err)
+					cleanupOnAbort()
 					plugin:notify(T(_("Translation failed: %1"), tostring(err)))
 				end
 			end)

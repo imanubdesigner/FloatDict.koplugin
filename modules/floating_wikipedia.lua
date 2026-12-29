@@ -553,7 +553,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 
 		local function buildPopup(thumb_widget, thumb_bb)
 			return CardRenderer.createPopup(plugin, payload, {
-				dialog = wiki_self and wiki_self.dialog or nil,
+				dialog = (wiki_self and wiki_self.dialog) or (plugin.ui and plugin.ui.dialog) or plugin.ui,
 				thumbnail_widget = thumb_widget,
 				thumbnail_bb = thumb_bb,
 				result_count = total,

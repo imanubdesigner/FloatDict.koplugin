@@ -692,11 +692,20 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, opts)
 	opts = opts or {}
 	local max_attempts = opts.keep_highlight_on_open and 20 or 8
 	local owner = self
+	local function shouldSkip()
+		return type(opts.skip_if) == "function" and opts.skip_if() == true
+	end
 	local function finish()
+		if shouldSkip() then
+			return
+		end
 		owner.selection_snapshot = nil
+		if type(opts.on_finish) == "function" then
+			pcall(opts.on_finish)
+		end
 		pcall(function()
 			if type(owner.scheduleClearOriginalHighlight) == "function" then
-				owner:scheduleClearOriginalHighlight(dict_self)
+				owner:scheduleClearOriginalHighlight(dict_self, opts.ui_highlight)
 			else
 				owner:clearOriginalHighlight(dict_self)
 				owner:clearSelection()
@@ -706,6 +715,9 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, opts)
 
 	local attempts = 0
 	local function poll()
+		if shouldSkip() then
+			return
+		end
 		attempts = attempts + 1
 		local new_widgets = {}
 		for _, entry in ipairs(UIManager._window_stack or {}) do
@@ -731,6 +743,9 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, opts)
 						-- (e.g. WordReference or Assistant's Trapper message)
 						-- was just replaced by the plugin's actual window.
 						UIManager:scheduleIn(0.2, function()
+							if shouldSkip() then
+								return
+							end
 							local replacement_found = false
 							for _, entry in ipairs(UIManager._window_stack or {}) do
 								local next_w = entry.widget

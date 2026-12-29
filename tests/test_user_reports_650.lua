@@ -700,4 +700,195 @@ do
     T.check(#notified == 1, "external button error surfaces notification instead of failing silently")
 end
 
+-- ============================================================================
+-- 5. Residual highlight clear & e-ink refresh guarantees
+-- ============================================================================
+do
+    local CardRenderer = requireLocal("modules/card_renderer")
+    local orig_setDirty = UIManager.setDirty
+    local orig_defaults = G_defaults
+    local dirty_calls = {}
+    UIManager.setDirty = function(_, target, mode)
+        table.insert(dirty_calls, { target = target, mode = mode })
+    end
+
+    local reader_dialog = { tag = "reader_ui" }
+    local plugin = makePlugin()
+    plugin.ui = {
+        dialog = reader_dialog,
+        dictionary = { dialog = reader_dialog },
+        handleEvent = noop,
+    }
+
+    -- 5a. Delayed clear with hold_pos == nil (clear() returns nil) forces setDirty(dialog, "ui")
+    G_defaults = {
+        readSetting = function(_, k)
+            if k == "DELAY_CLEAR_HIGHLIGHT_S" then return 0.5 end
+        end,
+    }
+    local clear_calls = 0
+    local hl_nil_hold = {
+        dialog = reader_dialog,
+        clear_id = nil,
+        getClearId = function(self)
+            self.clear_id = "cid-1"
+            return self.clear_id
+        end,
+        clear = function(self, cid)
+            if cid and cid ~= self.clear_id then return end
+            self.clear_id = nil
+            clear_calls = clear_calls + 1
+            return nil -- simulates KOReader ReaderHighlight:clear() when hold_pos == nil
+        end,
+    }
+    scheduled = {}
+    dirty_calls = {}
+    CardRenderer.clearSession(plugin, nil, hl_nil_hold)
+    T.check(#scheduled == 1 and scheduled[1].delay == 0.5,
+        "CardRenderer.clearSession forwards ui_highlight and schedules delayed clear")
+    scheduled[1].fn()
+    T.check(clear_calls == 1 and #dirty_calls == 1
+        and dirty_calls[1].target == reader_dialog and dirty_calls[1].mode == "ui",
+        "Delayed highlight:clear() returning nil forces UIManager:setDirty(dialog, 'ui')")
+
+    -- 5b. Delayed clear with hold_pos ~= nil (clear() returns true) does NOT duplicate setDirty
+    local hl_active_hold = {
+        dialog = reader_dialog,
+        clear_id = nil,
+        getClearId = function(self)
+            self.clear_id = "cid-2"
+            return self.clear_id
+        end,
+        clear = function(self, cid)
+            if cid and cid ~= self.clear_id then return end
+            self.clear_id = nil
+            return true -- simulates KOReader ReaderHighlight:clear() already calling setDirty
+        end,
+    }
+    scheduled = {}
+    dirty_calls = {}
+    plugin:scheduleClearOriginalHighlight(nil, hl_active_hold)
+    scheduled[1].fn()
+    T.check(#dirty_calls == 0,
+        "Delayed highlight:clear() returning true does not double-dirty UIManager")
+
+    -- 5c. Stale timer when a new selection invalidated clear_id skips clear and setDirty
+    local stale_clears = 0
+    local hl_stale = {
+        dialog = reader_dialog,
+        clear_id = nil,
+        getClearId = function(self)
+            self.clear_id = "cid-old"
+            return self.clear_id
+        end,
+        clear = function()
+            stale_clears = stale_clears + 1
+            return nil
+        end,
+    }
+    scheduled = {}
+    dirty_calls = {}
+    plugin:scheduleClearOriginalHighlight(nil, hl_stale)
+    hl_stale.clear_id = nil -- invalidated by a newer selection
+    scheduled[1].fn()
+    T.check(stale_clears == 0 and #dirty_calls == 0,
+        "Stale highlight clear timer aborts cleanly without clearing or dirtying")
+
+    -- 5d. Synchronous path (delay == 0) forces setDirty when clear() returns nil
+    G_defaults = { readSetting = function() return 0 end }
+    dirty_calls = {}
+    clear_calls = 0
+    plugin:scheduleClearOriginalHighlight(nil, hl_nil_hold)
+    T.check(clear_calls == 1 and #dirty_calls == 1
+        and dirty_calls[1].target == reader_dialog and dirty_calls[1].mode == "ui",
+        "Synchronous highlight:clear() returning nil forces UIManager:setDirty(dialog, 'ui')")
+
+    -- 5e. Dictionary / Small Menu -> Translate bridge preserves dict_close_callback
+    local captured_bridge
+    local close_cb = function() end
+    plugin.isFloatingTranslateEnabled = function() return true end
+    plugin.translateText = function(self)
+        captured_bridge = self._pending_bridge_ctx
+        return true
+    end
+    plugin.closeAllCards = noop
+    package.loaded["ui/network/manager"] = { runWhenOnline = function(_, fn) fn() end }
+    plugin:runAction(C.ACTION_TRANSLATE, plugin.ui.dictionary, "word", close_cb)
+    T.check(captured_bridge ~= nil and captured_bridge.close_callback == close_cb,
+        "runAction(ACTION_TRANSLATE) preserves dict_close_callback in _pending_bridge_ctx")
+    captured_bridge = nil
+    plugin:runSmallMenuAction(C.ACTION_TRANSLATE, plugin.ui.dictionary, "word", "word", close_cb)
+    T.check(captured_bridge ~= nil and captured_bridge.close_callback == close_cb,
+        "runSmallMenuAction(ACTION_TRANSLATE) preserves dict_close_callback in _pending_bridge_ctx")
+
+    -- 5f. animation.lua partial-region wipe preserves refreshes outside card region
+    local anim_refreshes = {}
+    local anim_ui = {
+        _window_stack = {
+            {
+                widget = {
+                    paintTo = noop,
+                },
+                x = 0,
+                y = 0,
+            },
+        },
+        _dirty = {},
+        _refresh_func_stack = {},
+        _refresh_stack = {
+            -- Inside card region (0, 600, 800, 400): already repainted by wipe
+            { mode = "partial", region = { x = 20, y = 620, w = 200, h = 100 } },
+            -- Outside card region (reader highlight at y = 120): must be kept!
+            { mode = "ui", region = { x = 50, y = 120, w = 180, h = 30 } },
+        },
+        _refresh = noop,
+        yieldToEPDC = noop,
+    }
+    local fake_screen = package.loaded["device"].screen
+    local fake_bb = {
+        getWidth = function() return 800 end,
+        getHeight = function() return 1000 end,
+        getType = function() return 1 end,
+        blitFrom = noop,
+        copy = function(self) return self end,
+        free = noop,
+    }
+    fake_screen.bb = fake_bb
+    fake_screen.swipe_animations = true
+    fake_screen.swipe_forward = true
+    fake_screen.saved_bb = fake_bb
+    fake_screen.saved_region = { x = 0, y = 600, w = 800, h = 400 }
+    fake_screen.refreshUI = noop
+    fake_screen.beforePaint = noop
+    fake_screen.afterPaint = noop
+    local refresh_methods = {
+        ui = function(_, x, y, w, h)
+            table.insert(anim_refreshes, { mode = "ui", x = x, y = y, w = w, h = h })
+        end,
+        partial = function(_, x, y, w, h)
+            table.insert(anim_refreshes, { mode = "partial", x = x, y = y, w = w, h = h })
+        end,
+        full = function(_, x, y, w, h)
+            table.insert(anim_refreshes, { mode = "full", x = x, y = y, w = w, h = h })
+        end,
+    }
+    package.loaded["userpatch"] = {
+        getUpValue = function(_, name)
+            if name == "refresh_methods" then return refresh_methods end
+            if name == "update_dither" then return function(d) return d end end
+        end,
+    }
+    package.loaded["dbg"] = { v = noop }
+    UIManager._floatingdictionary_repaint_patched = nil
+    UIManager._repaint = noop
+    package.loaded["floatingdictionary.modules/animation"] = nil
+    requireLocal("modules/animation")
+    UIManager._repaint(anim_ui)
+    T.check(#anim_refreshes == 1 and anim_refreshes[1].mode == "ui" and anim_refreshes[1].y == 120,
+        "animation.lua partial wipe preserves refreshes outside animated card region (got " .. #anim_refreshes .. ")")
+
+    UIManager.setDirty = orig_setDirty
+    G_defaults = orig_defaults
+end
+
 T.finish("test_user_reports_650")

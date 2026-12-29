@@ -327,6 +327,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 				self._pending_bridge_ctx = {
 					boxes = top_frame and top_frame.boxes or nil,
 					cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+					close_callback = dict_close_callback,
 				}
 			end
 			self:closeAllCards(false, true)
@@ -341,6 +342,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 				self._pending_bridge_ctx = {
 					boxes = top_frame and top_frame.boxes or nil,
 					cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+					close_callback = dict_close_callback,
 				}
 			end
 			self:closeAllCards(false, true)
@@ -1016,10 +1018,28 @@ end
 -- can find their reading position immediately after dismissing the popup.
 -- Uses highlight:getClearId() so a fresh selection made before the timer fires
 -- is never cleared by a stale timer.
-function FloatingDictionary:scheduleClearOriginalHighlight(dict_self)
-	local highlight = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+function FloatingDictionary:scheduleClearOriginalHighlight(dict_self, ui_highlight)
+	local highlight = (dict_self and dict_self.highlight)
+		or (type(ui_highlight) == "table" and ui_highlight or nil)
+		or (self.ui and self.ui.highlight)
 	if dict_self then
 		dict_self.highlight = nil
+	end
+
+	local dirty_target = (highlight and highlight.dialog)
+		or (dict_self and dict_self.dialog)
+		or (self.ui and self.ui.dialog)
+		or self.ui
+
+	local function runClear(clear_id)
+		local cleared = false
+		if highlight and type(highlight.clear) == "function" then
+			local ok_c, res = pcall(highlight.clear, highlight, clear_id)
+			cleared = ok_c and res == true
+		end
+		if not cleared and dirty_target and type(UIManager.setDirty) == "function" then
+			pcall(UIManager.setDirty, UIManager, dirty_target, "ui")
+		end
 	end
 
 	local delay = 0
@@ -1033,16 +1053,18 @@ function FloatingDictionary:scheduleClearOriginalHighlight(dict_self)
 	if highlight and delay > 0 and type(highlight.getClearId) == "function" and type(UIManager.scheduleIn) == "function" then
 		local ok_id, clear_id = pcall(highlight.getClearId, highlight)
 		if ok_id and clear_id then
+			local tracked_id = (highlight.clear_id == clear_id)
 			UIManager:scheduleIn(delay, function()
-				pcall(highlight.clear, highlight, clear_id)
+				if tracked_id and highlight.clear_id ~= clear_id then
+					return
+				end
+				runClear(clear_id)
 			end)
 			return
 		end
 	end
 
-	if highlight and type(highlight.clear) == "function" then
-		pcall(highlight.clear, highlight)
-	end
+	runClear(nil)
 	self:clearSelection()
 end
 
@@ -1636,6 +1658,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			self._pending_bridge_ctx = {
 				boxes = top_frame and top_frame.boxes or nil,
 				cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+				close_callback = dict_close_callback,
 			}
 		end
 		self:closeAllCards(false, action_id == C.SMALL_MENU_ACTION_ADD_NOTE or action_id == C.ACTION_HIGHLIGHT)

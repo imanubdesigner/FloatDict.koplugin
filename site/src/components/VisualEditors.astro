@@ -19,7 +19,6 @@ const editors = [
     label: "Popup Appearance",
     caption: "Fixed-height modal with live preview, 5-way positioning, auto-fit or fixed card height, transitions, and steppers.",
     variant: "sage" as const,
-    featured: true,
     src: `${base}assets/screenshots/look.png`,
     alt: "FloatDict Customize appearance editor showing Kobo Compact style preview, 5-way position controls (Near word, Screen edge, Top, Center, Bottom), Minimal mode, Fixed card height off, Card transition animations, Max card height (auto-fit) 50%, and numeric steppers on KOReader.",
     href: `${base}docs/settings/#appearance`,
@@ -40,6 +39,7 @@ const editors = [
   <div class="container">
     <header class="editors-header">
       <h2 id="editors-title">Visual editors, <span class="heading-accent">built for e-ink</span></h2>
+      <span class="section-accent-bar" aria-hidden="true"></span>
       <p class="editors-lead">
         Configure buttons, popup appearance, and highlight styles directly on your reader with live previews.
       </p>
@@ -47,9 +47,9 @@ const editors = [
 
     <div class="editors-grid">
       {editors.map((item) => (
-        <figure class:list={["editor-item", item.featured && "editor-item--featured"]}>
+        <figure class="editor-item">
           <a class="editor-frame-link" href={item.href} aria-label={`${item.label} documentation`}>
-            <EreaderFrame variant={item.variant} size={item.featured ? "lg" : "md"}>
+            <EreaderFrame variant={item.variant} size="md">
               <img
                 src={item.src}
                 alt={item.alt}
@@ -81,9 +81,9 @@ const editors = [
   }
 
   .editors-header {
-    max-width: 48ch;
-    margin: 0 auto clamp(var(--space-lg), 3.5vw, var(--space-2xl));
-    text-align: center;
+    max-width: 48rem;
+    margin: 0 0 clamp(var(--space-lg), 3.5vw, var(--space-2xl));
+    text-align: left;
   }
 
   .editors-header h2 {
@@ -96,7 +96,8 @@ const editors = [
   }
 
   .editors-lead {
-    margin-top: var(--space-sm);
+    max-width: 52ch;
+    margin-top: 0;
     font-size: var(--text-md);
     line-height: 1.56;
     color: var(--color-ink-2);
@@ -105,27 +106,23 @@ const editors = [
 
   .editors-grid {
     display: grid;
-    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.06fr) minmax(0, 0.98fr);
-    align-items: end;
-    gap: clamp(var(--space-lg), 3vw, var(--space-xl));
-    max-width: 1120px;
-    margin: 0 auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: clamp(var(--space-lg), 2.5vw, var(--space-xl));
   }
 
   .editor-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-md);
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    justify-items: center;
+    row-gap: var(--space-md);
     margin: 0;
-  }
-
-  .editor-item--featured {
-    padding-bottom: 0;
   }
 
   .editor-frame-link {
     display: block;
+    align-self: end;
     width: 100%;
     text-decoration: none;
     border-radius: 24px;
@@ -196,7 +193,16 @@ const editors = [
     .editors-grid {
       grid-template-columns: minmax(0, 1fr);
       max-width: 400px;
+      margin-inline: auto;
       gap: var(--space-xl);
+    }
+
+    .editor-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      grid-row: auto;
+      gap: var(--space-md);
     }
   }
 </style>

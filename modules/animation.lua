@@ -243,7 +243,16 @@ if not UIManager._floatingdictionary_repaint_patched then
 
 				local kept_refreshes = {}
 				for _, refresh in ipairs(self._refresh_stack) do
-					if refresh.mode == "full" then
+					local outside_region = false
+					if region then
+						local rr = refresh.region
+						if not rr or rr.x < base_x or rr.y < base_y
+							or (rr.x + rr.w) > (base_x + anim_w)
+							or (rr.y + rr.h) > (base_y + anim_h) then
+							outside_region = true
+						end
+					end
+					if refresh.mode == "full" or outside_region then
 						table.insert(kept_refreshes, refresh)
 					end
 				end

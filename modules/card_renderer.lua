@@ -1,4 +1,5 @@
 local Device = require("device")
+local UIManager = require("ui/uimanager")
 
 local function requireLocal(name)
 	local loader = package.loaded["floatingdictionary._require"]
@@ -215,7 +216,7 @@ function CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 	plugin.cascade_dict_self = nil
 	plugin.selection_snapshot = nil
 	if type(plugin.scheduleClearOriginalHighlight) == "function" then
-		plugin:scheduleClearOriginalHighlight(target_dict_self)
+		plugin:scheduleClearOriginalHighlight(target_dict_self, ui_highlight)
 		return
 	end
 	local highlight = (target_dict_self and target_dict_self.highlight)
@@ -224,8 +225,19 @@ function CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 	if target_dict_self then
 		target_dict_self.highlight = nil
 	end
+	local cleared = false
 	if highlight and type(highlight.clear) == "function" then
-		pcall(highlight.clear, highlight)
+		local ok_c, res = pcall(highlight.clear, highlight)
+		cleared = ok_c and res == true
+	end
+	if not cleared and type(UIManager.setDirty) == "function" then
+		local dirty_target = (highlight and highlight.dialog)
+			or (target_dict_self and target_dict_self.dialog)
+			or (plugin.ui and plugin.ui.dialog)
+			or plugin.ui
+		if dirty_target then
+			pcall(UIManager.setDirty, UIManager, dirty_target, "ui")
+		end
 	end
 	if type(plugin.clearSelection) == "function" then
 		plugin:clearSelection()

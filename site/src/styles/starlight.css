@@ -39,6 +39,19 @@
   --docs-control-ink: #39433E;
   --docs-control-hover: #DDE5DF;
   --docs-control-strong: #A8B1AA;
+  --docs-search-bg: #FCFBF7;
+  --docs-search-border: #C5CAC4;
+  --docs-search-hover-border: #426E63;
+  --docs-search-hover-bg: #F6F9F7;
+  --docs-search-kbd-bg: #EDECE5;
+  --docs-search-kbd-border: #D2D5CF;
+  --docs-modal-backdrop: rgb(21 29 26 / 0.46);
+  --docs-modal-bg: #F3F2EC;
+  --docs-modal-card: #FCFBF7;
+  --docs-modal-card-hover: #F4F8F6;
+  --docs-modal-shadow: 0 24px 64px -16px rgb(21 29 26 / 0.34), 0 4px 16px -4px rgb(21 29 26 / 0.14);
+  --docs-mark-color: #426E63;
+  --docs-mark-bg: rgb(66 110 99 / 0.12);
   color-scheme: light;
 }
 
@@ -69,6 +82,19 @@
   --docs-control-ink: #C7CCC6;
   --docs-control-hover: #222C27;
   --docs-control-strong: #55625B;
+  --docs-search-bg: #1E2823;
+  --docs-search-border: #3C433F;
+  --docs-search-hover-border: #91B5A4;
+  --docs-search-hover-bg: #24312B;
+  --docs-search-kbd-bg: #26312C;
+  --docs-search-kbd-border: #3C433F;
+  --docs-modal-backdrop: rgb(8 12 10 / 0.68);
+  --docs-modal-bg: #1A231F;
+  --docs-modal-card: #222C27;
+  --docs-modal-card-hover: #28352F;
+  --docs-modal-shadow: 0 28px 68px -16px rgb(0 0 0 / 0.68), 0 6px 20px -4px rgb(0 0 0 / 0.42);
+  --docs-mark-color: #91B5A4;
+  --docs-mark-bg: rgb(145 181 164 / 0.15);
   color-scheme: dark;
 }
 
@@ -304,4 +330,193 @@ h1#_top {
     padding-inline-start: 0.6rem;
     font-size: 0.82rem;
   }
+}
+
+/* Starlight top navbar: centered search bar between logo and right actions */
+
+@media (min-width: 50rem) {
+  header.header > div.header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    align-content: center;
+    gap: var(--sl-nav-gap);
+  }
+
+  header.header > div.header > .title-wrapper {
+    justify-self: start;
+  }
+
+  header.header > div.header > :has(site-search) {
+    justify-self: center;
+    justify-content: center;
+    width: auto;
+  }
+
+  header.header > div.header > .right-group {
+    justify-self: end;
+  }
+
+  site-search button[data-open-modal] {
+    width: clamp(14rem, 28vw, 24rem);
+    max-width: 100%;
+    height: 2.35rem;
+    padding-inline: 0.85rem 0.55rem;
+    border: 1px solid var(--docs-search-border);
+    border-radius: 10px;
+    background-color: var(--docs-search-bg);
+    color: var(--sl-color-gray-2);
+    box-shadow: 0 1px 2px rgb(29 38 35 / 0.04);
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease,
+      color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  site-search button[data-open-modal] svg {
+    color: var(--sl-color-gray-3);
+    transition: color 150ms ease;
+  }
+
+  site-search button[data-open-modal]:hover {
+    border-color: var(--docs-search-hover-border);
+    background-color: var(--docs-search-hover-bg);
+    color: var(--sl-color-text);
+    box-shadow: 0 0 0 3px var(--docs-mark-bg);
+  }
+
+  site-search button[data-open-modal]:hover svg {
+    color: var(--docs-search-hover-border);
+  }
+
+  site-search button[data-open-modal] > kbd {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2em;
+    padding: 0.14rem 0.42rem;
+    border: 1px solid var(--docs-search-kbd-border);
+    border-radius: 5px;
+    background-color: var(--docs-search-kbd-bg);
+    color: var(--sl-color-gray-2);
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+}
+
+/* Pagefind search modal: blurred backdrop, crisp cards, brand green marks */
+
+site-search dialog::backdrop {
+  background-color: var(--docs-modal-backdrop);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+site-search dialog {
+  background-color: var(--docs-modal-bg);
+  border: 1px solid var(--sl-color-hairline-shade);
+  box-shadow: var(--docs-modal-shadow);
+}
+
+@media (min-width: 50rem) {
+  site-search dialog {
+    border-radius: 14px;
+  }
+}
+
+#starlight__search {
+  --pagefind-ui-primary: var(--sl-color-accent);
+  --pagefind-ui-text: var(--sl-color-gray-2);
+  --pagefind-ui-background: var(--docs-modal-card);
+  --pagefind-ui-border: var(--sl-color-hairline);
+  --pagefind-ui-border-radius: 10px;
+}
+
+#starlight__search .pagefind-ui__search-input {
+  background-color: var(--docs-modal-card);
+  border: 1px solid var(--docs-search-border);
+  border-radius: 10px;
+  color: var(--sl-color-text);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+#starlight__search .pagefind-ui__search-input:focus {
+  border-color: var(--docs-search-hover-border);
+  box-shadow: 0 0 0 3px var(--docs-mark-bg);
+  outline: none;
+}
+
+#starlight__search .pagefind-ui__message {
+  color: var(--sl-color-gray-3);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+#starlight__search .pagefind-ui__result-inner {
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: var(--docs-modal-card);
+  box-shadow: 0 2px 8px -2px rgb(29 38 35 / 0.06);
+  gap: 0;
+}
+
+#starlight__search .pagefind-ui__result-inner > :first-child,
+#starlight__search .pagefind-ui__result-inner > :last-child {
+  border-radius: 0;
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)),
+#starlight__search .pagefind-ui__result-nested {
+  background-color: var(--docs-modal-card);
+  transition: background-color 130ms ease;
+}
+
+#starlight__search .pagefind-ui__result-nested {
+  border-top: 1px solid var(--sl-color-hairline-light);
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):hover,
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):focus-within,
+#starlight__search .pagefind-ui__result-nested:hover,
+#starlight__search .pagefind-ui__result-nested:focus-within {
+  background-color: var(--docs-modal-card-hover);
+  outline: 1px solid var(--sl-color-accent);
+  outline-offset: -1px;
+}
+
+#starlight__search .pagefind-ui__result-link {
+  color: var(--sl-color-text);
+}
+
+#starlight__search .pagefind-ui__result-title:not(:where(.pagefind-ui__result-nested *)):hover .pagefind-ui__result-link,
+#starlight__search .pagefind-ui__result-nested:hover .pagefind-ui__result-link {
+  color: var(--sl-color-text-accent);
+}
+
+#starlight__search mark,
+#starlight__search .pagefind-ui__result-excerpt mark {
+  color: var(--docs-mark-color);
+  background-color: var(--docs-mark-bg);
+  font-weight: 600;
+  padding: 0.05em 0.28em;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+#starlight__search .pagefind-ui__button {
+  border: 1px solid var(--docs-search-border);
+  border-radius: 8px;
+  background-color: var(--docs-modal-card);
+  color: var(--sl-color-text);
+  font-weight: 500;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+#starlight__search .pagefind-ui__button:hover {
+  border-color: var(--docs-search-hover-border);
+  background-color: var(--docs-search-hover-bg);
+  color: var(--sl-color-text-accent);
 }

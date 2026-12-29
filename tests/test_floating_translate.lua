@@ -895,6 +895,191 @@ do
     plugin:patchTranslator()
 end
 
+-- Residual highlight regression: dialog wiring, abort cleanup, Wi-Fi cancel, and Details close
+do
+    local ui_mod = package.loaded["ui/uimanager"]
+    local orig_sched = ui_mod.scheduleIn
+    local orig_stack = ui_mod._window_stack
+    local orig_net = package.loaded["ui/network/manager"].willRerunWhenOnline
+    local orig_dismiss = package.loaded["ui/trapper"].dismissableRunInSubprocess
+
+    local sched_queue = {}
+    local win_stack = {}
+    ui_mod._window_stack = win_stack
+    ui_mod.scheduleIn = function(_, delay, fn)
+        table.insert(sched_queue, { delay = delay, fn = fn })
+    end
+
+    local function drainScheduled()
+        local guard = 0
+        while #sched_queue > 0 and guard < 40 do
+            guard = guard + 1
+            local item = table.remove(sched_queue, 1)
+            item.fn()
+        end
+    end
+
+    local EP = requireLocal("modules/external_plugins")
+    local reader_dialog = { tag = "reader_ui_dialog" }
+    local clear_events = {}
+    local active_hl = {
+        hold_pos = { x = 10, y = 20 },
+        clear = function(self)
+            self.hold_pos = nil
+            return true
+        end,
+    }
+    local reg_plugin = setmetatable({
+        ui = {
+            dialog = reader_dialog,
+            dictionary = { dialog = reader_dialog, highlight = active_hl },
+            highlight = active_hl,
+        },
+        scheduleClearOriginalHighlight = function(_, dict_arg, hl_arg)
+            table.insert(clear_events, { dict = dict_arg, hl = hl_arg })
+        end,
+    }, { __index = plugin })
+    FT.attach(reg_plugin)
+    EP.attach(reg_plugin)
+    reg_plugin:patchTranslator()
+
+    -- 1. showFloatingTranslationCard wires reader dialog (not nil)
+    captured_popups = {}
+    reg_plugin:showFloatingTranslationCard({
+        source_text = "hello",
+        translated_text = "ciao",
+        engine_label = "Google Translate",
+        source_lang = "en",
+        target_lang = "it",
+    })
+    T.check(#captured_popups == 1 and captured_popups[1].dialog == reader_dialog,
+        "Floating Translate passes reader ui.dialog to CardRenderer.createPopup (not nil)")
+
+    -- 2. Trapper interrupted cleans up highlight_dialog, bridge_close_callback, and session
+    local hl_dlg = { tag = "hl_dlg_abort" }
+    active_hl.highlight_dialog = hl_dlg
+    clear_events = {}
+    closed_popups = {}
+    local bridge_closed = 0
+    reg_plugin._pending_bridge_ctx = {
+        boxes = { { x = 10, y = 100, w = 80, h = 24 } },
+        close_callback = function() bridge_closed = bridge_closed + 1 end,
+    }
+    package.loaded["ui/network/manager"].willRerunWhenOnline = function() return false end
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = function() return false, nil end
+    Translator:showTranslation("hello", true, "en", "it", active_hl, nil)
+    T.check(active_hl.highlight_dialog == nil and bridge_closed == 1 and #clear_events == 1 and clear_events[1].hl == active_hl,
+        "Translate Trapper interrupt closes highlight_dialog, runs bridge_close_callback, and clears session")
+
+    -- 3. Translation error cleans up highlight_dialog, bridge_close_callback, and session
+    local hl_dlg_err = { tag = "hl_dlg_err" }
+    active_hl.highlight_dialog = hl_dlg_err
+    clear_events = {}
+    bridge_closed = 0
+    reg_plugin._pending_bridge_ctx = {
+        close_callback = function() bridge_closed = bridge_closed + 1 end,
+    }
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = function()
+        return true, { err = "HTTP 500" }
+    end
+    Translator:showTranslation("hello", true, "en", "it", active_hl, nil)
+    T.check(active_hl.highlight_dialog == nil and bridge_closed == 1 and #clear_events == 1,
+        "Translate error closes highlight_dialog, runs bridge_close_callback, and clears session")
+
+    -- 4. Wi-Fi prompt declined clears highlight_dialog, bridge_close_callback, and selection
+    local hl_dlg_wifi = { tag = "hl_dlg_wifi" }
+    local wifi_prompt = { tag = "wifi_confirm" }
+    active_hl.highlight_dialog = hl_dlg_wifi
+    clear_events = {}
+    sched_queue = {}
+    win_stack = {}
+    ui_mod._window_stack = win_stack
+    bridge_closed = 0
+    reg_plugin._pending_bridge_ctx = {
+        close_callback = function() bridge_closed = bridge_closed + 1 end,
+    }
+    package.loaded["ui/network/manager"].willRerunWhenOnline = function()
+        table.insert(win_stack, { widget = wifi_prompt })
+        return true
+    end
+    Translator:showTranslation("hello", true, "en", "it", active_hl, nil)
+    -- Initial poll attaches onCloseWidget to wifi_prompt without clearing yet
+    local first_poll = table.remove(sched_queue, 1)
+    first_poll.fn()
+    T.check(#clear_events == 0 and bridge_closed == 0,
+        "Wi-Fi prompt keeps selection alive while user decides")
+    -- User taps Cancel on Wi-Fi prompt
+    table.remove(win_stack, 1)
+    wifi_prompt:onCloseWidget()
+    drainScheduled()
+    T.check(active_hl.highlight_dialog == nil and bridge_closed == 1 and #clear_events == 1,
+        "Declining Wi-Fi prompt closes highlight_dialog, runs bridge_close_callback, and clears highlight")
+
+    -- 5. Wi-Fi prompt accepted skips abort cleanup and preserves _pending_bridge_ctx
+    local wifi_prompt2 = { tag = "wifi_confirm_yes" }
+    local saved_rerun
+    clear_events = {}
+    sched_queue = {}
+    win_stack = {}
+    ui_mod._window_stack = win_stack
+    captured_popups = {}
+    bridge_closed = 0
+    reg_plugin._pending_bridge_ctx = {
+        boxes = { { x = 10, y = 200, w = 80, h = 24 } },
+        close_callback = function() bridge_closed = bridge_closed + 1 end,
+    }
+    package.loaded["ui/network/manager"].willRerunWhenOnline = function(_, rerun_fn)
+        saved_rerun = rerun_fn
+        table.insert(win_stack, { widget = wifi_prompt2 })
+        return true
+    end
+    Translator:showTranslation("hello", true, "en", "it", active_hl, nil)
+    table.remove(sched_queue, 1).fn()
+    -- User connects Wi-Fi: rerun runs with online=true and preserved bridge context
+    package.loaded["ui/network/manager"].willRerunWhenOnline = function() return false end
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = function()
+        return true, { text = "ciao", engine_label = "Google Translate", source_lang = "en", target_lang = "it" }
+    end
+    table.remove(win_stack, 1)
+    saved_rerun()
+    wifi_prompt2:onCloseWidget()
+    drainScheduled()
+    T.check(#captured_popups == 1 and #clear_events == 0 and bridge_closed == 0,
+        "Accepting Wi-Fi prompt skips abort cleanup and opens floating card with preserved bridge")
+
+    -- 6. Details keeps highlight while native Translator is open, clears when it closes
+    local native_viewer = { tag = "native_textviewer" }
+    local orig_show = Translator._floatingdictionary_orig_showTranslation
+    Translator._floatingdictionary_orig_showTranslation = function()
+        table.insert(win_stack, { widget = native_viewer })
+    end
+    clear_events = {}
+    sched_queue = {}
+    win_stack = {}
+    ui_mod._window_stack = win_stack
+    local details_btn
+    for _, a in ipairs(captured_popups[1].actions) do
+        if a.id == C.ACTION_TRANSLATE_DETAILS then details_btn = a end
+    end
+    T.check(details_btn ~= nil, "Details button present for close-tracking test")
+    details_btn.callback()
+    table.remove(sched_queue, 1).fn()
+    T.check(#clear_events == 0 and bridge_closed == 0,
+        "Details preserves selection while native Translator dialog is open")
+    table.remove(win_stack, 1)
+    native_viewer:onCloseWidget()
+    drainScheduled()
+    T.check(#clear_events == 1 and bridge_closed == 1,
+        "Closing native Details Translator clears highlight and runs bridge_close_callback")
+
+    Translator._floatingdictionary_orig_showTranslation = orig_show
+    ui_mod.scheduleIn = orig_sched
+    ui_mod._window_stack = orig_stack
+    package.loaded["ui/network/manager"].willRerunWhenOnline = orig_net
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = orig_dismiss
+    plugin:patchTranslator()
+end
+
 -- unpatch clears owner so Translator reverts cleanly
 plugin:unpatchTranslator()
 local before = #orig_translator_calls
