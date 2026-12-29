@@ -1206,3 +1206,15 @@ msgstr "Pin Close right"
 
 msgid "%1 (Plugin)"
 msgstr "%1 (Plugin)"
+
+msgid "Max card height"
+msgstr "Max card height"
+
+msgid "Max card height (auto-fit)"
+msgstr "Max card height (auto-fit)"
+
+msgid "Max card height: %1 % (auto-fit)"
+msgstr "Max card height: %1 % (auto-fit)"
+
+msgid "Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."
+msgstr "Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."

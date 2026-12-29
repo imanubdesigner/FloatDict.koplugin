@@ -170,6 +170,7 @@ package.loaded["floatingdictionary._require"] = function(name)
 end
 
 local C = package.loaded["floatingdictionary._require"]("modules/constants")
+local Styles = package.loaded["floatingdictionary._require"]("modules/styles")
 local ButtonSettings = package.loaded["floatingdictionary._require"]("modules/button_settings")
 local AppearanceSettings = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
 local ButtonWidgets = package.loaded["floatingdictionary._require"]("modules/button_widgets")
@@ -294,13 +295,13 @@ do
     end
     local live_menu = fake_touchmenu.item_table_stack[1]
     local header_row, header_idx = findAppearanceRow(live_menu, "Kindle layout")
-    local toggle_row, toggle_idx = findAppearanceRow(live_menu, "Use icons for Kindle tabs")
-    local dict_row, dict_idx = findAppearanceRow(live_menu, "Dictionary tab icon")
+    local toggle_row = findAppearanceRow(live_menu, "Use icons for Kindle tabs")
+    local dict_row = findAppearanceRow(live_menu, "Dictionary tab icon")
     local top_row, top_idx = findAppearanceRow(live_menu, "Top bar height")
     local bottom_row, bottom_idx = findAppearanceRow(live_menu, "Bottom bar height")
     local _, custom_idx = findAppearanceRow(live_menu, "Customize appearance")
     local _, pos_idx = findAppearanceRow(live_menu, "Popup position")
-    local _, card_idx = findAppearanceRow(live_menu, "Card height")
+    local _, card_idx = findAppearanceRow(live_menu, "Max card height")
     local _, fixed_idx = findAppearanceRow(live_menu, "Fixed card height")
     local _, font_idx = findAppearanceRow(live_menu, "Popup font size")
     local _, thick_idx = findAppearanceRow(live_menu, "Popup border thickness")
@@ -317,26 +318,10 @@ do
         "Appearance separates Customize appearance and sections 1, 2, 3, and conditional section 4 cleanly")
     T.check(header_row and header_row.enabled == false
         and header_idx > anim_idx
-        and toggle_row and dict_row and top_row and bottom_row
-        and toggle_idx == header_idx + 1 and dict_idx == toggle_idx + 1
-        and top_idx == dict_idx + 1 and bottom_idx == top_idx + 1,
-        "Kindle layout section appends non-clickable header + 4 rows after section 3 via item_table_stack")
-
-    -- Dictionary tab icon is disabled while Use icons for Kindle tabs is off
-    plugin:setKindleTabIconsEnabled(false)
-    T.check(dict_row.enabled_func() == false,
-        "Dictionary tab icon disabled when Use icons for Kindle tabs is OFF")
-    T.check(toggle_row.keep_menu_open == true,
-        "Use icons for Kindle tabs keeps menu open for live refresh")
-    local tm_updates = 0
-    local tm_mock = { updateItems = function() tm_updates = tm_updates + 1 end }
-    toggle_row.callback(tm_mock)
-    T.check(plugin:isKindleTabIconsEnabled() == true and tm_updates == 1 and tm_mock.item_table ~= nil,
-        "Use icons for Kindle tabs rebuilds menu and calls updateItems")
-    T.check(dict_row.enabled_func() == true,
-        "Dictionary tab icon enabled when Use icons for Kindle tabs is ON")
-    T.check(dict_row.text_func():find("none, using text", 1, true) ~= nil,
-        "Dictionary tab icon shows 'none, using text' by default")
+        and toggle_row == nil and dict_row == nil
+        and top_row and bottom_row
+        and top_idx == header_idx + 1 and bottom_idx == top_idx + 1,
+        "Kindle layout section appends non-clickable header + Top/Bottom bar height rows (tab icon controls moved to ButtonBarEditor)")
 
     shown_widgets = {}
     plugin:showKindleTopBarHeightDialog(nil)
@@ -408,6 +393,112 @@ do
     local tall_row = fake_popup:makeKindleTabsRow(600)
     T.check(tall_row[1].dimen.h == 80 and tall_row[1].underline_gap_actual == 2,
         "Taller Kindle top bar keeps full 80px touch area and constant 2px underline gap")
+end
+
+-- 5. Kindle breadcrumb + pinned Close keeps Close on row 1 so tab row gets 100% width;
+--    >= 85% deduplicates to 1 Close respecting custom icon priority.
+do
+    local captured_tabs_w = nil
+    local orig_make_tabs = Popup.makeKindleTabsRow
+    Popup.makeKindleTabsRow = function(self_p, w)
+        captured_tabs_w = w
+        return orig_make_tabs(self_p, w)
+    end
+    local p_crumb_w = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Nested.</p>",
+        pin_close_right = true,
+        breadcrumb_labels = { "alpha", "beta" },
+        breadcrumb_callback = function() end,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { label = "Highlight", callback = function() end },
+        },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/icons/CustomClose.svg",
+            is_custom_icon = true,
+            callback = function() end,
+        },
+        actions = {},
+    })
+    Popup.makeKindleTabsRow = orig_make_tabs
+    local layout_k = Styles.getPopupStyleLayout(C.POPUP_STYLE_KINDLE)
+    local expected_content_w = 800 - layout_k.content_padding_left - layout_k.content_padding_right
+    T.check(p_crumb_w._close_button ~= nil and p_crumb_w._top_close_button == p_crumb_w._close_button
+        and captured_tabs_w == expected_content_w,
+        "Kindle <85% with breadcrumb places Close on row 1 and leaves full content_width to tabs row")
+
+    local p_tall_custom = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>Tall custom.</p>",
+        close_icon_file = "/icons/AutoClose.svg",
+        pin_close_right = true,
+        kindle_tabs = { { label = "Dictionary", active = true } },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/icons/CustomClose.svg",
+            is_custom_icon = true,
+            callback = function() end,
+        },
+        actions = {},
+    })
+    T.check(p_tall_custom._close_button.icon_file == "/icons/CustomClose.svg",
+        "Kindle >=85% uses custom ACTION_CLOSE_POPUP icon when pinned")
+
+    local p_tall_fallback = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>Tall fallback.</p>",
+        close_icon_file = "/icons/AutoClose.svg",
+        pin_close_right = true,
+        kindle_tabs = { { label = "Dictionary", active = true } },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/icons/Close.svg",
+            is_custom_icon = false,
+            callback = function() end,
+        },
+        actions = {},
+    })
+    T.check(p_tall_fallback._close_button.icon_file == "/icons/AutoClose.svg",
+        "Kindle >=85% falls back to close_icon_file when ACTION_CLOSE_POPUP icon is not custom")
+end
+
+-- 6. Mixed Kindle tabs (Dictionary text + icon tabs) keep identical visual
+--    edge-to-edge gaps and preserve >=32dp horizontal icon touch targets.
+do
+    for _, bar_h in ipairs({ 40, 30 }) do
+        local fake_popup = setmetatable({
+            style_id = C.POPUP_STYLE_KINDLE,
+            kindle_top_bar_height = bar_h,
+            _kindle_tab_icon_size = 26,
+            kindle_tabs = {
+                { label = "Dictionary", active = true },
+                { label = "Highlight", icon_file = "/icons/Highlight.svg", active = false, callback = noop },
+                { label = "Translate", icon_file = "/icons/Translate.svg", active = false, callback = noop },
+            },
+        }, { __index = Popup })
+        local row = fake_popup:makeKindleTabsRow(600)
+        local t0, sp01, t1, sp12, t2 = row[1], row[2], row[3], row[4], row[5]
+        local p1_l = math.floor((t1.width - t1.icon_width) / 2)
+        local p1_r = t1.width - t1.icon_width - p1_l
+        local p2_l = math.floor((t2.width - t2.icon_width) / 2)
+        local vis_01 = sp01.width + p1_l
+        local vis_12 = p1_r + sp12.width + p2_l
+        T.check(t0.text == "Dictionary" and t1.width >= 32 and t2.width >= 32,
+            string.format("Kindle mixed tabs (bar_h=%d) keep Dictionary text and >=32dp icon slots", bar_h))
+        T.check(vis_01 == vis_12 and vis_01 == 20,
+            string.format("Kindle mixed tabs (bar_h=%d) equalize visual edge gaps (Dict->ic1=%d, ic1->ic2=%d)", bar_h, vis_01, vis_12))
+    end
 end
 
 T.finish("test_kindle_customization")

@@ -127,6 +127,24 @@ local function buildPreviewResults(results, translation_first, rank_map, xray_po
 	return preview_results
 end
 
+local function getPinnedCloseIconInfo(self)
+	if type(self.getActionPinnedIconSpec) == "function" then
+		local spec, is_custom = self:getActionPinnedIconSpec(C.ACTION_CLOSE_POPUP)
+		return spec, is_custom and true or false
+	end
+	local custom_icon = type(self.getActionCustomIcon) == "function"
+		and self:getActionCustomIcon(C.ACTION_CLOSE_POPUP)
+		or nil
+	if custom_icon then
+		return { icon_file = custom_icon }, true
+	end
+	local icon_spec = self:getActionIconSpec(C.ACTION_CLOSE_POPUP)
+	if icon_spec and (icon_spec.icon_file or icon_spec.icon) then
+		return icon_spec, false
+	end
+	return nil, false
+end
+
 local M = {
 	buildPreviewResults = buildPreviewResults,
 }
@@ -941,6 +959,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		-- fall back to the bottom section.
 		local kindle_tabs_shown = kindle_style and not preview_payload.minimal
 		local kindle_tabs = nil
+		local kindle_pinned_close = nil
+		local pin_close_right = type(self.isPinCloseRightEnabled) ~= "function" or self:isPinCloseRightEnabled()
 		if kindle_tabs_shown then
 			local dict_tab = {
 				label = _("Dictionary"),
@@ -958,21 +978,37 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			-- exact order the user configured (text buttons and external
 			-- plugin buttons interleaved as they set them). Nothing is
 			-- reordered here: Dictionary first, then that order as-is.
+			-- When Pin Close right is ON, ACTION_CLOSE_POPUP is extracted into
+			-- kindle_pinned_close so it stays flush right as an "×" icon.
 			for _, action in ipairs(self:getVisibleActions()) do
 				-- The user's own Button Text wins over the default name.
 				local tab_label = self:getActionCustomLabel(action.id) or action.label
 				local icon_spec = kindle_tab_icons and self:getActionIconSpec(action.id) or nil
 				if not action.kind then
 					local tab_action_id = action.id
-					table.insert(kindle_tabs, {
-						label = tab_label,
-						icon_file = icon_spec and icon_spec.icon_file or nil,
-						icon = icon_spec and icon_spec.icon or nil,
-						callback = function()
-							return self:runAction(
-								tab_action_id, dict_self, search_text, dict_close_callback)
-						end,
-					})
+					local tab_callback = function()
+						return self:runAction(
+							tab_action_id, dict_self, search_text, dict_close_callback)
+					end
+					if tab_action_id == C.ACTION_CLOSE_POPUP and pin_close_right then
+						local close_spec, is_custom = getPinnedCloseIconInfo(self)
+						kindle_pinned_close = {
+							id = tab_action_id,
+							label = tab_label,
+							icon_file = close_spec and close_spec.icon_file or nil,
+							icon = close_spec and close_spec.icon or nil,
+							is_custom_icon = is_custom,
+							callback = tab_callback,
+						}
+					else
+						table.insert(kindle_tabs, {
+							id = tab_action_id,
+							label = tab_label,
+							icon_file = icon_spec and icon_spec.icon_file or nil,
+							icon = icon_spec and icon_spec.icon or nil,
+							callback = tab_callback,
+						})
+					end
 				elseif action.kind == "external_button" then
 					local candidate = getExternalCandidate(action)
 					if candidate then
@@ -1137,9 +1173,17 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				if action.id == C.ACTION_VOCABULARY and result._is_xray then
 					spec.disabled = true
 				end
+				local pinned_icon_file, pinned_icon_custom
+				if action.id == C.ACTION_CLOSE_POPUP then
+					local close_spec, is_custom = getPinnedCloseIconInfo(self)
+					pinned_icon_file = close_spec and close_spec.icon_file or nil
+					pinned_icon_custom = is_custom or nil
+				end
 				table.insert(action_specs, {
 					id = action.id,
 					spec = spec,
+					pinned_icon_file = pinned_icon_file,
+					pinned_icon_custom = pinned_icon_custom,
 					-- Told to onActionButton below so it can hold off closing
 					-- this card until NetworkMgr:runWhenOnline confirms the
 					-- lookup can actually happen (see runAction).
@@ -1182,7 +1226,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			card_height_ratio = self:getCardHeightRatio(),
 			fixed_height = self:isCardHeightFixed(),
 			close_icon_file = self:getActionCustomIcon(C.ACTION_CLOSE),
-			pin_close_right = type(self.isPinCloseRightEnabled) ~= "function" or self:isPinCloseRightEnabled(),
+			pin_close_right = pin_close_right,
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),
 			doc_font_size = self:getInterfaceFontSize(),
@@ -1197,6 +1241,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				return self:onBreadcrumbSelect(crumb_index)
 			end,
 			kindle_tabs = kindle_tabs,
+			kindle_pinned_close = kindle_pinned_close,
 			kindle_top_bar_height = kindle_style and self:getKindleTopBarHeight() or nil,
 			kindle_bottom_bar_height = kindle_style and self:getKindleBottomBarHeight() or nil,
 			lookup_word_callback = function(text)
@@ -1382,37 +1427,61 @@ function FloatingDictionary:showReviewPopup(word, results)
 		-- card -- deliberately triggered on book open, with no selection
 		-- involved -- never has. Rather than risk a broken or misleading
 		-- action, the review card's footer simply doesn't offer them.
-		local action_specs = {}
+		-- Always emit paging buttons in canonical { prev, next } order so
+		-- Word to review stays immune to reversed or incomplete saved orders.
+		local prev_action_spec, next_action_spec
 		for _, action in ipairs(self:getVisibleActions()) do
-			if action.kind == "nav_prev" then
+			if action.kind == "nav_prev" and not prev_action_spec then
 				local spec = self:getActionIconSpec(action.id)
 				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
+				prev_action_spec = {
+					id = action.id,
 					spec = spec,
 					callback = function()
 						if preview_count > 1 then
 							return showReviewResult(current_index - 1)
 						end
 					end,
-				})
-			elseif action.kind == "nav_next" then
+					hold_callback = function()
+						if preview_count > 1 then
+							return showReviewResult(1)
+						end
+					end,
+				}
+			elseif action.kind == "nav_next" and not next_action_spec then
 				local spec = self:getActionIconSpec(action.id)
 				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
+				next_action_spec = {
+					id = action.id,
 					spec = spec,
 					callback = function()
 						if preview_count > 1 then
 							return showReviewResult(current_index + 1)
 						end
 					end,
-				})
+					hold_callback = function()
+						if preview_count > 1 then
+							return showReviewResult(preview_count)
+						end
+					end,
+				}
 			end
+		end
+		local action_specs = {}
+		if prev_action_spec then
+			table.insert(action_specs, prev_action_spec)
+		end
+		if next_action_spec then
+			table.insert(action_specs, next_action_spec)
 		end
 
 		closeReviewPopup()
 
 		local is_kindle_review = (preview_payload.style_id == C.POPUP_STYLE_KINDLE)
 		local review_pos_mode = is_kindle_review and self:getPopupPositionMode() or nil
+		local close_spec, is_custom_close = getPinnedCloseIconInfo(self)
+		local review_close_icon_file = (is_custom_close and close_spec and close_spec.icon_file)
+			or self:getActionCustomIcon(C.ACTION_CLOSE)
 		review_popup = FloatingDictionaryPopup:new({
 			html_body = preview_payload.html_body,
 			css = preview_payload.css,
@@ -1430,7 +1499,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			header_meta_face = preview_payload.header_meta_face,
 			card_height_ratio = self:getCardHeightRatio(),
 			fixed_height = self:isCardHeightFixed(),
-			close_icon_file = self:getActionCustomIcon(C.ACTION_CLOSE),
+			close_icon_file = review_close_icon_file,
 			pin_close_right = type(self.isPinCloseRightEnabled) ~= "function" or self:isPinCloseRightEnabled(),
 			border_thickness = self:getPopupBorderThickness(),
 			border_color = self:getPopupBorderColor(),
@@ -1441,6 +1510,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			anchor_top = false,
 			popup_position_mode = review_pos_mode,
 			center_on_screen = not is_kindle_review,
+			kindle_bottom_bar_height = is_kindle_review and self:getKindleBottomBarHeight() or nil,
 			custom_title = _("Word to review"),
 			actions = action_specs,
 			lookup_word_callback = function(text)

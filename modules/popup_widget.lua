@@ -53,6 +53,54 @@ local function centerVertically(widget, widget_h, target_h)
 	})
 end
 
+local BUNDLED_ICONS_DIR = ((debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or "")
+	.. C.CUSTOM_ICONS_DIR_NAME
+
+local function getDefaultCloseIconFile()
+	local icon_set = G_reader_settings and G_reader_settings:readSetting(C.SETTING_ICON_SET) or nil
+	local candidates = icon_set == C.ICON_SET_DUOTONE
+		and { "Close (Duotone).svg", "Close.svg" }
+		or { "Close.svg" }
+	for _, filename in ipairs(candidates) do
+		local path = BUNDLED_ICONS_DIR .. "/" .. filename
+		if U.fileExists(path) then
+			return path
+		end
+	end
+	return nil
+end
+
+local function findPinnedCloseAction(actions, allow_lookup)
+	if not allow_lookup or type(actions) ~= "table" then
+		return nil, nil
+	end
+	for index, action in ipairs(actions) do
+		if action and action.id == C.ACTION_CLOSE_POPUP then
+			return action, index
+		end
+	end
+	return nil, nil
+end
+
+local function resolvePinnedCloseIcon(self, action)
+	local spec = action and action.spec or nil
+	local icon_file = (action and action.pinned_icon_file)
+		or (spec and spec.icon_file)
+		or self.close_popup_icon_file
+		or getDefaultCloseIconFile()
+	local icon = (not icon_file) and ((spec and spec.icon) or C.ICON_CLOSE) or nil
+	return icon_file, icon
+end
+
+local function makeInsetVerticalDivider(width, color, row_h, icon_size)
+	local sep_h = math.min(row_h, math.max(icon_size + Screen:scaleBySize(4), math.floor(row_h * 0.6)))
+	local line = LineWidget:new({
+		background = color,
+		dimen = Geom:new({ w = width, h = sep_h }),
+	})
+	return centerVertically(line, sep_h, row_h)
+end
+
 -- Preview popup --------------------------------------------------------------
 
 local FloatingDictionaryPopup = InputContainer:extend({
@@ -108,7 +156,8 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	fixed_height = false, -- when true, always use max_popup_height instead of
 	                      -- shrinking dynamically to fit short definitions.
 	close_icon_file = nil, -- optional custom SVG/PNG for the top-right Close button
-	pin_close_right = true, -- when true, ACTION_CLOSE_POPUP is promoted flush-right on row 1; when false, it renders inline in user order
+	close_popup_icon_file = nil, -- optional custom SVG/PNG for pinned ACTION_CLOSE_POPUP
+	pin_close_right = true, -- when true, ACTION_CLOSE_POPUP is promoted flush-right as an "×" icon; when false, it renders inline in user order
 	                         -- height, as chosen by the user in the KOReader
 	                         -- settings menu; falls back to PANEL_MAX_HEIGHT_RATIO.
 	border_thickness = nil, -- popup border thickness in pixels, as chosen by
@@ -128,6 +177,8 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                   -- { label = string, icon_file = string|nil, icon = string|nil, active = boolean, callback = function|nil }
 	                   -- rendered as a left-packed row of tabs (words or icons)
 	                   -- in place of the cascade breadcrumb strip.
+	kindle_pinned_close = nil, -- Kindle style only: { id, label, icon_file, icon, callback }
+	                           -- extracted from kindle_tabs when pin_close_right ~= false
 	kindle_top_bar_height = nil, -- Kindle style only: logical px height for the top tab bar
 	kindle_bottom_bar_height = nil, -- Kindle style only: logical px height for the bottom bar
 	style_id = nil, -- popup presentation style id (POPUP_STYLE_CLASSIC/
@@ -165,6 +216,7 @@ function FloatingDictionaryPopup:init()
 	if self.minimal then
 		self.actions = nil
 		self.kindle_tabs = nil
+		self.kindle_pinned_close = nil
 		self.breadcrumb_labels = nil
 		self.custom_title = nil
 	end
@@ -220,6 +272,7 @@ function FloatingDictionaryPopup:init()
 	-- Close button: tapping outside, swiping or Back still dismiss it.
 	-- Titled review cards (Word to review) always offer a header Close button.
 	local has_close_button = (show_close_button or self.custom_title ~= nil) and not self.minimal
+	self._has_auto_close = has_close_button
 	local max_available_height = math.max(1, screen_height - top_margin - bottom_margin)
 	local max_popup_height = math.min(
 		math.max(1, math.floor(screen_height * height_ratio) - bottom_margin),
@@ -300,22 +353,60 @@ function FloatingDictionaryPopup:init()
 	local top_close_btn = nil
 	local top_close_w = 0
 	local top_close_h = 0
-	local defer_kindle_close = has_close_button
+	local allow_close_icon = has_close_button or (self.pin_close_right ~= false)
+	local pinned_close_entry = findPinnedCloseAction(self.actions, allow_close_icon)
+	local pinned_close_custom_icon = nil
+	if self.style_id == C.POPUP_STYLE_KINDLE and allow_close_icon then
+		if type(self.kindle_pinned_close) == "table"
+			and self.kindle_pinned_close.is_custom_icon and self.kindle_pinned_close.icon_file then
+			pinned_close_custom_icon = self.kindle_pinned_close.icon_file
+		elseif has_kindle_tabs then
+			for _, tab in ipairs(self.kindle_tabs) do
+				if tab and tab.id == C.ACTION_CLOSE_POPUP and tab.is_custom_icon and tab.icon_file then
+					pinned_close_custom_icon = tab.icon_file
+					break
+				end
+			end
+		end
+	end
+	if not pinned_close_custom_icon and pinned_close_entry
+		and pinned_close_entry.pinned_icon_custom and pinned_close_entry.pinned_icon_file then
+		pinned_close_custom_icon = pinned_close_entry.pinned_icon_file
+	end
+	self._pinned_close_custom_icon = pinned_close_custom_icon
+	local has_pinned_kindle_close = not has_close_button
+		and not self.minimal
+		and self.style_id == C.POPUP_STYLE_KINDLE
+		and has_kindle_tabs
+		and self.pin_close_right ~= false
+		and type(self.kindle_pinned_close) == "table"
+	local show_top_close = has_close_button or has_pinned_kindle_close
+	local defer_kindle_close = show_top_close
 		and has_kindle_tabs and not has_breadcrumb
 		and self.style_id == C.POPUP_STYLE_KINDLE
-	if has_close_button and (has_top_bar or not buttons_in_header) then
+	local top_close_opts = nil
+	if has_pinned_kindle_close then
+		top_close_opts = self.kindle_pinned_close
+	elseif pinned_close_custom_icon then
+		top_close_opts = { icon_file = pinned_close_custom_icon }
+	end
+	if show_top_close and (has_top_bar or not buttons_in_header) then
 		if defer_kindle_close then
 			local base_close_icon = self._kindle_tab_icon_size or self.button_icon_size or C.KOREADER_ICON_SIZE
-			local close_icon_size = math.min(base_close_icon, Screen:scaleBySize(24))
-			top_close_w = math.max(Screen:scaleBySize(44), close_icon_size + Size.padding.button)
+			top_close_w = math.max(Screen:scaleBySize(44), base_close_icon + Size.padding.button)
 		else
 			local title_icon_size = self.custom_title
-				and math.max(Screen:scaleBySize(14), math.min(Screen:scaleBySize(20), Screen:scaleBySize(layout.breadcrumb_font_size + 4)))
+				and math.max(Screen:scaleBySize(16), math.min(Screen:scaleBySize(22), Screen:scaleBySize(layout.breadcrumb_font_size + 8)))
 				or nil
 			local title_btn_h = self.custom_title
 				and math.max(Screen:scaleBySize(28), title_icon_size + Screen:scaleBySize(8))
 				or nil
-			top_close_btn = self:makeCloseButton(title_btn_h, title_icon_size)
+			top_close_btn = self:makeCloseButton(
+				title_btn_h,
+				title_icon_size,
+				0,
+				top_close_opts
+			)
 			local csz = top_close_btn:getSize()
 			top_close_w = (csz and csz.w) or Screen:scaleBySize(44)
 			top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
@@ -347,7 +438,12 @@ function FloatingDictionaryPopup:init()
 	end
 	if defer_kindle_close then
 		local m = self._kindle_tab_metrics
-		top_close_btn = self:makeCloseButton(m and m.slot_h or nil, nil, m and m.icon_offset_y or 0)
+		top_close_btn = self:makeCloseButton(
+			m and m.slot_h or nil,
+			m and m.icon_size or nil,
+			m and m.icon_offset_y or 0,
+			top_close_opts
+		)
 		local csz = top_close_btn:getSize()
 		top_close_w = (csz and csz.w) or top_close_w
 		top_close_h = (csz and csz.h) or Screen:scaleBySize(44)
@@ -816,6 +912,18 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	if type(tabs) ~= "table" or #tabs == 0 then
 		return HorizontalGroup:new({})
 	end
+	if self._has_auto_close then
+		local filtered = {}
+		for _, tab in ipairs(tabs) do
+			if not (tab and tab.id == C.ACTION_CLOSE_POPUP) then
+				table.insert(filtered, tab)
+			end
+		end
+		tabs = filtered
+		if #tabs == 0 then
+			return HorizontalGroup:new({})
+		end
+	end
 
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local base_font_size = layout.breadcrumb_font_size + 2
@@ -845,26 +953,40 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	-- Total width of all tabs (icons + full, untruncated text labels) at given sizes.
 	-- Also tracks the reference text tab's metrics (height/baseline) so icon tabs
 	-- can be aligned vertically to the text's optical center without shrinking any
-	-- tab's touch area.
+	-- tab's touch area, plus per-tab internal horizontal padding so mixed rows
+	-- (text + icon tabs) keep identical visual edge-to-edge gaps.
 	local function measureTabs(font_size, icon_size, icon_slot_w)
 		local face = Font:getFace("cfont", font_size)
 		local total = 0
+		local content_total = 0
 		local max_h = 0
 		local text_h = nil
 		local text_baseline = nil
-		for _, tab in ipairs(tabs) do
+		local has_icon = false
+		local has_text = false
+		local pads = {}
+		for idx, tab in ipairs(tabs) do
 			if tabHasIcon(tab) then
-				total = total + math.max(icon_size, icon_slot_w)
+				has_icon = true
+				local slot_w = math.max(icon_size, icon_slot_w)
+				local pad_l = math.floor((slot_w - icon_size) / 2)
+				local pad_r = slot_w - icon_size - pad_l
+				total = total + slot_w
+				content_total = content_total + icon_size
 				max_h = math.max(max_h, icon_size)
+				pads[idx] = { l = pad_l, r = pad_r }
 			else
+				has_text = true
 				local probe = TextWidget:new({
 					text = tab.label or "",
 					face = face,
 					bold = tab.active and true or false,
 				})
 				local size = probe:getSize()
+				local pw = size and size.w or 0
 				local ph = size and size.h or 0
-				total = total + (size and size.w or 0)
+				total = total + pw
+				content_total = content_total + pw
 				max_h = math.max(max_h, ph)
 				if not text_h or tab.active then
 					text_h = ph
@@ -874,27 +996,59 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 					text_baseline = (ok_bl and type(bl) == "number" and bl > 0) and bl or nil
 				end
 				probe:free()
+				pads[idx] = { l = 0, r = 0 }
 			end
 		end
-		return face, total, max_h, text_h, text_baseline
+		local max_adj_pad = 0
+		for i = 1, #tabs - 1 do
+			local adj = pads[i].r + pads[i + 1].l
+			if adj > max_adj_pad then
+				max_adj_pad = adj
+			end
+		end
+		local outer_pad = #tabs > 0 and (pads[1].l + pads[#tabs].r) or 0
+		return {
+			face = face,
+			total = total,
+			content_total = content_total,
+			outer_pad = outer_pad,
+			max_adj_pad = max_adj_pad,
+			pads = pads,
+			is_mixed = has_icon and has_text,
+			max_h = max_h,
+			text_h = text_h,
+			text_baseline = text_baseline,
+		}
 	end
 
-	local function computeGap(tabs_total)
+	local function computeGap(m)
 		if gap_count <= 0 then
 			return 0
 		end
-		local free = math.floor((width - tabs_total) / gap_count)
+		if m.is_mixed then
+			local min_vgap = math.max(min_gap, m.max_adj_pad)
+			local max_vgap = math.max(base_gap, m.max_adj_pad)
+			local free = math.floor((width - m.content_total - m.outer_pad) / gap_count)
+			return math.max(min_vgap, math.min(max_vgap, free))
+		end
+		local free = math.floor((width - m.total) / gap_count)
 		return math.max(min_gap, math.min(base_gap, free))
+	end
+
+	local function rowWidth(m, g)
+		if m.is_mixed then
+			return m.content_total + m.outer_pad + g * gap_count
+		end
+		return m.total + g * gap_count
 	end
 
 	local font_size = base_font_size
 	local icon_size = base_icon_size
 	local icon_slot_w = math.max(icon_size, Screen:scaleBySize(32))
-	local face, tabs_total, content_max_h, ref_text_h, ref_text_baseline =
-		measureTabs(font_size, icon_size, icon_slot_w)
-	local gap = computeGap(tabs_total)
+	local m = measureTabs(font_size, icon_size, icon_slot_w)
+	local gap = computeGap(m)
 	while (font_size > min_font_size or icon_size > min_icon_size or icon_slot_w > icon_size)
-		and tabs_total + gap * gap_count > width do
+		and rowWidth(m, gap) > width do
 		if icon_slot_w > icon_size then
 			icon_slot_w = math.max(icon_size, icon_slot_w - Screen:scaleBySize(2))
 		else
@@ -906,10 +1060,14 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				icon_slot_w = icon_size
 			end
 		end
-		face, tabs_total, content_max_h, ref_text_h, ref_text_baseline =
-			measureTabs(font_size, icon_size, icon_slot_w)
-		gap = computeGap(tabs_total)
+		m = measureTabs(font_size, icon_size, icon_slot_w)
+		gap = computeGap(m)
 	end
+
+	local face = m.face
+	local content_max_h = m.max_h
+	local ref_text_h = m.text_h
+	local ref_text_baseline = m.text_baseline
 
 	local slot_h = target_bar_h
 		and math.max(content_max_h + bar_thickness, target_bar_h)
@@ -930,6 +1088,7 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	end
 	self._kindle_tab_metrics = {
 		slot_h = slot_h,
+		icon_size = icon_size,
 		bar_reserve = 0,
 		icon_offset_y = icon_offset_y,
 		bar_gap = bar_gap,
@@ -939,7 +1098,12 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
 		if index > 1 then
-			table.insert(widgets, HorizontalSpan:new({ width = gap }))
+			local span_w = m.is_mixed
+				and math.max(0, gap - m.pads[index - 1].r - m.pads[index].l)
+				or gap
+			if span_w > 0 then
+				table.insert(widgets, HorizontalSpan:new({ width = span_w }))
+			end
 		end
 
 		local tab_widget
@@ -985,36 +1149,23 @@ end
 -- leave little or no outside-tap area on e-ink. Flush-right aligned with
 -- padding_right = 0 so the "×" lines up optically with the content's right
 -- margin (text and divider lines), while the >=44dp touch area extends inward.
-local BUNDLED_ICONS_DIR = ((debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or "")
-	.. C.CUSTOM_ICONS_DIR_NAME
-
-local function getDefaultCloseIconFile()
-	local icon_set = G_reader_settings and G_reader_settings:readSetting(C.SETTING_ICON_SET) or nil
-	local candidates = icon_set == C.ICON_SET_DUOTONE
-		and { "Close (Duotone).svg", "Close.svg" }
-		or { "Close.svg" }
-	for _, filename in ipairs(candidates) do
-		local path = BUNDLED_ICONS_DIR .. "/" .. filename
-		if U.fileExists(path) then
-			return path
-		end
-	end
-	return nil
-end
-
-function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size, icon_offset_y)
+function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size, icon_offset_y, opts)
 	local base_icon = explicit_icon_size
 		or self._kindle_tab_icon_size
 		or self.button_icon_size
 		or C.KOREADER_ICON_SIZE
-	local icon_size = explicit_icon_size or math.min(base_icon, Screen:scaleBySize(24))
+	local icon_size = explicit_icon_size or base_icon
 	local min_touch = Screen:scaleBySize(44)
 	local target_h = btn_height and math.max(icon_size + Screen:scaleBySize(4), btn_height) or min_touch
 	local target_w = math.max(min_touch, icon_size + Size.padding.button)
-	local icon_file = self.close_icon_file or getDefaultCloseIconFile()
+	local icon_file = (opts and opts.icon_file) or self.close_icon_file or getDefaultCloseIconFile()
+	local icon = (not icon_file) and ((opts and opts.icon) or C.ICON_CLOSE) or nil
+	local cb = (opts and opts.callback) or function()
+		return self:onClosePreview()
+	end
 	return PreviewButton:new({
 		icon_file = icon_file,
-		icon = (not icon_file) and C.ICON_CLOSE or nil,
+		icon = icon,
 		width = target_w,
 		height = target_h,
 		icon_width = icon_size,
@@ -1023,9 +1174,7 @@ function FloatingDictionaryPopup:makeCloseButton(btn_height, explicit_icon_size,
 		align = "right",
 		padding_right = 0,
 		show_parent = self,
-		callback = function()
-			return self:onClosePreview()
-		end,
+		callback = cb,
 	})
 end
 
@@ -1050,78 +1199,98 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 	local button_gap = layout.button_compact_gap or 0
 	local header_gap = Screen:scaleBySize(8)
 
+	local min_touch = Screen:scaleBySize(44)
+	local close_icon_size = compact_icon_size
+	local close_min_height = math.max(compact_height, min_touch)
 	local close_btn = nil
 	local close_w = 0
 	local close_h = 0
 	if include_close_button then
-		close_btn = self:makeCloseButton(compact_height, compact_icon_size)
+		local opts = self._pinned_close_custom_icon and { icon_file = self._pinned_close_custom_icon } or nil
+		close_btn = self:makeCloseButton(close_min_height, close_icon_size, 0, opts)
 		local csz = close_btn:getSize()
-		close_w = (csz and csz.w) or Screen:scaleBySize(44)
-		close_h = (csz and csz.h) or compact_height
+		close_w = (csz and csz.w) or min_touch
+		close_h = (csz and csz.h) or close_min_height
 		self._close_button = close_btn
 	end
 
-	local button_widgets = {}
-	local sum_buttons_w = 0
+	local ordinary_actions = {}
 	for index, action in ipairs(self.actions or {}) do
 		local spec = action.spec or { icon = C.ICON_SEARCH }
-		-- Keep the user-configured Close popup action button pinned to the
-		-- top-right edge of row 1 (matching the automatic tall-card Close
-		-- button) instead of wrapping down onto row 2 with the action icons.
-		if not close_btn and not self._top_close_button and action.id == C.ACTION_CLOSE_POPUP and self.pin_close_right ~= false then
-			local min_touch = Screen:scaleBySize(44)
-			close_btn = PreviewButton:new({
-				text = spec.text,
-				icon = spec.icon,
-				icon_file = spec.icon_file,
-				face = self.button_face,
-				disabled = spec.disabled,
-				width = math.max(min_touch, compact_icon_size + Size.padding.button),
-				height = math.max(compact_height, compact_icon_size + Screen:scaleBySize(4)),
-				icon_width = compact_icon_size,
-				icon_height = compact_icon_size,
-				align = "right",
-				padding_right = 0,
-				show_parent = self,
-				callback = function()
-					return self:onActionButton(index)
-				end,
-				hold_callback = action.hold_callback and function()
-					return self:onHoldActionButton(index)
-				end or nil,
-			})
-			local csz = close_btn:getSize()
-			close_w = (csz and csz.w) or min_touch
-			close_h = (csz and csz.h) or compact_height
-			self._close_button = close_btn
+		-- Keep the user-configured Close popup action button pinned as an "×"
+		-- icon flush-right on row 1 (matching the automatic tall-card Close
+		-- button). When an auto Close button already exists (>=85% or top bar),
+		-- suppress the duplicate regardless of pin_close_right.
+		if action.id == C.ACTION_CLOSE_POPUP and (self._has_auto_close or self.pin_close_right ~= false) then
+			if not self._has_auto_close and not close_btn and not self._top_close_button then
+				local close_icon_file, close_icon = resolvePinnedCloseIcon(self, action)
+				close_btn = PreviewButton:new({
+					icon = close_icon,
+					icon_file = close_icon_file,
+					disabled = spec.disabled,
+					width = math.max(min_touch, close_icon_size + Size.padding.button),
+					height = close_min_height,
+					icon_width = close_icon_size,
+					icon_height = close_icon_size,
+					align = "right",
+					padding_right = 0,
+					show_parent = self,
+					callback = function()
+						return self:onActionButton(index)
+					end,
+					hold_callback = action.hold_callback and function()
+						return self:onHoldActionButton(index)
+					end or nil,
+				})
+				local csz = close_btn:getSize()
+				close_w = (csz and csz.w) or min_touch
+				close_h = (csz and csz.h) or close_min_height
+				self._close_button = close_btn
+			end
 		else
-			local btn = PreviewButton:new({
-				text = spec.text,
-				icon = spec.icon,
-				icon_file = spec.icon_file,
-				face = self.button_face,
-				disabled = spec.disabled,
-				width = nil,
-				auto_width = true,
-				no_truncate = true,
-				height = compact_height,
-				icon_width = compact_icon_size,
-				icon_height = compact_icon_size,
-				show_parent = self,
-				callback = function()
-					return self:onActionButton(index)
-				end,
-				hold_callback = action.hold_callback and function()
-					return self:onHoldActionButton(index)
-				end or nil,
-			})
-			local sz = btn:getSize()
-			sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
-			table.insert(button_widgets, btn)
+			table.insert(ordinary_actions, { index = index, action = action, spec = spec })
 		end
 	end
 
-	local button_count = #button_widgets
+	local function makeHeaderButton(item, pad_left, pad_right)
+		local index = item.index
+		local action = item.action
+		local spec = item.spec
+		return PreviewButton:new({
+			text = spec.text,
+			icon = spec.icon,
+			icon_file = spec.icon_file,
+			face = self.button_face,
+			disabled = spec.disabled,
+			width = nil,
+			auto_width = true,
+			no_truncate = true,
+			height = compact_height,
+			icon_width = compact_icon_size,
+			icon_height = compact_icon_size,
+			padding_left = pad_left,
+			padding_right = pad_right,
+			show_parent = self,
+			callback = function()
+				return self:onActionButton(index)
+			end,
+			hold_callback = action.hold_callback and function()
+				return self:onHoldActionButton(index)
+			end or nil,
+		})
+	end
+
+	local button_count = #ordinary_actions
+	local button_widgets = {}
+	local sum_buttons_w = 0
+	for pos, item in ipairs(ordinary_actions) do
+		local pad_r = (not close_btn and pos == button_count) and 0 or nil
+		local btn = makeHeaderButton(item, nil, pad_r)
+		local sz = btn:getSize()
+		sum_buttons_w = sum_buttons_w + (sz and sz.w or 0)
+		table.insert(button_widgets, btn)
+	end
+
 	local gap_count = math.max(0, button_count - 1)
 	local needs_gap = button_count > 0 and header_gap or 0
 	-- Icon-based Close buttons reserve a 44dp touch box aligned flush right
@@ -1129,7 +1298,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 	-- separates them from the last action button. Only add residual gap so
 	-- the space beside Close matches normal button spacing without overlap.
 	local close_is_icon = close_btn and (close_btn.icon_file or close_btn.icon)
-	local close_left_pad = close_is_icon and math.max(0, close_w - compact_icon_size) or 0
+	local close_left_pad = close_is_icon and math.max(0, close_w - close_icon_size) or 0
 	local close_slot_gap = close_btn
 		and (close_is_icon and math.max(0, button_gap + Size.padding.button - close_left_pad) or header_gap)
 		or 0
@@ -1206,6 +1375,23 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 
 	local used_gap = single_row_gap
 	if not fits_single_row and button_count > 0 then
+		if not self.custom_title then
+			-- Row 2 starts flush with content_padding_left and has no Close button
+			-- on its right, so strip outer edge padding on the first and last
+			-- buttons while keeping every internal gap unchanged.
+			local old_first_sz = button_widgets[1]:getSize()
+			local new_first = makeHeaderButton(ordinary_actions[1], 0, (button_count == 1) and 0 or nil)
+			local new_first_sz = new_first:getSize()
+			sum_buttons_w = sum_buttons_w - (old_first_sz and old_first_sz.w or 0) + (new_first_sz and new_first_sz.w or 0)
+			button_widgets[1] = new_first
+			if button_count > 1 and close_btn then
+				local old_last_sz = button_widgets[button_count]:getSize()
+				local new_last = makeHeaderButton(ordinary_actions[button_count], nil, 0)
+				local new_last_sz = new_last:getSize()
+				sum_buttons_w = sum_buttons_w - (old_last_sz and old_last_sz.w or 0) + (new_last_sz and new_last_sz.w or 0)
+				button_widgets[button_count] = new_last
+			end
+		end
 		used_gap = button_gap
 		if gap_count > 0 and (sum_buttons_w + used_gap * gap_count > content_width) then
 			used_gap = math.max(0, math.floor((content_width - sum_buttons_w) / gap_count))
@@ -1311,14 +1497,14 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 		})
 	end
 	local buttons_filler = math.max(0, content_width - buttons_w)
+	local row2_items = self.custom_title
+		and { HorizontalSpan:new({ width = buttons_filler }), buttons_group }
+		or { buttons_group, HorizontalSpan:new({ width = buttons_filler }) }
 
 	return VerticalGroup:new({
 		row1_widget,
 		VerticalSpan:new({ width = Screen:scaleBySize(6) }),
-		HorizontalGroup:new({
-			buttons_group,
-			HorizontalSpan:new({ width = buttons_filler }),
-		}),
+		HorizontalGroup:new(row2_items),
 	})
 end
 
@@ -1348,8 +1534,9 @@ function FloatingDictionaryPopup:makeButtons(width)
 	-- aren't hardcoded here anymore. The settings gear button has been
 	-- removed from this popup; all configuration is managed exclusively
 	-- from the KOReader menu.
+	local pinned_close_item = nil
 	for index, action in ipairs(self.actions or {}) do
-		table.insert(button_specs, {
+		local item = {
 			spec = action.spec or { icon = C.ICON_SEARCH },
 			callback = function()
 				return self:onActionButton(index)
@@ -1357,14 +1544,52 @@ function FloatingDictionaryPopup:makeButtons(width)
 			hold_callback = action.hold_callback and function()
 				return self:onHoldActionButton(index)
 			end or nil,
-		})
+		}
+		if action.id == C.ACTION_CLOSE_POPUP and (self._has_auto_close or self.pin_close_right ~= false) then
+			-- Suppress duplicate whenever an automatic Close button (>=85%
+			-- or titled card) is shown, regardless of pin_close_right;
+			-- otherwise pin it flush-right when pin_close_right ~= false.
+			if not self._has_auto_close and not self._top_close_button and not pinned_close_item then
+				item.action = action
+				pinned_close_item = item
+			end
+		else
+			table.insert(button_specs, item)
+		end
 	end
 
 	local button_count = #button_specs
-	if button_count == 0 then
+	if button_count == 0 and not pinned_close_item then
 		-- No footer actions to show at all: render an empty, zero-height
 		-- row instead of dividing by zero below.
 		return HorizontalGroup:new({})
+	end
+
+	local min_touch = Screen:scaleBySize(44)
+	local function makePinnedFooterClose(base_h, base_icon_size, align, pad_left, pad_right)
+		local close_icon_size = base_icon_size
+		local close_h = math.max(base_h, min_touch)
+		local pad_sum = pad_left + pad_right
+		local close_w = math.max(min_touch, close_icon_size + (pad_sum > 0 and pad_sum or Size.padding.button))
+		local close_icon_file, close_icon = resolvePinnedCloseIcon(self, pinned_close_item.action)
+		local spec = pinned_close_item.spec or {}
+		local btn = PreviewButton:new({
+			icon = close_icon,
+			icon_file = close_icon_file,
+			disabled = spec.disabled,
+			width = close_w,
+			height = close_h,
+			icon_width = close_icon_size,
+			icon_height = close_icon_size,
+			align = align,
+			padding_left = pad_left,
+			padding_right = pad_right,
+			show_parent = self,
+			callback = pinned_close_item.callback,
+			hold_callback = pinned_close_item.hold_callback,
+		})
+		local csz = btn:getSize()
+		return btn, (csz and csz.w) or close_w, (csz and csz.h) or close_h, close_icon_size
 	end
 
 	-- Kobo's reference footer: small, natural-width icon buttons packed
@@ -1376,9 +1601,30 @@ function FloatingDictionaryPopup:makeButtons(width)
 			math.floor(button_height * (layout.button_height_scale or 1)),
 			compact_icon_size + Screen:scaleBySize(4)
 		)
-		local gap = layout.button_compact_gap or 0
+		local left_margin = layout.content_padding_left or 0
+		local right_margin = layout.content_padding_right or 0
+		local pinned_btn, pinned_w, pinned_h, pinned_icon_sz
+		if pinned_close_item then
+			pinned_btn, pinned_w, pinned_h, pinned_icon_sz = makePinnedFooterClose(
+				compact_height, compact_icon_size, "right", Size.padding.button, 0
+			)
+			self._close_button = pinned_btn
+		end
+		local row_h = pinned_btn and math.max(compact_height, pinned_h) or compact_height
+		if button_count == 0 then
+			local filler = math.max(0, width - left_margin - pinned_w - right_margin)
+			return HorizontalGroup:new({
+				HorizontalSpan:new({ width = left_margin }),
+				HorizontalSpan:new({ width = filler }),
+				centerVertically(pinned_btn, pinned_h, row_h),
+				HorizontalSpan:new({ width = right_margin }),
+			})
+		end
 
-		local function makeCompactButton(spec, callback, hold_callback)
+		local gap = layout.button_compact_gap or 0
+		local min_close_safety_gap = pinned_btn and Screen:scaleBySize(12) or 0
+
+		local function makeCompactButton(spec, callback, hold_callback, pad_left, pad_right)
 			spec = spec or {}
 			return PreviewButton:new({
 				text = spec.text,
@@ -1392,6 +1638,8 @@ function FloatingDictionaryPopup:makeButtons(width)
 				height = compact_height,
 				icon_width = compact_icon_size,
 				icon_height = compact_icon_size,
+				padding_left = pad_left,
+				padding_right = pad_right,
 				show_parent = self,
 				callback = callback,
 				hold_callback = hold_callback,
@@ -1400,17 +1648,18 @@ function FloatingDictionaryPopup:makeButtons(width)
 
 		local built_buttons = {}
 		local sum_w = 0
-		for _, item in ipairs(button_specs) do
-			local btn = makeCompactButton(item.spec, item.callback, item.hold_callback)
+		for index, item in ipairs(button_specs) do
+			-- Align the first button's icon flush with content_padding_left.
+			local pad_left = (index == 1) and 0 or nil
+			local btn = makeCompactButton(item.spec, item.callback, item.hold_callback, pad_left, nil)
 			local sz = btn:getSize()
 			sum_w = sum_w + (sz and sz.w or 0)
 			table.insert(built_buttons, btn)
 		end
 
-		local left_margin = layout.content_padding_left or 0
-		local right_margin = layout.content_padding_right or 0
 		local gap_count = math.max(0, #built_buttons - 1)
-		local max_row_w = math.max(1, width - left_margin - right_margin)
+		local reserved_right = pinned_btn and (pinned_w + min_close_safety_gap) or 0
+		local max_row_w = math.max(1, width - left_margin - right_margin - reserved_right)
 		if gap_count > 0 and sum_w + gap * gap_count > max_row_w then
 			gap = math.max(0, math.floor((max_row_w - sum_w) / gap_count))
 		end
@@ -1423,17 +1672,46 @@ function FloatingDictionaryPopup:makeButtons(width)
 			table.insert(widgets, btn)
 		end
 
-		-- Left-align the packed group within the full row width, but start
-		-- it at the same left margin as the rest of the popup's content
-		-- (content_padding_left) instead of flush against the card's inner
-		-- edge -- otherwise the icon column reads as detached/misaligned
-		-- from the headword, dictionary name and definition above it. The
-		-- group itself stays at its natural (smaller) size, with an
-		-- invisible spacer absorbing whatever width is left over on the
-		-- right, so buttons never get stretched or redistributed across
-		-- the row.
+		-- Left-align the packed group within the full row width, starting at
+		-- content_padding_left. When Close is pinned flush-right, keep at
+		-- least 12dp between the last button and Close, and add a subtle inset
+		-- hairline divider only when the row is crowded near full width.
 		local group = HorizontalGroup:new(widgets)
-		local group_width = group:getSize().w or 0
+		local group_sz = group:getSize()
+		local group_width = (group_sz and group_sz.w) or 0
+		local group_height = (group_sz and group_sz.h) or compact_height
+		if pinned_btn then
+			local leftover = math.max(0, width - left_margin - group_width - pinned_w - right_margin)
+			local crowded_threshold = min_close_safety_gap + Screen:scaleBySize(4)
+			local items = {
+				HorizontalSpan:new({ width = left_margin }),
+				centerVertically(group, group_height, row_h),
+			}
+			if leftover <= crowded_threshold and leftover >= separator_width + Screen:scaleBySize(4) then
+				-- Center the divider visually between the last icon/label and
+				-- the pinned "×" icon (accounting for both internal paddings).
+				local last_right_pad = Size.padding.button
+				local pin_left_pad = math.max(0, pinned_w - pinned_icon_sz)
+				local visual_gap = last_right_pad + leftover + pin_left_pad
+				local target_left = math.floor((visual_gap - separator_width) / 2)
+				local max_sep_left = leftover - separator_width
+				local sep_left = math.max(0, math.min(max_sep_left, target_left - last_right_pad))
+				local sep_right = leftover - separator_width - sep_left
+				if sep_left > 0 then
+					table.insert(items, HorizontalSpan:new({ width = sep_left }))
+				end
+				table.insert(items, makeInsetVerticalDivider(separator_width, separator_color, row_h, pinned_icon_sz))
+				if sep_right > 0 then
+					table.insert(items, HorizontalSpan:new({ width = sep_right }))
+				end
+			else
+				table.insert(items, HorizontalSpan:new({ width = leftover }))
+			end
+			table.insert(items, centerVertically(pinned_btn, pinned_h, row_h))
+			table.insert(items, HorizontalSpan:new({ width = right_margin }))
+			return HorizontalGroup:new(items)
+		end
+
 		local leftover = math.max(0, width - left_margin - group_width)
 		return HorizontalGroup:new({
 			HorizontalSpan:new({ width = left_margin }),
@@ -1450,17 +1728,35 @@ function FloatingDictionaryPopup:makeButtons(width)
 	-- distribute. Only when the row genuinely can't fit everything at
 	-- minimum size do we compress; in that (rare) case TextWidget still
 	-- truncates as a last resort.
+	local pinned_btn, pinned_w, pinned_h, pinned_icon_sz
+	if pinned_close_item then
+		pinned_btn, pinned_w, pinned_h, pinned_icon_sz = makePinnedFooterClose(
+			button_height, icon_size, "center", Size.padding.button, Size.padding.button
+		)
+		self._close_button = pinned_btn
+	end
+	local row_h = pinned_btn and math.max(button_height, pinned_h) or button_height
+	if button_count == 0 then
+		local filler = math.max(0, width - pinned_w)
+		return HorizontalGroup:new({
+			HorizontalSpan:new({ width = filler }),
+			centerVertically(pinned_btn, pinned_h, row_h),
+		})
+	end
+
 	local separator_count = math.max(0, button_count - 1)
-	local available_button_width = math.max(1, width - separator_width * separator_count)
+	local pinned_reserve = pinned_btn and (pinned_w + separator_width) or 0
+	local available_button_width = math.max(1, width - separator_width * separator_count - pinned_reserve)
 
 	local text_probe_face = self.button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
 	local min_widths = {}
+	local content_widths = {}
 	local total_min = 0
 	for index, item in ipairs(button_specs) do
 		local spec = item.spec or {}
-		local min_w
+		local content_w
 		if spec.icon_file or spec.icon then
-			min_w = icon_size + 2 * Size.padding.button
+			content_w = icon_size
 		else
 			local probe = TextWidget:new({
 				text = spec.text or "",
@@ -1469,8 +1765,10 @@ function FloatingDictionaryPopup:makeButtons(width)
 			})
 			local sz = probe:getSize()
 			probe:free()
-			min_w = (sz and sz.w or 0) + 2 * Size.padding.button + Screen:scaleBySize(4)
+			content_w = sz and sz.w or 0
 		end
+		local min_w = content_w + 2 * Size.padding.button
+		content_widths[index] = content_w
 		min_widths[index] = min_w
 		total_min = total_min + min_w
 	end
@@ -1485,29 +1783,67 @@ function FloatingDictionaryPopup:makeButtons(width)
 			button_widths[index] = min_widths[index] + per_button_extra + (index <= extra_remainder and 1 or 0)
 		end
 	else
-		-- Not enough room for every natural label: scale widths proportionally
-		-- to fit inside available_button_width without overflowing the card,
-		-- and allow TextWidget ellipsis in this branch only.
-		local allocated = 0
-		for index = 1, button_count do
-			local w = math.max(1, math.floor(available_button_width * min_widths[index] / total_min))
-			button_widths[index] = w
-			allocated = allocated + w
+		-- Not enough room for every natural label: lock short items (such as
+		-- single-letter labels like "W" or icons) that fit within an equal
+		-- share at their natural min_w, then scale only the wider items
+		-- proportionally inside remaining_w so short buttons stay legible and
+		-- the row never overflows available_button_width.
+		local fixed = {}
+		local remaining_w = available_button_width
+		local flex_min = total_min
+		local changed = true
+		while changed do
+			changed = false
+			local flex_count = 0
+			for index = 1, button_count do
+				if not fixed[index] then
+					flex_count = flex_count + 1
+				end
+			end
+			if flex_count == 0 or flex_min <= 0 then
+				break
+			end
+			local share = math.floor(remaining_w / flex_count)
+			for index = 1, button_count do
+				if not fixed[index] and min_widths[index] <= share then
+					fixed[index] = true
+					button_widths[index] = min_widths[index]
+					remaining_w = remaining_w - min_widths[index]
+					flex_min = flex_min - min_widths[index]
+					changed = true
+				end
+			end
 		end
+		local allocated = available_button_width - remaining_w
+		local flex_indices = {}
+		for index = 1, button_count do
+			if not fixed[index] then
+				table.insert(flex_indices, index)
+				local w = flex_min > 0
+					and math.max(1, math.floor(remaining_w * min_widths[index] / flex_min))
+					or 1
+				button_widths[index] = w
+				allocated = allocated + w
+			end
+		end
+		local targets = #flex_indices > 0 and flex_indices or nil
+		local target_count = targets and #targets or button_count
 		local remainder = available_button_width - allocated
-		local idx = 1
+		local pos = 1
 		while remainder > 0 do
+			local idx = targets and targets[pos] or pos
 			button_widths[idx] = button_widths[idx] + 1
 			remainder = remainder - 1
-			idx = (idx % button_count) + 1
+			pos = (pos % target_count) + 1
 		end
-		idx = button_count
-		while remainder < 0 and button_count < available_button_width do
+		pos = target_count
+		while remainder < 0 and target_count < available_button_width do
+			local idx = targets and targets[pos] or pos
 			if button_widths[idx] > 1 then
 				button_widths[idx] = button_widths[idx] - 1
 				remainder = remainder + 1
 			end
-			idx = idx > 1 and (idx - 1) or button_count
+			pos = pos > 1 and (pos - 1) or target_count
 		end
 	end
 
@@ -1515,7 +1851,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 		return button_widths[index]
 	end
 
-	local function makeButton(spec, callback, hold_callback, index)
+	local function makeButton(spec, callback, hold_callback, index, width_override, pad_left_override)
 		spec = spec or {}
 		return PreviewButton:new({
 			text = spec.text,
@@ -1523,7 +1859,8 @@ function FloatingDictionaryPopup:makeButtons(width)
 			icon_file = spec.icon_file,
 			face = self.button_face,
 			disabled = spec.disabled,
-			width = getButtonWidth(index),
+			width = width_override or getButtonWidth(index),
+			padding_left = pad_left_override,
 			no_truncate = use_min_widths,
 			height = button_height,
 			icon_width = icon_size,
@@ -1544,12 +1881,50 @@ function FloatingDictionaryPopup:makeButtons(width)
 		})
 	end
 
+	-- When Close is pinned flush-right at its fixed 44dp width, shift the
+	-- inset divider left to the visual midpoint between the last action's
+	-- ink edge and the "×" glyph by trading right slot slack for an explicit
+	-- span after the divider while keeping the last action's center invariant.
+	local last_btn_w, last_btn_pad_l, pinned_div_gap_right = nil, nil, 0
+	if pinned_btn then
+		local last_w = button_widths[button_count]
+		local last_content_w = content_widths[button_count] or 0
+		local last_inner_w = math.max(1, last_w - 2 * Size.padding.button)
+		local last_left_in = Size.padding.button + math.floor(math.max(0, last_inner_w - last_content_w) / 2)
+		local last_right_pad = math.max(0, last_w - last_left_in - last_content_w)
+		local pin_left_pad = math.floor(math.max(0, pinned_w - pinned_icon_sz) / 2)
+		local target_left = math.floor((last_right_pad + pin_left_pad) / 2)
+		local max_shift = math.max(0, math.floor((last_w - last_content_w - 2 * Size.padding.button) / 2))
+		local shift = math.max(0, math.min(max_shift, last_right_pad - target_left))
+		if shift > 0 then
+			last_btn_w = last_w - shift
+			last_btn_pad_l = Size.padding.button + shift
+			pinned_div_gap_right = shift
+		end
+	end
+
 	local widgets = {}
 	for index, item in ipairs(button_specs) do
 		if index > 1 then
-			table.insert(widgets, makeSeparator())
+			table.insert(widgets, centerVertically(makeSeparator(), button_height, row_h))
 		end
-		table.insert(widgets, makeButton(item.spec, item.callback, item.hold_callback, index))
+		local is_last = (index == button_count)
+		local btn = makeButton(
+			item.spec,
+			item.callback,
+			item.hold_callback,
+			index,
+			is_last and last_btn_w or nil,
+			is_last and last_btn_pad_l or nil
+		)
+		table.insert(widgets, centerVertically(btn, button_height, row_h))
+	end
+	if pinned_btn then
+		table.insert(widgets, makeInsetVerticalDivider(separator_width, separator_color, row_h, pinned_icon_sz))
+		if pinned_div_gap_right > 0 then
+			table.insert(widgets, HorizontalSpan:new({ width = pinned_div_gap_right }))
+		end
+		table.insert(widgets, centerVertically(pinned_btn, pinned_h, row_h))
 	end
 
 	return HorizontalGroup:new(widgets)

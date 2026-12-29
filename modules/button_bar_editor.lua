@@ -79,12 +79,19 @@ local ButtonBarEditor = InputContainer:extend({
 	is_action_shown_in_bar = nil,
 	set_action_visible = nil,
 	get_action_icon_spec = nil,
+	get_action_default_icon_spec = nil,
 	get_action_label = nil,
 	format_action_name = nil,
 	is_external_enabled = nil,
 	set_external_enabled = nil,
 	is_pin_close_right = nil,
 	set_pin_close_right = nil,
+	is_kindle_style = nil,
+	is_kindle_tab_icons_enabled = nil,
+	set_kindle_tab_icons_enabled = nil,
+	get_kindle_dict_icon_label = nil,
+	on_pick_kindle_dict_icon = nil,
+	get_action_tab_label = nil,
 	move_visible_action = nil,
 	move_visible_action_to = nil,
 	on_open_inspector = nil,
@@ -142,6 +149,9 @@ function ButtonBarEditor:init()
 	self.tab_h = has_tab_bar and S(38) or 0
 	self.tab_gap = has_tab_bar and S(8) or 0
 	self.seg_h = S(36)
+	self._is_kindle_style = (type(self.is_kindle_style) == "function" and self.is_kindle_style() == true) or false
+	self.kindle_bar_h = self._is_kindle_style and S(30) or 0
+	self.kindle_bar_gap = self._is_kindle_style and S(6) or 0
 	self.preview_h = S(48)
 	self.row_h = math.max(S(44), S(48))
 	self.heading_h = S(28)
@@ -149,7 +159,7 @@ function ButtonBarEditor:init()
 	self.footer_h = S(46)
 
 	local max_h = math.floor(sh * 0.90)
-	local buttons_top_chrome = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8)
+	local buttons_top_chrome = self:getButtonsTopChromeHeight()
 	local fixed_chrome = 2 * self.pad + self.header_h + S(6) + self.tab_h + self.tab_gap + self.pager_h + S(6) + self.footer_h
 	local avail_rows_h = max_h - fixed_chrome - buttons_top_chrome
 	self.per_page = math.max(4, math.min(8, math.floor(avail_rows_h / self.row_h)))
@@ -439,8 +449,29 @@ function ButtonBarEditor:followAction(action_id)
 	end
 end
 
+function ButtonBarEditor:isKindleStyle()
+	return self._is_kindle_style == true
+end
+
+function ButtonBarEditor:isKindleTabIconsEnabled()
+	return type(self.is_kindle_tab_icons_enabled) == "function"
+		and self.is_kindle_tab_icons_enabled() == true
+end
+
+function ButtonBarEditor:isKindleTextTabsMode()
+	return self:isKindleStyle() and not self:isKindleTabIconsEnabled()
+end
+
+function ButtonBarEditor:getKindleBarChromeHeight()
+	return self:isKindleStyle() and (self.kindle_bar_h + self.kindle_bar_gap) or 0
+end
+
+function ButtonBarEditor:getButtonsTopChromeHeight()
+	return self.seg_h + S(6) + self.seg_h + S(8) + self:getKindleBarChromeHeight() + self.preview_h + S(8)
+end
+
 function ButtonBarEditor:getFontPageSize()
-	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
+	local total_h = self:getButtonsTopChromeHeight() + self.list_h
 	local banner_h = self.preview_h + S(8)
 	return math.max(4, math.floor((total_h - banner_h) / self.row_h))
 end
@@ -528,6 +559,248 @@ function ButtonBarEditor:buildSegmented(y, h, options, disabled)
 	return y + h
 end
 
+local function isKindleTabAction(action)
+	return action ~= nil and (not action.kind or action.kind == "external_button")
+end
+
+function ButtonBarEditor:getActionTabLabel(action)
+	if not action then
+		return "?"
+	end
+	if type(self.get_action_tab_label) == "function" then
+		return self.get_action_tab_label(action)
+	end
+	return action.label
+		or (type(self.get_action_label) == "function" and self.get_action_label(action))
+		or action.id
+end
+
+function ButtonBarEditor:buildKindleBar(y)
+	if not self:isKindleStyle() then
+		return y
+	end
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local disabled_fg = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_GRAY_9 or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local h = self.kindle_bar_h
+	local tab_icons_on = self:isKindleTabIconsEnabled()
+	local gap = S(8)
+	local toggle_w = math.floor(self.inner_w * 0.54)
+	local btn_w = self.inner_w - toggle_w - gap
+	local toggle_x = self.pad
+	local btn_x = toggle_x + toggle_w + gap
+	local check_sz = S(18)
+
+	local toggle_tw = self:textw(_("Use icons for Kindle tabs"), self.f_small, toggle_w - check_sz - S(8), black)
+	if type(self.set_kindle_tab_icons_enabled) == "function" then
+		self:addHitBox(toggle_x, y, toggle_w, h, function()
+			self.set_kindle_tab_icons_enabled(not tab_icons_on)
+			self:rebuild()
+		end)
+	end
+
+	local dict_status = (type(self.get_kindle_dict_icon_label) == "function" and self.get_kindle_dict_icon_label()) or _("none")
+	local btn_fg = tab_icons_on and black or disabled_fg
+	local btn_border = tab_icons_on and black or disabled_fg
+	local btn_tw = self:textw(T(_("Dictionary tab icon: %1"), dict_status), self.f_small, btn_w - S(12), btn_fg)
+	if tab_icons_on and type(self.on_pick_kindle_dict_icon) == "function" then
+		self:addHitBox(btn_x, y, btn_w, h, function()
+			self.on_pick_kindle_dict_icon(self)
+		end)
+	end
+
+	local row_y = y
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		local ry = oy + row_y
+		paintCheckbox(bb, ox + toggle_x, ry + math.floor((h - check_sz) / 2), check_sz, tab_icons_on, black, white, dark_gray)
+		local tsz = toggle_tw:getSize()
+		toggle_tw:paintTo(bb, ox + toggle_x + check_sz + S(8), ry + math.floor((h - tsz.h) / 2))
+
+		paintRounded(bb, ox + btn_x, ry, btn_w, h, white, S(6))
+		paintFrame(bb, ox + btn_x, ry, btn_w, h, thin, btn_border, S(6))
+		local bsz = btn_tw:getSize()
+		btn_tw:paintTo(bb, ox + btn_x + math.floor((btn_w - bsz.w) / 2), ry + math.floor((h - bsz.h) / 2))
+	end
+
+	return y + h + self.kindle_bar_gap
+end
+
+function ButtonBarEditor:buildPinnedCloseSlot(pinned_close, icon_sz, pinned_w)
+	local pspec = self.get_action_icon_spec and self.get_action_icon_spec(pinned_close.id) or nil
+	local icon_spec = (pspec and (pspec.icon_file or pspec.icon)) and pspec or nil
+	if not icon_spec and type(self.get_action_default_icon_spec) == "function" then
+		icon_spec = self.get_action_default_icon_spec(pinned_close.id)
+	end
+	if not icon_spec then
+		icon_spec = { icon = C.ICON_CLOSE }
+	end
+	local pinned_icon_w = self:makeIconWidget(icon_spec, icon_sz, false)
+	local pinned_text_w = nil
+	if not pinned_icon_w then
+		pinned_text_w = self:textw("×", self.f_body, pinned_w - S(6), Blitbuffer.COLOR_BLACK)
+	end
+	return pinned_icon_w, pinned_text_w
+end
+
+function ButtonBarEditor:buildKindleTextPreviewStrip(y, inline_visible, pinned_close)
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local strip_y = y
+	local strip_h = self.preview_h
+	local strip_x = self.pad
+	local strip_w = self.inner_w
+	local r = S(8)
+	local pad_x = S(12)
+	local tab_gap = S(14)
+	local arrow_w = S(34)
+	local icon_sz = S(26)
+
+	local pinned_w = pinned_close and S(48) or 0
+	local main_strip_w = strip_w - pinned_w
+	local pinned_icon_w, pinned_text_w, pinned_x
+	if pinned_close then
+		pinned_x = strip_x + main_strip_w
+		pinned_icon_w, pinned_text_w = self:buildPinnedCloseSlot(pinned_close, icon_sz, pinned_w)
+		if self.on_open_inspector then
+			local pid = pinned_close.id
+			self:addHitBox(pinned_x, strip_y, pinned_w, strip_h, function()
+				self.on_open_inspector(pid, self)
+			end)
+		end
+	end
+
+	local max_tab_w = math.max(S(40), main_strip_w - 2 * pad_x)
+	local all_tabs = {}
+	local dict_tw = self:textw(_("Dictionary"), self.f_heading, max_tab_w, black)
+	all_tabs[1] = {
+		tw = dict_tw,
+		w = (dict_tw:getSize() and dict_tw:getSize().w) or 0,
+		active = true,
+	}
+	for _i, action in ipairs(inline_visible) do
+		if isKindleTabAction(action) then
+			local tw = self:textw(self:getActionTabLabel(action), self.f_small, max_tab_w, dark_gray)
+			all_tabs[#all_tabs + 1] = {
+				action_id = action.id,
+				tw = tw,
+				w = (tw:getSize() and tw:getSize().w) or 0,
+				active = false,
+			}
+		end
+	end
+
+	local total_w = 0
+	for i, tab in ipairs(all_tabs) do
+		total_w = total_w + tab.w + (i > 1 and tab_gap or 0)
+	end
+	local avail_no_scroll = math.max(1, main_strip_w - 2 * pad_x)
+	local needs_scroll = total_w > avail_no_scroll
+	local inner_strip_x = needs_scroll and (strip_x + arrow_w + S(6)) or (strip_x + pad_x)
+	local inner_strip_w = needs_scroll and math.max(1, main_strip_w - 2 * arrow_w - S(12)) or avail_no_scroll
+
+	local max_offset = 0
+	if needs_scroll then
+		local used = 0
+		local tail_start = #all_tabs
+		for i = #all_tabs, 1, -1 do
+			local step_w = all_tabs[i].w + (i < #all_tabs and tab_gap or 0)
+			if i < #all_tabs and used + step_w > inner_strip_w then
+				break
+			end
+			used = used + step_w
+			tail_start = i
+		end
+		max_offset = math.max(0, tail_start - 1)
+		self.preview_offset = math.max(0, math.min(max_offset, self.preview_offset or 0))
+	else
+		self.preview_offset = 0
+	end
+
+	local drawn_tabs = {}
+	local cx = inner_strip_x
+	local used_w = 0
+	for i = self.preview_offset + 1, #all_tabs do
+		local tab = all_tabs[i]
+		local need_w = (#drawn_tabs > 0 and tab_gap or 0) + tab.w
+		if #drawn_tabs > 0 and used_w + need_w > inner_strip_w then
+			break
+		end
+		if #drawn_tabs > 0 then
+			cx = cx + tab_gap
+			used_w = used_w + tab_gap
+		end
+		local slot_w = math.min(tab.w, math.max(1, inner_strip_w - used_w))
+		drawn_tabs[#drawn_tabs + 1] = { tab = tab, x = cx, w = slot_w }
+		if tab.action_id and self.on_open_inspector then
+			local aid = tab.action_id
+			self:addHitBox(cx, strip_y, slot_w, strip_h, function()
+				self.on_open_inspector(aid, self)
+			end)
+		end
+		cx = cx + tab.w
+		used_w = used_w + tab.w
+	end
+
+	local prev_tw, next_tw
+	if needs_scroll then
+		local can_prev = self.preview_offset > 0
+		local can_next = self.preview_offset < max_offset
+		prev_tw = self:textw("‹", self.f_title, arrow_w, can_prev and black or light_gray)
+		next_tw = self:textw("›", self.f_title, arrow_w, can_next and black or light_gray)
+		if can_prev then
+			self:addHitBox(strip_x, strip_y, arrow_w, strip_h, function()
+				self.preview_offset = math.max(0, self.preview_offset - 1)
+				self:rebuild()
+			end)
+		end
+		if can_next then
+			self:addHitBox(strip_x + main_strip_w - arrow_w, strip_y, arrow_w, strip_h, function()
+				self.preview_offset = math.min(max_offset, self.preview_offset + 1)
+				self:rebuild()
+			end)
+		end
+	end
+
+	local ul_h = math.max(2, S(2))
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		paintRounded(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, white, r)
+		if needs_scroll then
+			local psz = prev_tw:getSize()
+			prev_tw:paintTo(bb, ox + strip_x + math.floor((arrow_w - psz.w) / 2), oy + strip_y + math.floor((strip_h - psz.h) / 2))
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + strip_x + arrow_w, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
+			local rx = ox + strip_x + main_strip_w - arrow_w
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), rx, oy + strip_y + S(4), thin, strip_h - S(8), light_gray)
+			local nsz = next_tw:getSize()
+			next_tw:paintTo(bb, rx + math.floor((arrow_w - nsz.w) / 2), oy + strip_y + math.floor((strip_h - nsz.h) / 2))
+		end
+		for _i, entry in ipairs(drawn_tabs) do
+			local tsz = entry.tab.tw:getSize()
+			local ty = oy + strip_y + math.floor((strip_h - tsz.h) / 2)
+			entry.tab.tw:paintTo(bb, ox + entry.x, ty)
+			if entry.tab.active then
+				paintFilledRect(bb, Blitbuffer.isColor8(black), ox + entry.x, ty + tsz.h + S(2), tsz.w, ul_h, black)
+			end
+		end
+		if pinned_close then
+			paintFilledRect(bb, Blitbuffer.isColor8(dark_gray), ox + pinned_x, oy + strip_y + S(6), thin, strip_h - S(12), dark_gray)
+			if pinned_icon_w then
+				pinned_icon_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - icon_sz) / 2), oy + strip_y + math.floor((strip_h - icon_sz) / 2))
+			elseif pinned_text_w then
+				local ptsz = pinned_text_w:getSize()
+				pinned_text_w:paintTo(bb, ox + pinned_x + math.floor((pinned_w - ptsz.w) / 2), oy + strip_y + math.floor((strip_h - ptsz.h) / 2))
+			end
+		end
+		paintFrame(bb, ox + strip_x, oy + strip_y, strip_w, strip_h, thin, dark_gray, r)
+	end
+
+	return y + strip_h
+end
+
 function ButtonBarEditor:buildPreviewStrip(y)
 	local black = Blitbuffer.COLOR_BLACK
 	local white = Blitbuffer.COLOR_WHITE
@@ -548,20 +821,27 @@ function ButtonBarEditor:buildPreviewStrip(y)
 			inline_visible[#inline_visible + 1] = action
 		end
 	end
+	if self:isKindleTextTabsMode() then
+		return self:buildKindleTextPreviewStrip(y, inline_visible, pinned_close)
+	end
+	if self:isKindleStyle() and self:isKindleTabIconsEnabled() then
+		local tab_visible = {}
+		for _i, action in ipairs(inline_visible) do
+			if isKindleTabAction(action) then
+				tab_visible[#tab_visible + 1] = action
+			end
+		end
+		inline_visible = tab_visible
+	end
 	local r = S(8)
-	local icon_sz = math.min(C.KOREADER_ICON_SIZE or S(24), S(24))
+	local icon_sz = S(26)
 
 	local pinned_w = pinned_close and S(48) or 0
 	local main_strip_w = strip_w - pinned_w
 	local pinned_icon_w, pinned_text_w, pinned_x
 	if pinned_close then
 		pinned_x = strip_x + main_strip_w
-		local pspec = self.get_action_icon_spec and self.get_action_icon_spec(pinned_close.id) or nil
-		pinned_icon_w = (pspec and (pspec.icon_file or pspec.icon)) and self:makeIconWidget(pspec, icon_sz, false) or nil
-		if not pinned_icon_w then
-			local plbl = (pspec and pspec.text) or (self.get_action_label and self.get_action_label(pinned_close)) or "×"
-			pinned_text_w = self:textw(plbl, self.f_badge, pinned_w - S(6), black)
-		end
+		pinned_icon_w, pinned_text_w = self:buildPinnedCloseSlot(pinned_close, icon_sz, pinned_w)
 		if self.on_open_inspector then
 			local pid = pinned_close.id
 			self:addHitBox(pinned_x, strip_y, pinned_w, strip_h, function()
@@ -762,6 +1042,9 @@ function ButtonBarEditor:buildButtonsBody(y)
 		},
 	}, set_disabled) + S(8)
 
+	-- Conditional Kindle tab icons row (visible only when Popup style is Kindle)
+	y = self:buildKindleBar(y)
+
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
@@ -805,7 +1088,9 @@ function ButtonBarEditor:buildButtonsBody(y)
 			local show_reorder = in_bar and not is_pinned
 			local vis_pos = item.vis_pos
 			local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
-			local icon_w = (spec and (spec.icon_file or spec.icon)) and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
+			local force_text_tab = self:isKindleTextTabsMode() and isKindleTabAction(action)
+			local icon_w = (not force_text_tab and spec and (spec.icon_file or spec.icon))
+				and self:makeIconWidget(spec, icon_sz, not in_bar) or nil
 			local badge_tw = nil
 			if not icon_w then
 				local lbl = (spec and spec.text) or (self.get_action_label and self.get_action_label(action)) or "?"
@@ -981,7 +1266,7 @@ function ButtonBarEditor:buildFontBody(y)
 		caption_tw:paintTo(bb, ox + self.pad + self.inner_w - S(12) - csz.w, oy + banner_y + math.floor((banner_h - csz.h) / 2))
 	end
 
-	local total_h = self.seg_h + S(6) + self.seg_h + S(8) + self.preview_h + S(8) + self.list_h
+	local total_h = self:getButtonsTopChromeHeight() + self.list_h
 	local list_top = y + banner_h + S(8)
 	local row_h = self.row_h
 	local start_idx = (self.font_page - 1) * rows_cap + 1

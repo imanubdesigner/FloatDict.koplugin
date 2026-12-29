@@ -275,7 +275,7 @@ do
     local card_idx, fixed_idx, font_idx
     for i, item in ipairs(app_menu) do
         local label = item.text or (item.text_func and item.text_func()) or ""
-        if label:find("Card height:", 1, true) then card_idx = i end
+        if label:find("Max card height:", 1, true) then card_idx = i end
         if label == "Fixed card height" then fixed_idx = i end
         if label:find("Popup font size:", 1, true) then font_idx = i end
     end

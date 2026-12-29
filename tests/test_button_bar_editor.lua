@@ -955,4 +955,291 @@ do
     for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
 end
 
+-- 8. Conditional Kindle tab-icons row + Dictionary tab icon picker + text preview strip
+do
+    local saved_order = {}
+    for i, id in ipairs(plugin:getActionOrderSetting()) do saved_order[i] = id end
+    local saved_vis = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do saved_vis[a.id] = plugin:isActionVisible(a.id) end
+    local saved_style_fn = plugin.getPopupStyle
+    local saved_k_get = plugin.isKindleTabIconsEnabled
+    local saved_k_set = plugin.setKindleTabIconsEnabled
+    local saved_picker = plugin.showActionCustomIconPicker
+    local saved_display = plugin:getButtonDisplay()
+
+    -- Classic / missing appearance helpers: Kindle bar stays hidden without crashing
+    local plain_ed = plugin:showButtonBarEditor(nil)
+    T.check(plain_ed:isKindleStyle() == false and plain_ed:getKindleBarChromeHeight() == 0,
+        "Kindle bar hidden when popup style is unset/Classic")
+    fake_bb.texts = {}
+    plain_ed:paintTo(fake_bb, 0, 0)
+    local plain_has_kindle = false
+    for _i, t in ipairs(fake_bb.texts) do
+        if type(t.text) == "string" and (t.text == "Use icons for Kindle tabs" or t.text:find("Dictionary tab icon:", 1, true)) then
+            plain_has_kindle = true
+        end
+    end
+    T.check(not plain_has_kindle, "Classic ButtonBarEditor omits Kindle tab icon controls")
+    plain_ed:onClose()
+
+    -- Kindle style with Use icons for Kindle tabs OFF (default), even while global display is Icons
+    local picked_icon_id, picked_shim = nil, nil
+    plugin:setButtonDisplay(C.BUTTON_DISPLAY_ICONS)
+    plugin.getPopupStyle = function() return C.POPUP_STYLE_KINDLE end
+    plugin.isKindleTabIconsEnabled = function() return store[C.SETTING_KINDLE_TAB_ICONS] == true end
+    plugin.setKindleTabIconsEnabled = function(_, v) store[C.SETTING_KINDLE_TAB_ICONS] = v and true or false end
+    plugin.showActionCustomIconPicker = function(_, action_id, shim)
+        picked_icon_id = action_id
+        picked_shim = shim
+    end
+    store[C.SETTING_KINDLE_TAB_ICONS] = false
+    plugin:setActionOrderSetting({ C.ACTION_NAV_PREV, C.ACTION_HIGHLIGHT, C.ACTION_WIKIPEDIA, C.ACTION_NAV_NEXT })
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        plugin:setActionVisible(a.id, a.id == C.ACTION_NAV_PREV or a.id == C.ACTION_HIGHLIGHT
+            or a.id == C.ACTION_WIKIPEDIA or a.id == C.ACTION_NAV_NEXT)
+    end
+
+    local ked = plugin:showButtonBarEditor(nil, { show_font_tab = true })
+    T.check(ked:isKindleStyle() == true and ked:getKindleBarChromeHeight() == 36,
+        "Kindle ButtonBarEditor adds dedicated 36px conditional bar")
+    T.check(ked.H <= math.floor(800 * 0.90), "Kindle ButtonBarEditor stays within 90% of 800dp height")
+
+    local kindle_bar_y = ked.pad + ked.header_h + 6 + ked.tab_h + ked.tab_gap + ked.seg_h + 6 + ked.seg_h + 8
+    local preview_y_top = kindle_bar_y + ked:getKindleBarChromeHeight()
+    local preview_y_bot = preview_y_top + ked.preview_h
+    local list_top_k = preview_y_bot + 8
+
+    fake_bb.texts = {}
+    fake_bb.icons = {}
+    ked:paintTo(fake_bb, 0, 0)
+
+    local saw_toggle, saw_dict_btn, saw_dict_tab, saw_hl_tab, saw_wiki_tab, saw_prev_tab = false, false, false, false, false, false
+    local preview_icons = 0
+    local nav_row_icons = 0
+    local tab_row_icons = 0
+    for _i, t in ipairs(fake_bb.texts) do
+        local ly = t.y and (t.y - ked.oy) or nil
+        if t.text == "Use icons for Kindle tabs" then saw_toggle = true end
+        if t.text == "Dictionary tab icon: none" then saw_dict_btn = true end
+        if ly and ly >= preview_y_top and ly < preview_y_bot then
+            if t.text == "Dictionary" then saw_dict_tab = true end
+            if t.text == "Highlight" then saw_hl_tab = true end
+            if t.text == "Wikipedia" then saw_wiki_tab = true end
+            if t.text == "Previous result" then saw_prev_tab = true end
+        end
+    end
+    for _i, ic in ipairs(fake_bb.icons) do
+        local ly = ic.y and (ic.y - ked.oy) or nil
+        if ly and ly >= preview_y_top and ly < preview_y_bot then
+            preview_icons = preview_icons + 1
+        elseif ly and ly >= list_top_k and ly < list_top_k + 4 * ked.row_h then
+            local row_idx = math.floor((ly - list_top_k) / ked.row_h) + 1
+            if row_idx == 1 or row_idx == 4 then
+                nav_row_icons = nav_row_icons + 1
+            else
+                tab_row_icons = tab_row_icons + 1
+            end
+        end
+    end
+    T.check(saw_toggle and saw_dict_btn, "Kindle bar renders Use icons checkbox and Dictionary tab icon button")
+    T.check(saw_dict_tab and saw_hl_tab and saw_wiki_tab and not saw_prev_tab and preview_icons == 0,
+        "Kindle OFF preview strip shows Dictionary + full-word tab labels (no nav arrows or SVG icons)")
+    T.check(nav_row_icons == 2 and tab_row_icons == 0,
+        "Kindle OFF list rows keep icons for nav arrows and text badges for tab actions")
+
+    -- Tapping Dictionary tab icon while checkbox is OFF does nothing
+    local btn_x = ked.pad + math.floor(ked.inner_w * 0.54) + 20
+    tapBoxAt(ked, btn_x, kindle_bar_y + 10)
+    T.check(picked_icon_id == nil, "Dictionary tab icon button ignored when Use icons for Kindle tabs is OFF")
+
+    -- Toggling Use icons for Kindle tabs ON enables button + switches preview back to icons
+    tapBoxAt(ked, ked.pad + 20, kindle_bar_y + 10)
+    T.check(store[C.SETTING_KINDLE_TAB_ICONS] == true, "tapping Use icons for Kindle tabs enables setting")
+    fake_bb.icons = {}
+    ked:paintTo(fake_bb, 0, 0)
+    local preview_icons_on = 0
+    for _i, ic in ipairs(fake_bb.icons) do
+        local ly = ic.y and (ic.y - ked.oy) or nil
+        if ly and ly >= preview_y_top and ly < preview_y_bot then
+            preview_icons_on = preview_icons_on + 1
+        end
+    end
+    T.check(preview_icons_on > 0, "Kindle ON preview strip switches back to SVG icons")
+
+    tapBoxAt(ked, btn_x, kindle_bar_y + 10)
+    T.check(picked_icon_id == C.ACTION_KINDLE_DICTIONARY and picked_shim ~= nil,
+        "Dictionary tab icon button opens picker for ACTION_KINDLE_DICTIONARY when ON")
+
+    -- Font tab height stays synchronized with Kindle top chrome (no overflow into pager/footer)
+    local tab_y = ked.pad + ked.header_h + 6 + 10
+    tapBoxAt(ked, ked.pad + math.floor(ked.inner_w * 0.75), tab_y)
+    local font_rows_cap = ked:getFontPageSize()
+    local font_body_bottom = ked.pad + ked.header_h + 6 + ked.tab_h + ked.tab_gap + ked.preview_h + 8 + font_rows_cap * ked.row_h
+    local pager_top = ked.H - ked.pad - ked.footer_h - 6 - ked.pager_h
+    T.check(ked.current_tab == "font" and font_body_bottom <= pager_top,
+        "Font tab rows stay strictly above pager when Kindle bar is active")
+
+    -- Pin Close right in Kindle preview strip (Option B: S(48) "×" icon slot, nav arrows filtered in icon mode)
+    plugin:setActionOrderSetting({ C.ACTION_CLOSE_POPUP, C.ACTION_NAV_PREV, C.ACTION_HIGHLIGHT, C.ACTION_WIKIPEDIA, C.ACTION_NAV_NEXT })
+    for _i, a in ipairs(plugin:getOrderedActions()) do
+        plugin:setActionVisible(a.id, a.id == C.ACTION_CLOSE_POPUP or a.id == C.ACTION_NAV_PREV
+            or a.id == C.ACTION_HIGHLIGHT or a.id == C.ACTION_WIKIPEDIA or a.id == C.ACTION_NAV_NEXT)
+    end
+    plugin:setPinCloseRightEnabled(true)
+    store[C.SETTING_KINDLE_TAB_ICONS] = false
+    ked:onClose()
+
+    local kpin = plugin:showButtonBarEditor(nil, { show_font_tab = true })
+    local kp_bar_y = kpin.pad + kpin.header_h + 6 + kpin.tab_h + kpin.tab_gap + kpin.seg_h + 6 + kpin.seg_h + 8
+    local kp_top = kp_bar_y + kpin:getKindleBarChromeHeight()
+    local kp_bot = kp_top + kpin.preview_h
+    fake_bb.texts = {}
+    fake_bb.icons = {}
+    kpin:paintTo(fake_bb, 0, 0)
+    local saw_close_tab_text, right_icon_x = false, nil
+    local kp_preview_icons = 0
+    for _i, t in ipairs(fake_bb.texts) do
+        local ly = t.y and (t.y - kpin.oy) or nil
+        if ly and ly >= kp_top and ly < kp_bot and t.text == "Close popup" then
+            saw_close_tab_text = true
+        end
+    end
+    for _i, ic in ipairs(fake_bb.icons) do
+        local ly = ic.y and (ic.y - kpin.oy) or nil
+        if ly and ly >= kp_top and ly < kp_bot then
+            kp_preview_icons = kp_preview_icons + 1
+            right_icon_x = ic.x - kpin.ox
+        end
+    end
+    T.check(not saw_close_tab_text and kp_preview_icons == 1
+        and right_icon_x ~= nil and right_icon_x >= kpin.pad + kpin.inner_w - 48,
+        "Kindle OFF text preview pins Close popup right as S(48) icon (Option B)")
+
+    -- Turn Use icons for Kindle tabs ON: nav arrows stay excluded from top preview strip
+    store[C.SETTING_KINDLE_TAB_ICONS] = true
+    kpin:rebuild()
+    fake_bb.icons = {}
+    kpin:paintTo(fake_bb, 0, 0)
+    local on_preview_icons = 0
+    for _i, ic in ipairs(fake_bb.icons) do
+        local ly = ic.y and (ic.y - kpin.oy) or nil
+        if ly and ly >= kp_top and ly < kp_bot then
+            on_preview_icons = on_preview_icons + 1
+        end
+    end
+    T.check(on_preview_icons == 3,
+        "Kindle ON icon preview shows Highlight + Wikipedia + pinned Close (excludes nav_prev/nav_next)")
+
+    -- Unpin Close right: Close popup enters left text tabs right after Dictionary
+    store[C.SETTING_KINDLE_TAB_ICONS] = false
+    plugin:setPinCloseRightEnabled(false)
+    kpin:rebuild()
+    fake_bb.texts = {}
+    fake_bb.icons = {}
+    kpin:paintTo(fake_bb, 0, 0)
+    local close_tab_x, dict_tab_x, unpinned_icons = nil, nil, 0
+    for _i, t in ipairs(fake_bb.texts) do
+        local ly = t.y and (t.y - kpin.oy) or nil
+        if ly and ly >= kp_top and ly < kp_bot then
+            if t.text == "Dictionary" then dict_tab_x = t.x - kpin.ox end
+            if t.text == "Close popup" then close_tab_x = t.x - kpin.ox end
+        end
+    end
+    for _i, ic in ipairs(fake_bb.icons) do
+        local ly = ic.y and (ic.y - kpin.oy) or nil
+        if ly and ly >= kp_top and ly < kp_bot then
+            unpinned_icons = unpinned_icons + 1
+        end
+    end
+    T.check(dict_tab_x ~= nil and close_tab_x ~= nil and close_tab_x > dict_tab_x and unpinned_icons == 0,
+        "Kindle unpinned Close popup enters text tab strip after Dictionary with no pinned icon")
+
+    -- Classic and Kobo preview strips in Text mode always render pinned Close as an icon (or custom icon)
+    local orig_file_exists = U.fileExists
+    U.fileExists = function(path)
+        local fh = io.open(path, "rb")
+        if fh then
+            fh:close()
+            return true
+        end
+        return false
+    end
+    local custom_close_path = T.plugin .. "/floatingdictionary-images/Settings.svg"
+    for _, style_id in ipairs({ C.POPUP_STYLE_CLASSIC, C.POPUP_STYLE_KOBO }) do
+        plugin.getPopupStyle = function() return style_id end
+        plugin:setButtonDisplay(C.BUTTON_DISPLAY_TEXT)
+        plugin:setPinCloseRightEnabled(true)
+        local st_ed = plugin:showButtonBarEditor(nil, { show_font_tab = true })
+        local sp_top = st_ed.pad + st_ed.header_h + 6 + st_ed.tab_h + st_ed.tab_gap + st_ed.seg_h + 6 + st_ed.seg_h + 8
+        local sp_bot = sp_top + st_ed.preview_h
+        fake_bb.texts = {}
+        fake_bb.icons = {}
+        st_ed:paintTo(fake_bb, 0, 0)
+        local saw_text_close, preview_icons, pinned_x = false, 0, nil
+        for _i, t in ipairs(fake_bb.texts) do
+            local ly = t.y and (t.y - st_ed.oy) or nil
+            if ly and ly >= sp_top and ly < sp_bot and t.text == "C" then
+                saw_text_close = true
+            end
+        end
+        for _i, ic in ipairs(fake_bb.icons) do
+            local ly = ic.y and (ic.y - st_ed.oy) or nil
+            if ly and ly >= sp_top and ly < sp_bot then
+                preview_icons = preview_icons + 1
+                pinned_x = ic.x - st_ed.ox
+            end
+        end
+        T.check(not saw_text_close and preview_icons == 1
+            and pinned_x ~= nil and pinned_x >= st_ed.pad + st_ed.inner_w - 48,
+            style_id .. " Text mode preview pins Close right as S(48) icon")
+
+        local pspec, is_custom = plugin:getActionPinnedIconSpec(C.ACTION_CLOSE_POPUP)
+        T.check(pspec ~= nil and pspec.icon_file ~= nil and is_custom == false,
+            style_id .. " getActionPinnedIconSpec returns bundled Close icon in Text mode with is_custom=false")
+
+        local prev_custom = store[C.SETTING_ACTION_CUSTOM_ICONS]
+        store[C.SETTING_ACTION_CUSTOM_ICONS] = { [C.ACTION_CLOSE_POPUP] = custom_close_path }
+        local cspec, cis_custom = plugin:getActionPinnedIconSpec(C.ACTION_CLOSE_POPUP)
+        T.check(cspec ~= nil and cspec.icon_file == custom_close_path and cis_custom == true,
+            style_id .. " getActionPinnedIconSpec prioritizes custom icon over Text mode with is_custom=true")
+        store[C.SETTING_ACTION_CUSTOM_ICONS] = prev_custom
+
+        -- Unpinned in Text mode enters inline text preview with no pinned icon slot
+        plugin:setPinCloseRightEnabled(false)
+        st_ed:rebuild()
+        fake_bb.texts = {}
+        fake_bb.icons = {}
+        st_ed:paintTo(fake_bb, 0, 0)
+        local saw_inline_close, unpin_icons = false, 0
+        for _i, t in ipairs(fake_bb.texts) do
+            local ly = t.y and (t.y - st_ed.oy) or nil
+            if ly and ly >= sp_top and ly < sp_bot and t.text == "C" then
+                saw_inline_close = true
+            end
+        end
+        for _i, ic in ipairs(fake_bb.icons) do
+            local ly = ic.y and (ic.y - st_ed.oy) or nil
+            if ly and ly >= sp_top and ly < sp_bot then
+                unpin_icons = unpin_icons + 1
+            end
+        end
+        T.check(saw_inline_close and unpin_icons == 0,
+            style_id .. " Text mode unpinned Close popup renders inline text with no pinned icon")
+        st_ed:onClose()
+    end
+    U.fileExists = orig_file_exists
+
+    -- Restore
+    kpin:onClose()
+    plugin:setPinCloseRightEnabled(true)
+    plugin.getPopupStyle = saved_style_fn
+    plugin.isKindleTabIconsEnabled = saved_k_get
+    plugin.setKindleTabIconsEnabled = saved_k_set
+    plugin.showActionCustomIconPicker = saved_picker
+    plugin:setButtonDisplay(saved_display)
+    plugin:setActionOrderSetting(saved_order)
+    for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
+    store[C.SETTING_KINDLE_TAB_ICONS] = false
+end
+
 T.finish("test_button_bar_editor")

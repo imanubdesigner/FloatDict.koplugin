@@ -1631,6 +1631,23 @@ function FloatingDictionary:getActionIconSpec(action_id)
 	return { text = self:getActionButtonLabel(action) }
 end
 
+-- Icon spec for a pinned Close button (ignores global Text display mode and
+-- forced-text override so the corner "×" always stays an icon). Second return
+-- value is true only when a user-chosen custom icon is active (so >=85% auto
+-- Close can fall back to ACTION_CLOSE's custom icon before bundled Close.svg).
+function FloatingDictionary:getActionPinnedIconSpec(action_id)
+	local custom_icon = self:getActionCustomIcon(action_id)
+	if custom_icon then
+		local icon_set = self:getIconSet()
+		if icon_set == C.ICON_SET_LINE or icon_set == C.ICON_SET_DUOTONE then
+			custom_icon = adaptBundledIconToSet(custom_icon, icon_set, self:getDefaultCustomIconsDir())
+		end
+		return { icon_file = custom_icon }, true
+	end
+	local plugin_icon = self:getPluginIconFile(action_id)
+	return plugin_icon and { icon_file = plugin_icon } or nil, false
+end
+
 local function isActionShownInBar(self, action)
 	if not action then
 		return false
@@ -2952,12 +2969,61 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 		is_action_shown_in_bar = function(action) return isActionShownInBar(self, action) end,
 		set_action_visible = function(id, visible) self:setActionVisible(id, visible) end,
 		get_action_icon_spec = function(id) return self:getActionIconSpec(id) end,
+		get_action_default_icon_spec = function(id)
+			if type(self.getActionPinnedIconSpec) == "function" then
+				local spec = self:getActionPinnedIconSpec(id)
+				return spec
+			end
+			local icon_file = type(self.getPluginIconFile) == "function" and self:getPluginIconFile(id) or nil
+			return icon_file and { icon_file = icon_file } or nil
+		end,
 		get_action_label = function(action) return self:getActionButtonLabel(action) end,
 		format_action_name = formatActionDisplayName,
 		is_external_enabled = function() return self:isShowExternalButtonsEnabled() end,
 		set_external_enabled = function(enabled) self:setShowExternalButtonsEnabled(enabled) end,
 		is_pin_close_right = function() return self:isPinCloseRightEnabled() end,
 		set_pin_close_right = function(enabled) self:setPinCloseRightEnabled(enabled) end,
+		is_kindle_style = function()
+			return type(self.getPopupStyle) == "function"
+				and self:getPopupStyle() == C.POPUP_STYLE_KINDLE
+		end,
+		is_kindle_tab_icons_enabled = function()
+			return type(self.isKindleTabIconsEnabled) == "function"
+				and self:isKindleTabIconsEnabled()
+		end,
+		set_kindle_tab_icons_enabled = function(enabled)
+			if type(self.setKindleTabIconsEnabled) == "function" then
+				self:setKindleTabIconsEnabled(enabled)
+			end
+		end,
+		get_kindle_dict_icon_label = function()
+			local icon_path = type(self.getActionCustomIcon) == "function"
+				and self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
+				or nil
+			return icon_path and icon_path:match("([^/]+)$") or _("none")
+		end,
+		on_pick_kindle_dict_icon = function(ed)
+			if type(self.showActionCustomIconPicker) ~= "function" then
+				return
+			end
+			local refresh_shim = {
+				updateItems = function()
+					if ed and not ed._closed then
+						ed:rebuild()
+					end
+				end,
+			}
+			self:showActionCustomIconPicker(C.ACTION_KINDLE_DICTIONARY, refresh_shim, function() return {} end)
+		end,
+		get_action_tab_label = function(action)
+			if not action then
+				return "?"
+			end
+			local custom = type(self.getActionCustomLabel) == "function"
+				and self:getActionCustomLabel(action.id)
+				or nil
+			return custom or action.label or action.id
+		end,
 		move_visible_action = function(id, delta) moveVisibleAction(self, id, delta) end,
 		move_visible_action_to = function(id, pos) moveVisibleActionTo(self, id, pos) end,
 		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
