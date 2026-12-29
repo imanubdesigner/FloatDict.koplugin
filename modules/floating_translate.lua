@@ -475,6 +475,9 @@ function FloatingDictionary:closeTranslatePopup()
 		pcall(function()
 			UIManager:close(popup)
 		end)
+		if type(popup.free) == "function" then
+			pcall(popup.free, popup)
+		end
 	end
 end
 

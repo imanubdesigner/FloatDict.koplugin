@@ -940,8 +940,8 @@ msgstr "Selection & Small menu"
 msgid "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
 msgstr "Show only the word and its definition: no buttons, tabs, dictionary name or result counter. Swipe left/right to change dictionary; tap outside the card to close it."
 
-msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
-msgstr "Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection (requires Floating Dictionary enabled and card height below 60%)."
+msgstr "Show the small Highlight / Add Note / Save for review menu next to a selection (requires Floating Dictionary enabled and card height below 60%)."
 
 msgid "Shown"
 msgstr "Shown"
@@ -1135,11 +1135,17 @@ msgstr "Open FloatDict menu"
 msgid "Top"
 msgstr "Top"
 
+msgid "Center"
+msgstr "Center"
+
 msgid "Bottom"
 msgstr "Bottom"
 
 msgid "Pin to top (always)"
 msgstr "Pin to top (always)"
+
+msgid "Pin to center (always)"
+msgstr "Pin to center (always)"
 
 msgid "Pin to bottom (always)"
 msgstr "Pin to bottom (always)"

@@ -173,6 +173,9 @@ function FloatingDictionary:closeStackTop(invoke_callback)
 			FloatingDictAnim.animateClose(popup, true)
 		end)
 	end
+	if popup and type(popup.free) == "function" then
+		pcall(popup.free, popup)
+	end
 	self.current_popup = stack[#stack]
 
 	local frame = table.remove(self.cascade_history)
@@ -212,6 +215,9 @@ function FloatingDictionary:closeActionMenu(skip_anim)
 				end)
 			end
 		end
+		if type(popup.free) == "function" then
+			pcall(popup.free, popup)
+		end
 	end
 end
 
@@ -227,6 +233,14 @@ function FloatingDictionary:keepActionMenuOnTop()
 		return
 	end
 	pcall(function()
+		local stack = UIManager._window_stack
+		if type(stack) == "table" then
+			for i = #stack, 1, -1 do
+				if stack[i] and stack[i].widget == self.action_menu_popup then
+					table.remove(stack, i)
+				end
+			end
+		end
 		UIManager:show(self.action_menu_popup)
 	end)
 end
@@ -487,6 +501,9 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 				pcall(function()
 					UIManager:close(dropped)
 				end)
+				if type(dropped.free) == "function" then
+					pcall(dropped.free, dropped)
+				end
 			end
 		end
 	else
@@ -623,6 +640,9 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			pcall(function()
 				UIManager:close(popup)
 			end)
+			if type(popup.free) == "function" then
+				pcall(popup.free, popup)
+			end
 			local stack = self.popup_stack
 			if stack[#stack] == popup then
 				table.remove(stack)
@@ -655,6 +675,9 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			pcall(function()
 				UIManager:close(old_popup)
 			end)
+			if old_popup and type(old_popup.free) == "function" then
+				pcall(old_popup.free, old_popup)
+			end
 			table.remove(stack, i)
 		end
 	end
@@ -885,7 +908,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 							icon_file = icon_spec and icon_spec.icon_file or nil,
 							icon = icon_spec and icon_spec.icon or nil,
 							callback = function()
-								return self:runExternalButtonCallback(dict_self, candidate, false)
+								return self:runExternalButtonCallback(dict_self, candidate, false, nil, { notify_on_error = true })
 							end,
 						})
 					end
@@ -1033,10 +1056,10 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 						-- plugin callback reads popup/definition/highlight state.
 						keep_open = true,
 						callback = function()
-							return self:runExternalButtonCallback(dict_self, candidate, false)
+							return self:runExternalButtonCallback(dict_self, candidate, false, nil, { notify_on_error = true })
 						end,
 						hold_callback = candidate.hold_callback and function()
-							return self:runExternalButtonCallback(dict_self, candidate, true)
+							return self:runExternalButtonCallback(dict_self, candidate, true, nil, { notify_on_error = true })
 						end or nil,
 					})
 				end
@@ -1223,6 +1246,9 @@ function FloatingDictionary:showReviewPopup(word, results)
 			pcall(function()
 				UIManager:close(old_popup)
 			end)
+			if old_popup and type(old_popup.free) == "function" then
+				pcall(old_popup.free, old_popup)
+			end
 		end
 	end
 	closePreviousReviewCards()
@@ -1234,6 +1260,9 @@ function FloatingDictionary:showReviewPopup(word, results)
 			pcall(function()
 				UIManager:close(review_popup)
 			end)
+			if type(review_popup.free) == "function" then
+				pcall(review_popup.free, review_popup)
+			end
 			for i, p in ipairs(self.review_popup_stack) do
 				if p == review_popup then
 					table.remove(self.review_popup_stack, i)
@@ -1258,6 +1287,9 @@ function FloatingDictionary:showReviewPopup(word, results)
 			pcall(function()
 				UIManager:close(popup)
 			end)
+			if popup and type(popup.free) == "function" then
+				pcall(popup.free, popup)
+			end
 		end
 		review_popup = nil
 	end

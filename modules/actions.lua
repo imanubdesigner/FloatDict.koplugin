@@ -149,6 +149,11 @@ end
 -- own lookup machinery expects to be invoked once whichever action the user
 -- picks (Highlight/Add Note) is done with.
 function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
+	if (type(self.isPreviewEnabled) == "function" and not self:isPreviewEnabled())
+		or (type(self.isSmallMenuEnabled) == "function" and not self:isSmallMenuEnabled()) then
+		return false
+	end
+
 	-- Snapshot the live selection now, same as the normal dictionary flow
 	-- does a little further down showDict: by the time the user actually
 	-- taps a button on this card, KOReader may already have cleared the
@@ -276,6 +281,13 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		end,
 	})
 
+	if popup.suppressed then
+		if type(popup.free) == "function" then
+			pcall(popup.free, popup)
+		end
+		return false
+	end
+
 	self.action_menu_popup = popup
 
 	pcall(function()
@@ -358,7 +370,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 			dict_self, word, results and results[1], 1, results, boxes, nil, true)
 		for _, candidate in ipairs(ext_specs) do
 			if self:getExternalButtonKey(candidate) == action.ext_key then
-				return self:runExternalButtonCallback(dict_self, candidate, false, true)
+				return self:runExternalButtonCallback(dict_self, candidate, false, true, { notify_on_error = true })
 			end
 		end
 		self:closeActionMenu(true)
@@ -630,6 +642,9 @@ local function computeNoteDialogY(sel_boxes, avail_h, frame_h, pos_mode, min_y, 
 	end
 	if pos_mode == C.POPUP_POSITION_TOP or pos_mode == C.POPUP_POSITION_SCREEN_EDGE then
 		return min_y
+	end
+	if pos_mode == C.POPUP_POSITION_CENTER then
+		return math.max(min_y, math.min(max_y, math.floor((avail_h - frame_h) / 2)))
 	end
 	if pos_mode == C.POPUP_POSITION_BOTTOM then
 		return max_y

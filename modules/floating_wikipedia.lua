@@ -149,7 +149,9 @@ function FloatingDictionary:closeWikipediaPopup()
 		pcall(function()
 			UIManager:close(popup)
 		end)
-		if type(popup.freeThumbnail) == "function" then
+		if type(popup.free) == "function" then
+			pcall(popup.free, popup)
+		elseif type(popup.freeThumbnail) == "function" then
 			popup:freeThumbnail()
 		end
 	end
@@ -705,7 +707,9 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				pcall(function()
 					UIManager:close(old_popup)
 				end)
-				if old_popup and type(old_popup.freeThumbnail) == "function" then
+				if old_popup and type(old_popup.free) == "function" then
+					pcall(old_popup.free, old_popup)
+				elseif old_popup and type(old_popup.freeThumbnail) == "function" then
 					old_popup:freeThumbnail()
 				end
 				UIManager:show(new_popup)

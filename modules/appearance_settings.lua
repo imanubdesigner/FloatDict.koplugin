@@ -126,6 +126,8 @@ function FloatingDictionary:genAppearanceMenu()
 				local label
 				if mode == C.POPUP_POSITION_TOP then
 					label = _("Top")
+				elseif mode == C.POPUP_POSITION_CENTER then
+					label = _("Center")
 				elseif mode == C.POPUP_POSITION_BOTTOM then
 					label = _("Bottom")
 				elseif mode == C.POPUP_POSITION_SCREEN_EDGE then
@@ -164,6 +166,16 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 					callback = function()
 						self:setPopupPositionMode(C.POPUP_POSITION_TOP)
+					end,
+				},
+				{
+					text = _("Pin to center (always)"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupPositionMode() == C.POPUP_POSITION_CENTER
+					end,
+					callback = function()
+						self:setPopupPositionMode(C.POPUP_POSITION_CENTER)
 					end,
 				},
 				{
@@ -454,7 +466,7 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 			callback = function()
 				self:setSmallMenuEnabled(not self:isSmallMenuEnabled())
 			end,
-			help_text = _("Show the small Highlight / Add Note / Save for review menu next to a selection (disabled when card height is 60% or more). This is independent from the floating dictionary card: you can turn either one off on its own."),
+			help_text = _("Show the small Highlight / Add Note / Save for review menu next to a selection (requires Floating Dictionary enabled and card height below 60%)."),
 		},
 		{
 			text = _("Small menu buttons (text only)"),
@@ -492,6 +504,14 @@ end
 function FloatingDictionary:setPreviewEnabled(enabled)
 	self.enabled = enabled and true or false
 	G_reader_settings:saveSetting(C.SETTING_ENABLED, self.enabled)
+	if not self.enabled then
+		if type(self.closeActionMenu) == "function" then
+			self:closeActionMenu(true)
+		end
+		if type(self.closeAllCards) == "function" then
+			self:closeAllCards(false, true)
+		end
+	end
 end
 
 -- Popup text size, chosen from the fixed POPUP_FONT_SIZES list in the
@@ -631,8 +651,8 @@ function FloatingDictionary:setCardHeightFixed(fixed)
 	G_reader_settings:saveSetting(C.SETTING_CARD_FIXED_HEIGHT, fixed and true or false)
 end
 
--- Popup position mode ("near_word", "screen_edge", "top", or "bottom") --
--- see SETTING_POPUP_POSITION_MODE above for what each means. Same
+-- Popup position mode ("near_word", "screen_edge", "top", "center", or
+-- "bottom") -- see SETTING_POPUP_POSITION_MODE above for what each means. Same
 -- valid-value-guarding pattern as getSaveDestination: an unrecognized or
 -- unset saved value falls back to the default rather than being trusted
 -- as-is.
@@ -640,11 +660,13 @@ function FloatingDictionary:getPopupPositionMode()
 	local saved = G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
 	-- The Kindle popup style reproduces a full-width, screen-edge-docked
 	-- panel rather than a card floating next to the selected word, so it
-	-- allows explicit "top"/"bottom" pinning but forces "near_word" (or
-	-- unset) to "screen_edge". Switching back to Classic or Kobo restores
+	-- allows explicit "top"/"center"/"bottom" pinning but forces "near_word"
+	-- (or unset) to "screen_edge". Switching back to Classic or Kobo restores
 	-- whatever position mode was saved.
 	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
-		if saved == C.POPUP_POSITION_TOP or saved == C.POPUP_POSITION_BOTTOM then
+		if saved == C.POPUP_POSITION_TOP
+			or saved == C.POPUP_POSITION_CENTER
+			or saved == C.POPUP_POSITION_BOTTOM then
 			return saved
 		end
 		return C.POPUP_POSITION_SCREEN_EDGE
@@ -1127,9 +1149,9 @@ function FloatingDictionary:setSmartHighlightEnabled(enabled)
 	G_reader_settings:saveSetting(C.SETTING_SMART_HIGHLIGHT_ENABLED, enabled and true or false)
 end
 
--- Master on/off switch for the small menu (FloatingActionMenu), independent
--- from isPreviewEnabled (the floating dictionary card's own switch). See
--- SETTING_SMALL_MENU_ENABLED above.
+-- On/off switch for the small menu (FloatingActionMenu). Runtime display also
+-- requires the master "Enable Floating Dictionary" toggle (isPreviewEnabled)
+-- in reader_patches.lua and showFloatingActionMenuForSelection.
 -- Forced off while the card is tall (it would overlap the menu);
 -- the saved preference is kept and applies again at smaller heights.
 function FloatingDictionary:isSmallMenuEnabled()

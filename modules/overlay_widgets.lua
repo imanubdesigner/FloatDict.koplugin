@@ -101,8 +101,12 @@ function FloatingDictionaryButtonSettingsPopup:onShow()
 end
 
 function FloatingDictionaryButtonSettingsPopup:onCloseWidget()
+	local dimen = self.card and self.card.dimen
+	if type(InputContainer.free) == "function" then
+		InputContainer.free(self)
+	end
 	UIManager:setDirty(self, function()
-		return "partial", self.card.dimen
+		return "partial", dimen
 	end)
 end
 
@@ -374,6 +378,22 @@ function FloatingActionMenu:init()
 		return card_top < dict_bottom and card_bottom > dict_top
 	end
 
+	local function suppressMenu()
+		self.suppressed = true
+		if self.card and type(self.card.free) == "function" then
+			pcall(self.card.free, self.card)
+		end
+		self.card = nil
+		self[1] = nil
+	end
+
+	local has_dict = dict_top ~= nil and dict_bottom ~= nil
+	local dict_height = has_dict and (dict_bottom - dict_top) or 0
+	if has_dict and dict_height >= math.floor(screen_height * C.SMALL_MENU_OVERLAP_SUPPRESS_RATIO) then
+		suppressMenu()
+		return
+	end
+
 	local target_x, target_y
 	if sel_left and sel_right and sel_top and sel_bottom then
 		local function overlapsSelection(y)
@@ -394,8 +414,11 @@ function FloatingActionMenu:init()
 		--   2. Same side as the dictionary, flush against the dictionary card,
 		--      or screen top/bottom edge without overlapping EITHER the
 		--      dictionary card OR the selected word, closest to selection.
-		--   3. Overlap the selection itself, but stay fully on screen.
-		--   4. Centered on the selection, as an absolute last resort.
+		--   3. If a dictionary card is open and no non-overlapping slot exists
+		--      outside both card and word, suppress the menu so it never blocks
+		--      definition text.
+		--   4. Only when no dictionary card is open, fall back to overlapping
+		--      the selection clamped on screen.
 		local top_candidate = sel_top - gap - card_h
 		local bottom_candidate = sel_bottom + gap
 		local fits_top = top_candidate >= screen_margin
@@ -416,7 +439,7 @@ function FloatingActionMenu:init()
 				screen_margin,
 				screen_height - screen_margin - card_h,
 			}
-			if dict_top and dict_bottom then
+			if has_dict then
 				table.insert(candidates, dict_top - gap - card_h)
 				table.insert(candidates, dict_bottom + gap)
 			end
@@ -438,19 +461,13 @@ function FloatingActionMenu:init()
 
 			if best_y then
 				target_y = best_y
+			elseif has_dict then
+				suppressMenu()
+				return
 			else
-				-- Tier 3: no side has room without either running off
-				-- screen or replacing the dictionary card -- allow
-				-- overlapping the selection itself instead, clamped fully
-				-- on screen (this is what "superponerse parcialmente" means
-				-- here: the card stays whole and visible, just possibly
-				-- over the highlighted text).
 				target_y = self.anchor_top and top_candidate or bottom_candidate
 				target_y = math.max(screen_margin, math.min(target_y, screen_height - card_h - screen_margin))
 
-				-- Tier 4: even a fully on-screen position isn't enough room
-				-- (card taller than the whole usable screen height, an
-				-- extreme edge case) -- center directly on the selection.
 				if card_h > (screen_height - 2 * screen_margin) then
 					target_y = sel_top + (sel_bottom - sel_top) / 2 - card_h / 2
 					target_y = math.max(screen_margin, math.min(target_y, screen_height - card_h - screen_margin))
@@ -459,10 +476,19 @@ function FloatingActionMenu:init()
 		end
 	else
 		-- No usable selection boxes (shouldn't normally happen, but keep a
-		-- safe fallback): behave like before, anchored near the screen edge
-		-- opposite whichever edge_margin gives, centered horizontally.
+		-- safe fallback): anchor near the screen edge, switching sides or
+		-- suppressing if a dictionary card would be overlapped.
 		target_x = math.max(screen_margin, (screen_width - card_w) / 2)
 		target_y = self.anchor_top and edge_margin or (screen_height - card_h - edge_margin)
+		if has_dict and overlapsDict(target_y) then
+			local alt_y = self.anchor_top and (screen_height - card_h - edge_margin) or edge_margin
+			if alt_y >= screen_margin and (alt_y + card_h) <= (screen_height - screen_margin) and not overlapsDict(alt_y) then
+				target_y = alt_y
+			else
+				suppressMenu()
+				return
+			end
+		end
 	end
 
 	self[1] = VerticalGroup:new({
@@ -475,6 +501,9 @@ function FloatingActionMenu:init()
 end
 
 function FloatingActionMenu:onShow()
+	if self.suppressed or not self.card then
+		return
+	end
 	UIManager:setDirty(self, function()
 		return "ui", self.card.dimen
 	end)
@@ -482,8 +511,15 @@ end
 
 
 function FloatingActionMenu:onCloseWidget()
+	local dimen = self.card and self.card.dimen
+	if type(InputContainer.free) == "function" then
+		InputContainer.free(self)
+	end
+	if self.suppressed or not dimen then
+		return
+	end
 	UIManager:setDirty(self, function()
-		return "partial", self.card.dimen
+		return "partial", dimen
 	end)
 end
 

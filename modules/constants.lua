@@ -43,6 +43,9 @@ Constants.CARD_FULLSCREEN_CLOSE_RATIO = 0.85
 -- At or above this card height the small menu is forced off: card and menu
 -- would overlap, and the footer already offers the same buttons.
 Constants.SMALL_MENU_MAX_CARD_RATIO = 0.60
+-- Defensive suppression ceiling for live card height inside FloatingActionMenu
+-- (also suppresses whenever no position avoids overlapping the card and word).
+Constants.SMALL_MENU_OVERLAP_SUPPRESS_RATIO = 0.80
 Constants.CARD_FULLSCREEN_TOP_CLEARANCE = Screen:scaleBySize(30)
 Constants.MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 
@@ -146,7 +149,7 @@ Constants.SETTING_PIN_CLOSE_RIGHT = "floatingdictionary_pin_close_right"
 Constants.SETTING_SMART_HIGHLIGHT_ENABLED = "floatingdictionary_smart_highlight_enabled"
 -- Small menu (FloatingActionMenu -- the compact "Highlight / Add Note / Save
 -- for review / ..." card shown next to a selection): its own on/off switch,
--- independent from "Enable Floating Dictionary" (isPreviewEnabled).
+-- gated by the master "Enable Floating Dictionary" toggle (isPreviewEnabled).
 Constants.SETTING_SMALL_MENU_ENABLED = "floatingdictionary_small_menu_enabled"
 -- Popup text size (an absolute point size from the fixed POPUP_FONT_SIZES
 -- list), user-configurable from the settings menu.
@@ -158,16 +161,19 @@ Constants.SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
 -- shrinking dynamically to fit short definitions.
 Constants.SETTING_CARD_FIXED_HEIGHT = "floatingdictionary_card_fixed_height"
 -- Whether the dictionary popup hugs the selected word itself, anchors flush to
--- the top/bottom screen edge dynamically, or stays pinned to the top or bottom.
+-- the top/bottom screen edge dynamically, or stays pinned to the top, center,
+-- or bottom.
 Constants.SETTING_POPUP_POSITION_MODE = "floatingdictionary_popup_position_mode"
 Constants.POPUP_POSITION_NEAR_WORD = "near_word"
 Constants.POPUP_POSITION_SCREEN_EDGE = "screen_edge"
 Constants.POPUP_POSITION_TOP = "top"
+Constants.POPUP_POSITION_CENTER = "center"
 Constants.POPUP_POSITION_BOTTOM = "bottom"
 Constants.VALID_POPUP_POSITION_MODES = {
 	[Constants.POPUP_POSITION_NEAR_WORD] = true,
 	[Constants.POPUP_POSITION_SCREEN_EDGE] = true,
 	[Constants.POPUP_POSITION_TOP] = true,
+	[Constants.POPUP_POSITION_CENTER] = true,
 	[Constants.POPUP_POSITION_BOTTOM] = true,
 }
 -- Name (not path) of a font face the user picked from the settings menu to

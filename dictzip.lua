@@ -208,6 +208,8 @@ function DictZip:close()
         self.f:close()
         self.f = nil
     end
+    self.cache = {}
+    self.cache_count = 0
 end
 
 return M

@@ -1472,6 +1472,9 @@ do
     fd:setPopupStyle(C.POPUP_STYLE_KINDLE)
     T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_TOP,
         "Kindle honors explicit POPUP_POSITION_TOP")
+    fd:setPopupPositionMode(C.POPUP_POSITION_CENTER)
+    T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_CENTER,
+        "Kindle honors explicit POPUP_POSITION_CENTER")
     fd:setPopupPositionMode(C.POPUP_POSITION_BOTTOM)
     T.check(fd:getPopupPositionMode() == C.POPUP_POSITION_BOTTOM,
         "Kindle honors explicit POPUP_POSITION_BOTTOM")
@@ -1501,6 +1504,56 @@ do
         "POPUP_POSITION_TOP does not dismiss on south swipe")
     T.check(p_top:onSwipeFollow(nil, { direction = "north" }) == true and closed_top == 1,
         "POPUP_POSITION_TOP dismisses on north swipe")
+
+    local closed_center = 0
+    local p_center = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.40,
+        html_body = "<p>Short.</p>",
+        anchor_top = true,
+        boxes = { { x = 100, y = 120, w = 80, h = 24 } },
+        popup_position_mode = C.POPUP_POSITION_CENTER,
+        close_preview_callback = function() closed_center = closed_center + 1; return true end,
+    })
+    T.check(p_center.center_on_screen == true
+        and p_center.card_y == math.max(0, math.floor((SCREEN_H - p_center.height) / 2)),
+        "POPUP_POSITION_CENTER centers card vertically and ignores selection boxes")
+    T.check(p_center:onSwipeFollow(nil, { direction = "north" }) == true and closed_center == 1,
+        "POPUP_POSITION_CENTER dismisses on north swipe")
+    T.check(p_center:onSwipeFollow(nil, { direction = "south" }) == true and closed_center == 2,
+        "POPUP_POSITION_CENTER dismisses on south swipe")
+
+    local p_center_tall = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.90,
+        fixed_height = true,
+        html_body = "<p>Tall.</p>",
+        boxes = { { x = 100, y = 120, w = 80, h = 24 } },
+        popup_position_mode = C.POPUP_POSITION_CENTER,
+    })
+    local tall_top_margin = math.max(edge, C.CARD_FULLSCREEN_TOP_CLEARANCE)
+    local tall_avail_h = SCREEN_H - tall_top_margin - edge
+    T.check(p_center_tall.card_y == tall_top_margin + math.max(0, math.floor((tall_avail_h - p_center_tall.height) / 2)),
+        "tall POPUP_POSITION_CENTER stays centered inside safe top-clearance band")
+
+    local p_center_kindle = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Centered Kindle.</p>",
+        anchor_top = true, -- must NOT flip single rule when centered
+        boxes = { { x = 100, y = 120, w = 80, h = 24 } },
+        popup_position_mode = C.POPUP_POSITION_CENTER,
+    })
+    local ck_first = p_center_kindle.container[1] and p_center_kindle.container[1][1]
+    local ck_last = p_center_kindle.container[1] and p_center_kindle.container[1][#p_center_kindle.container[1]]
+    T.check(p_center_kindle.center_on_screen == true
+        and p_center_kindle.width == SCREEN_W
+        and p_center_kindle.container.bordersize == 0
+        and p_center_kindle.card_y == math.max(0, math.floor((SCREEN_H - p_center_kindle.height) / 2))
+        and ck_first and ck_first.dimen and ck_first.dimen.w == SCREEN_W and ck_first.dimen.h == 2
+        and ck_last and ck_last.dimen and ck_last.dimen.w == SCREEN_W and ck_last.dimen.h == 2,
+        "centered Kindle card stays full-bleed, centered, and draws both top and bottom rules")
 
     local closed_bot = 0
     local p_bot = Popup:new({
@@ -1576,8 +1629,8 @@ do
         end
     end
     T.check(has_fixed_row, "Appearance menu exposes Fixed card height toggle")
-    T.check(pos_row ~= nil and #pos_row.sub_item_table == 4,
-        "Appearance Popup position submenu has 4 options (Near word, Screen edge, Top, Bottom)")
+    T.check(pos_row ~= nil and #pos_row.sub_item_table == 5,
+        "Appearance Popup position submenu has 5 options (Near word, Screen edge, Top, Center, Bottom)")
 
     G_reader_settings = orig_settings
 end

@@ -269,8 +269,9 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 	local is_kobo = (style_id == C.POPUP_STYLE_KOBO)
 	local is_top = (pos_mode == C.POPUP_POSITION_TOP)
+	local is_center = (pos_mode == C.POPUP_POSITION_CENTER)
 	local is_bottom = (pos_mode == C.POPUP_POSITION_BOTTOM)
-	local is_edge = is_kindle or (pos_mode == C.POPUP_POSITION_SCREEN_EDGE) or is_top or is_bottom
+	local is_edge = (pos_mode == C.POPUP_POSITION_SCREEN_EDGE) or is_top or is_bottom or (is_kindle and not is_center)
 
 	local px = self.pad
 	local py = y
@@ -279,7 +280,7 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local outer_r = S(8)
 
 	local side_inset = is_kindle and 0 or (is_kobo or is_kobo_compact) and S(10) or S(16)
-	local bottom_inset = is_edge and 0 or S(14)
+	local bottom_inset = (is_edge or is_center) and 0 or S(14)
 	local card_w = pw - 2 * side_inset
 	local card_r = (style_id == C.POPUP_STYLE_CLASSIC) and math.min(S(10), layout.card_radius or S(10)) or 0
 	local draw_thick = math.max(0, math.min(S(8), border_thick))
@@ -321,7 +322,7 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	else
 		card_y = py + math.floor((ph - card_h) / 2)
 	end
-	if not is_edge and card_y + card_h + bottom_inset > py + ph then
+	if not is_edge and not is_center and card_y + card_h + bottom_inset > py + ph then
 		card_y = math.max(py + S(4), py + ph - card_h - bottom_inset)
 	end
 
@@ -348,8 +349,8 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		if show_max_outline then
 			paintDashedFrame(bb, cx, oy + max_box_y, card_w, max_box_h, thin, dark_gray, S(4), S(3))
 		end
-		-- Subtle drop shadow on floating ("Near word") cards for clear separation
-		if not is_edge then
+		-- Subtle drop shadow on floating cards (not full-bleed Kindle or edge-docked)
+		if not is_edge and not is_kindle then
 			local sh_off = math.max(2, S(3))
 			paintRounded(bb, cx + sh_off, cy + sh_off, card_w, card_h, mid_gray, card_r)
 		end
@@ -437,11 +438,17 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 			def_tw:paintTo(bb, cx + S(12), inner_top)
 		end
 
-		-- Card border (top_border_only for Kindle, bottom edge when pinned top, full frame otherwise)
+		-- Card border (top_border_only for Kindle, bottom edge when pinned top,
+		-- both rules when centered, full frame otherwise)
 		if draw_thick > 0 then
 			if layout.top_border_only then
-				local rule_y = is_top and (cy + card_h - draw_thick) or cy
-				paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, rule_y, card_w, draw_thick, border_color)
+				if is_center then
+					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy, card_w, draw_thick, border_color)
+					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy + card_h - draw_thick, card_w, draw_thick, border_color)
+				else
+					local rule_y = is_top and (cy + card_h - draw_thick) or cy
+					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, rule_y, card_w, draw_thick, border_color)
+				end
 			else
 				paintFrame(bb, cx, cy, card_w, card_h, draw_thick, border_color, card_r)
 			end
@@ -575,7 +582,7 @@ function PopupAppearanceEditor:build()
 	end
 	y = self:buildSegmented(y, self.seg_h, style_opts, false) + S(6)
 
-	-- Segmented: Position (Near word disabled when Kindle; Top/Bottom always allowed)
+	-- Segmented: Position (Near word disabled when Kindle; Top/Center/Bottom always allowed)
 	y = self:buildSegmented(y, self.seg_h, {
 		{
 			text = _("Near word"),
@@ -604,6 +611,16 @@ function PopupAppearanceEditor:build()
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_TOP and self.set_position then
 					self.set_position(C.POPUP_POSITION_TOP)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Center"),
+			selected = pos_mode == C.POPUP_POSITION_CENTER,
+			on_tap = function()
+				if pos_mode ~= C.POPUP_POSITION_CENTER and self.set_position then
+					self.set_position(C.POPUP_POSITION_CENTER)
 					self:rebuild()
 				end
 			end,

@@ -145,7 +145,11 @@ lookup(nil)
 T.check(menus == 1, "minimal: small menu still opens without results")
 settings.preview = false
 lookup({ result })
-T.check(menus == 1, "minimal: small menu still opens when the card is disabled")
+T.check(menus == 0 and previews == 0, "master toggle off: small menu does not open next to a definition")
+lookup({ { no_result = true } })
+T.check(menus == 0 and previews == 0, "master toggle off: small menu does not open when nothing was found")
+lookup(nil)
+T.check(menus == 0 and previews == 0, "master toggle off: small menu does not open without results")
 settings.preview = nil
 plugin:setMinimalModeEnabled(false)
 plugin:setCardHeightRatio(0.38)

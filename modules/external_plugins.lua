@@ -570,6 +570,13 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 
 	if type(opts.before_callback) == "function" then
 		pcall(opts.before_callback)
+	else
+		local active_hl = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+		if active_hl and not active_hl.selected_text
+			and self.selection_snapshot
+			and type(self.restoreSelection) == "function" then
+			pcall(self.restoreSelection, self, dict_self)
+		end
 	end
 
 	-- Widgets already on screen: whatever appears after the callback and is
@@ -816,7 +823,8 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 	local pos1 = sel and sel.pos1 or nil
 
 	local plugin_owner = self
-	local fake_popup = setmetatable({
+	local fake_popup
+	fake_popup = setmetatable({
 		ui = self.ui,
 		dialog = dict_self and dict_self.dialog,
 		highlight = active_hl,
@@ -875,6 +883,20 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 			end
 		end,
 	})
+	-- Mirror DictQuickLookup.window_list (in instantiation order, ending with
+	-- this popup). Plugins like anki.koplugin read #popup_dict.window_list in
+	-- AnkiNote:set_word_trim() and error silently if it is nil.
+	if ctx_name == "dictionary" and type(self.cascade_history) == "table" and #self.cascade_history > 1 then
+		local window_list = {}
+		for i = 1, #self.cascade_history - 1 do
+			local frame = self.cascade_history[i]
+			window_list[i] = { word = (frame and frame.word) or "" }
+		end
+		window_list[#window_list + 1] = fake_popup
+		fake_popup.window_list = window_list
+	else
+		fake_popup.window_list = { fake_popup }
+	end
 
 	local discovered = {}
 	local seen_ids = {}

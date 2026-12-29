@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**A compact floating dictionary card for KOReader: instant StarDict lookups, cascade navigation and per-book word review.**
+**A compact floating dictionary card for KOReader: instant StarDict lookups, floating translations, Wikipedia summaries, cascade navigation and per-book word review.**
 
 [![KOReader Plugin](https://img.shields.io/badge/KOReader-Plugin-2EA44F?style=for-the-badge)](https://koreader.rocks)
 [![Version](https://img.shields.io/github/v/release/imanubdesigner/FloatDict.koplugin?label=Version&color=1F6FEB&style=for-the-badge)](https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest)
@@ -58,11 +58,12 @@ It also ships with **FastDict**, an in-process StarDict engine that answers exac
 - **Floating card** instead of the full-screen dictionary window, in four popup styles, with **Near word**, **Screen edge**, **Pin to top**, and **Pin to bottom** positioning plus optional **Fixed card height**.
 - **Cascade lookups:** tap any word inside a definition (including Word Review definitions) to open a new card, with a breadcrumb trail back through the chain.
 - **Multiple results and nearby words:** browse every matching dictionary with a `1/3` counter (tap it for a direct dictionary picker), previous/next arrows (hold to jump to first/last), or hardware page-turn buttons at definition boundaries; follow KOReader's dictionary presets and profiles by default (or set a custom order); and step to adjacent dictionary headwords (**Previous word** / **Next word**, via FastDict).
-- **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with automatic fallback to `sdcv`.
+- **Floating Translate & Floating Wikipedia:** show multi-line translations (**Google Translate**, **DeepL**, **Gemini `gemini-3.5-flash-lite`**) with **Copy** / **Details** actions and clean dialog dismissal, and read **Wikipedia** article intros with optional **Small / Medium / Large** lead images and a one-tap **Full** button right inside the floating card.
+- **FastDict:** pure LuaJIT + FFI StarDict engine (`.idx`, `.syn`, `.dict.dz`) with an in-process 6-language morphological stemmer (**IT, ES, PT, FR, DE, EN**) and automatic fallback to `sdcv`.
 - **X-Ray integration:** when `xray.koplugin` is active for the book, show spoiler-safe characters, locations, historical figures, and terms as an **`X-Ray`** card alongside your dictionaries (even without a dictionary hit), placed before or after dictionaries.
-- **Configurable buttons & visual SVG icon picker:** show, hide, reorder, rename and re-icon buttons (Highlight, Wikipedia, Translate, Fulltext, Save for review, Edit word, **Close popup**, Previous/Next word) across all four popup styles. Ships with **50 original 40×40 monochrome SVG icons** (25 **Editorial Line** and 25 **Bold Duotone**), plus external/hidden folder browsing, multi-token search and page jump for large icon packs.
-- **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants) and manage them alongside your own.
-- **Small selection menu:** up to five configurable actions (including **Add Note** and **Close popup**) when selecting text, placed automatically to avoid overlapping the dictionary card.
+- **Configurable 3-tab button bar & visual SVG icon picker:** one unified editor for **Dictionary**, **Translate**, and **Wikipedia** (with **Inherit from Dictionary** ON by default and snapshot on disable), **`Pin Close right`**, hold `↑`/`↓` jump reorder, Kindle tab-icon controls, and `Icons` / `Text` / `Mixed` display modes across all four popup styles. Ships with **58 original 40×40 monochrome SVG icons** (29 **Editorial Line** and 29 **Bold Duotone**), plus external/hidden folder browsing, multi-token search and page jump for large icon packs.
+- **Third-party buttons:** surface buttons from other dictionary plugins (X-Ray, AI assistants, AI Dictionary, Anki) via the `ext:*` adapter registry with grouped headings.
+- **Small selection menu & compact Smart Note:** up to five configurable actions (including **Add Note** and **Close popup**) when selecting text, placed automatically to avoid overlapping the dictionary card, plus a compact **Edit note** dialog positioned near the word above the virtual keyboard.
 - **Smart Highlight:** turn any 2+ word selection into an instant highlight (off by default).
 - **Word Review:** save words while reading, review them per book with style-matched popups (full-bleed docked in Kindle, centered card otherwise, always with a title-sized close button) and cascade lookup support, and optionally mirror them to **Vocabulary Builder**.
 - **Appearance controls:** font, size, card height (dynamic or fixed), border, position (including top/bottom pin), highlight style, transition animations.
@@ -107,7 +108,7 @@ flowchart LR
 | File                | Responsibility                                                                                                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.lua`          | Thin plugin entry point: lifecycle hooks, main menu registration, and plugin-scoped module loading.                                     |
-| `modules/`          | 22 single-responsibility modules: popup widgets, styles, visual editors (`ButtonBarEditor`, `HighlightStylePicker`, `PopupAppearanceEditor`, `ReorderListPopup`), button settings & SVG icon picker, overlay widgets, highlight styles, FastDict bridge, optional `xray_bridge.lua`, preview flow, animations, actions, and reader patches. |
+| `modules/`          | 26 single-responsibility modules: shared 4-style `card_renderer.lua`, `floating_translate.lua`, `floating_wikipedia.lua`, `external_plugins.lua`, popup widgets, styles, visual editors (`ButtonBarEditor`, `HighlightStylePicker`, `PopupAppearanceEditor`, `ReorderListPopup`), button settings & SVG icon picker, overlay widgets, highlight styles, FastDict bridge, optional `xray_bridge.lua`, preview flow, animations, actions, and reader patches. |
 | `engine.lua`        | Scans dictionary directories for `.ifo` files, answers batched exact lookups with `sdcv`-compatible filtering/ordering, and queries adjacent entries. |
 | `stardict.lua`      | StarDict reader replicating sdcv 0.5.5 exact-search behavior, with sidecar `.fdx` offset caches and neighbor lookups.                   |
 | `dictzip.lua`       | Random-access reader for `.dz` files (chunked, independently inflatable).                                                               |
@@ -115,7 +116,7 @@ flowchart LR
 | `about.lua`         | About dialog with bundled monochrome SVG logo and attribution.                                                                          |
 | `updater.lua`       | Checks and installs releases from GitHub.                                                                                               |
 | `l10n.lua`, `l10n/` | Self-contained gettext loader and the `.po` translations.                                                                               |
-| `floatingdictionary-images/` | 50 built-in English monochrome 40×40 SVGs (25 Editorial Line + 25 Bold Duotone) plus `logo.svg`.                               |
+| `floatingdictionary-images/` | 58 built-in English monochrome 40×40 SVGs (29 Editorial Line + 29 Bold Duotone) plus `logo.svg`.                               |
 | `tests/`            | LuaJIT test suite: `run.sh`, shared `common.lua`, KOReader stubs in `kostubs/`, StarDict `fixtures/`.                                   |
 | `tools/`            | `release-zip.sh` (builds the release package) and `parity_dump.lua`.                                                                    |
 
@@ -205,6 +206,10 @@ Floating Dictionary
 |-- Highlight styles        > Visual 3-column grid + native controls + 15 patterns
 |-- Dictionary              > Dictionary order, Fast lookups (FastDict),
 |                             X-Ray integration (Show X-Ray entries, X-Ray position)
+|-- Translate               > Floating Translate, Engine (Google / DeepL / Gemini),
+|                             Target language, API keys, Gemini model, Show original text header
+|-- Wikipedia               > Floating Wikipedia, Show Full button, Show images,
+|                             Image size (Small / Medium / Large)
 |-- Word Review             > Manage saved words, Save destination, Auto-save,
 |                             triggers, Word source
 `-- About & Updates         > About, Check for updates, Check for beta updates,
@@ -298,10 +303,10 @@ Word Review keeps a per-book history file named `wordreview_history.lua`.
 
 **6.5.0**
 
-- *Added:* visual pickers and editors for **Highlight styles** (3-column tile grid with live `lexicon` preview and draft thickness/darkness), **Dictionary bar buttons** (`Icons` / `Text` / `Mixed` segmented controls, live SVG strip, direct checkboxes, inline ↑/↓ reorder), **Dictionary order** and **Small menu buttons** (`ReorderListPopup`), **Customize appearance** (fixed-height modal with live wireframe preview across all 4 styles), and live **Preview font** banner; redesigned **Buttons & Icons** and **Appearance** menus with **Minimal mode** (PR #20 by @Pacatoz) and live **Move up/down** + **Move to position…** ordering; popup font sizes **14** and **18 pt** (issue #24 by @WIZARD012358); native **Dispatcher** action (`Open FloatDict menu`).
-- *Added:* popup screen pinning (**Pin to top** / **Pin to bottom**) alongside **Near word** and **Screen edge**, plus **Fixed card height** toggle (both in **Appearance** and beside **Minimal mode** in **Customize appearance**); optional **Close popup** button in the action bar and small selection menu, with matching `Close.svg` and `Close (Duotone).svg` icons (**50 built-in SVGs**, 25 Editorial Line + 25 Bold Duotone); optional spoiler-safe **X-Ray integration** (`xray.koplugin`) rendering matching characters, historical figures, locations, and terms as a single **`X-Ray`** dictionary card (configurable **Before** / **After dictionaries**, works even with no dictionary hit, opens native X-Ray detail view on escalation, excluded from nearby stepping and Word Review auto-save).
-- *Added:* Astro + Starlight documentation and presentation website (`site/`) with updated README, screenshots, and automated GitHub Pages workflow (`.github/workflows/pages.yml`).
-- *Fixed / Improved:* **Word to review** popup now matches the active style (full-bleed edge-docked with single separator rule in **Kindle**, centered 4-sided card in **Classic** / **Kobo** / **Kobo Compact**, with a title-sized `×` close button); FAT32/vfat backup-and-rollback saves, SVG cache hardening, DPI monogram fix, `FloatingActionMenu` row-height clamping, Word Review multi-select contrast, paginated **Buttons**/**Font** tabs on 800dp screens, `cascade_history` drain on `closeAllCards`, and reduced FAT32 I/O, RAM peaks, and animation/MuPDF overhead.
+- *Added:* **Floating Translate** (**Google Translate** default, **DeepL**, **Gemini `gemini-3.5-flash-lite`**, target language selector, optional original text header, and **Copy** / **Details** actions) and **Floating Wikipedia** (article intros with optional **Small / Medium / Large** lead images, proportional contain fit, trailing hint cleanup, and one-tap **Full** button), each with its own top-level submenu right after **Dictionary**.
+- *Added:* unified 3-tab **ButtonBarEditor** (**Dictionary | Translate | Wikipedia**) with smart **Inherit from Dictionary** (default ON, snapshot on disable), **`Pin Close right`** unified across all 4 styles (centered dividers, safe spacing, `>= 85%` dedup inheriting custom Close icon), hold `↑`/`↓` jump reorder, Kindle tab-icon toggle moved inside the editor, and `ext:*` external plugin adapters (`xray`, `AI Assistant`, `AI Dictionary`, `Anki`) with grouped headings.
+- *Added:* **58 built-in 40×40 monochrome SVGs** (29 Editorial Line + 29 Bold Duotone, adding **Got It**, **Forgot**, **Close**, **Settings**, **Full**, **Copy**, and **Details** pairs plus the **Add Note** bar action), **`Icons` / `Text` / `Mixed`** display modes, FAT32/vfat-safe legacy Spanish icon migration & cleanup, visual **Highlight styles** grid, **PopupAppearanceEditor** (with **Card transition animations** and dynamic **Max card height (auto-fit)** dashed ceiling), **ReorderListPopup**, live **Preview font** sample, **Minimal mode** (PR #20 by @Pacatoz), popup font sizes **14** and **18 pt** (issue #24 by @WIZARD012358), compact **Smart Near-Word `Edit note` dialog**, **Pin to top / bottom** with **Fixed card height**, native **X-Ray** card (`xray.koplugin`), in-process **6-language FastDict stemmer** (IT, ES, PT, FR, DE, EN), native **Dispatcher** action (`Open FloatDict menu`), and Astro + Starlight docs site (`site/`) with GitHub Pages workflow.
+- *Fixed / Improved:* closed KOReader's `highlight_dialog` before showing Floating Translate or Floating Wikipedia; guarded boolean `ui_highlight` passed by KOReader `v2026.07.2` on multi-line Translate; **Word to review** popup style parity (full-bleed Kindle sheet, canonical `< >` order, 2-line `×` alignment); StarDict CSS/HTML scaling; FAT32/vfat backup-and-rollback saves; SVG cache hardening; DPI monogram fix; `FloatingActionMenu` row-height clamping; Word Review multi-select contrast; paginated **Buttons**/**Font** tabs on 800dp screens; `cascade_history` drain on `closeAllCards`; and reduced FAT32 I/O, RAM peaks, and animation/MuPDF overhead.
 
 **6.4.1**
 

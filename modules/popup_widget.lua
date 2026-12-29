@@ -143,7 +143,8 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	                    -- instead of anchoring flush to the screen edge.
 	popup_position_mode = nil, -- "near_word" (default, hug the selection -- see
 	                    -- boxes above), "screen_edge" (auto top/bottom edge),
-	                    -- "top" (always pinned to top), or "bottom" (always
+	                    -- "top" (always pinned to top), "center" (always
+	                    -- fixed vertically centered), or "bottom" (always
 	                    -- pinned to bottom); user-configurable, see
 	                    -- FloatingDictionary:getPopupPositionMode. Only meaningful
 	                    -- when center_on_screen is false.
@@ -223,13 +224,15 @@ function FloatingDictionaryPopup:init()
 		self.custom_title = nil
 	end
 
-	-- Explicit "top"/"bottom" pin modes override dynamic anchor_top before
-	-- Kindle top-border placement and vertical swipe-to-dismiss read it.
+	-- Explicit "top"/"center"/"bottom" pin modes override dynamic anchor_top
+	-- before Kindle border placement and vertical swipe-to-dismiss read it.
 	if not self.center_on_screen then
 		if self.popup_position_mode == C.POPUP_POSITION_TOP then
 			self.anchor_top = true
 		elseif self.popup_position_mode == C.POPUP_POSITION_BOTTOM then
 			self.anchor_top = false
+		elseif self.popup_position_mode == C.POPUP_POSITION_CENTER then
+			self.center_on_screen = true
 		end
 	end
 
@@ -574,7 +577,7 @@ function FloatingDictionaryPopup:init()
 	-- the bottom) is used as the separator under the dictionary name instead
 	-- of the gray hairline. When tall/full-screen (show_close_button), always
 	-- draw the crisp top rule below the top status bar instead.
-	local kindle_top_docked = (layout.top_border_only and self.anchor_top and not show_close_button) and true or false
+	local kindle_top_docked = (layout.top_border_only and self.anchor_top and not show_close_button and not self.center_on_screen) and true or false
 	local body_sep_h = layout.button_row_separator_width
 	local body_sep_color = layout.body_separator_color
 	local kindle_end_line_h = 0
@@ -588,6 +591,10 @@ function FloatingDictionaryPopup:init()
 		-- Card at the top: one clean black line as the very last row of the
 		-- card, so nothing white sits below it -- just the book page.
 		border_height_allowance = 0
+		kindle_end_line_h = math.max(1, border_thickness)
+	elseif layout.top_border_only and self.center_on_screen then
+		-- Centered Kindle panel floats over book text: draw both top and
+		-- bottom rules so both edges read clearly.
 		kindle_end_line_h = math.max(1, border_thickness)
 	end
 
@@ -1403,17 +1410,25 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 			-- Row 2 starts flush with content_padding_left and has no Close button
 			-- on its right, so strip outer edge padding on the first and last
 			-- buttons while keeping every internal gap unchanged.
-			local old_first_sz = button_widgets[1]:getSize()
+			local old_first = button_widgets[1]
+			local old_first_sz = old_first:getSize()
 			local new_first = makeHeaderButton(ordinary_actions[1], 0, (button_count == 1) and 0 or nil)
 			local new_first_sz = new_first:getSize()
 			sum_buttons_w = sum_buttons_w - (old_first_sz and old_first_sz.w or 0) + (new_first_sz and new_first_sz.w or 0)
 			button_widgets[1] = new_first
+			if old_first and type(old_first.free) == "function" then
+				pcall(old_first.free, old_first)
+			end
 			if button_count > 1 and close_btn then
-				local old_last_sz = button_widgets[button_count]:getSize()
+				local old_last = button_widgets[button_count]
+				local old_last_sz = old_last:getSize()
 				local new_last = makeHeaderButton(ordinary_actions[button_count], nil, 0)
 				local new_last_sz = new_last:getSize()
 				sum_buttons_w = sum_buttons_w - (old_last_sz and old_last_sz.w or 0) + (new_last_sz and new_last_sz.w or 0)
 				button_widgets[button_count] = new_last
+				if old_last and type(old_last.free) == "function" then
+					pcall(old_last.free, old_last)
+				end
 			end
 		end
 		used_gap = button_gap
@@ -2114,11 +2129,13 @@ function FloatingDictionaryPopup:freeHtmlWidget(widget)
 	if type(widget) ~= "table" then
 		return
 	end
-	local free = widget.free
-	if type(free) ~= "function" then
-		return
+	if type(widget.free) == "function" then
+		pcall(widget.free, widget)
 	end
-	pcall(free, widget)
+	local box = widget.htmlbox_widget
+	if type(box) == "table" and (box.document ~= nil or box.bb ~= nil) and type(box.free) == "function" then
+		pcall(box.free, box)
+	end
 end
 
 -- Resize an existing ScrollHtmlWidget in place by re-laying out its already
@@ -2257,14 +2274,23 @@ function FloatingDictionaryPopup:freeThumbnail()
 	end
 end
 
-function FloatingDictionaryPopup:free()
+function FloatingDictionaryPopup:free(full)
 	self:freeThumbnail()
+	if self.htmlwidget then
+		local hw = self.htmlwidget
+		self.htmlwidget = nil
+		self:freeHtmlWidget(hw)
+	end
+	if type(InputContainer.free) == "function" then
+		InputContainer.free(self, full)
+	end
 end
 
 function FloatingDictionaryPopup:onCloseWidget()
-	self:freeThumbnail()
+	local dimen = self.container and self.container.dimen
+	self:free(true)
 	UIManager:setDirty(self.dialog, function()
-		return "partial", self.container.dimen
+		return "partial", dimen
 	end)
 end
 

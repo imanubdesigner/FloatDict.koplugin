@@ -137,13 +137,10 @@ function FloatingDictionary:patchDictionary()
 		-- exactly as before, but now *also* gets the Highlight/Add Note
 		-- card alongside it, same as a multi-word phrase does.
 		--
-		-- This check runs *before* the "floating dictionary enabled" and
-		-- "no results" checks below, on purpose: the small menu
-		-- (isSmallMenuEnabled) is its own independent on/off switch from
-		-- the floating dictionary card (isPreviewEnabled), so it must fire
-		-- even when the floating dictionary itself is turned off, or when a
-		-- multi-word phrase has no matching dictionary headword at all
-		-- (results is nil/empty).
+		-- This runs only when the master toggle ("Enable Floating Dictionary")
+		-- is enabled, and still runs before the "no results" check below so a
+		-- multi-word phrase with no matching dictionary headword still gets
+		-- the small menu while the plugin is active.
 		--
 		-- Deferred by a tick rather than called inline: when the floating
 		-- dictionary is also enabled, this falls through below into
@@ -160,12 +157,15 @@ function FloatingDictionary:patchDictionary()
 		-- it is then the only way to act on the selection.
 		local card_only = plugin.enabled and plugin:isMinimalModeEnabled()
 			and not plugin.opening_original_popup and hasDefinition(results)
-		if is_root_selection and not plugin.native_dict_popup_active
+		if plugin.enabled and is_root_selection and not plugin.native_dict_popup_active
 			and plugin:isSmallMenuEnabled() and not card_only then
 			local menu_token = (plugin._action_menu_token or 0) + 1
 			plugin._action_menu_token = menu_token
 			UIManager:scheduleIn(0.05, function()
 				if plugin._action_menu_token ~= menu_token then
+					return
+				end
+				if not plugin:isPreviewEnabled() or not plugin:isSmallMenuEnabled() then
 					return
 				end
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)

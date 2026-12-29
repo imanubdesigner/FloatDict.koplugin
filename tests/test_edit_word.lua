@@ -593,6 +593,12 @@ do
     T.check(last_note_dlg[1][1][1].width == 18,
         "top mode pins Edit note to top margin")
 
+    -- 5b. Explicit center mode centers Edit note above virtual keyboard ((500 - 240) / 2 = 130)
+    G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_CENTER)
+    note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 80, w = 120, h = 30 } })
+    T.check(last_note_dlg[1][1][1].width == 130,
+        "center mode centers Edit note vertically above virtual keyboard")
+
     -- 6. Explicit bottom mode pins right above virtual keyboard (500 - 240 - 10 = 250)
     G_reader_settings:saveSetting(C.SETTING_POPUP_POSITION_MODE, C.POPUP_POSITION_BOTTOM)
     note_plugin:showCompactNoteDialog(fake_hl, 3, false, nil, { { x = 40, y = 410, w = 120, h = 30 } })

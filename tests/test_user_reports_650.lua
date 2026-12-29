@@ -1,0 +1,700 @@
+--[[--
+Regression tests for the 4 pre-v6.5.0 user reports on dev:
+  1. Master toggle ('Enable Floating Dictionary') gates Small Menu in
+     reader_patches.lua (both sync and inside the 0.05s scheduled callback),
+     showFloatingActionMenuForSelection(), and setPreviewEnabled(false) cleanup.
+  2. Small Menu auto-suppresses on tall cards (85% / 100%) and whenever no
+     position avoids overlapping both the dictionary card and selected word.
+  3. Memory cleanup: FloatingDictionaryPopup:free() / onCloseWidget() release
+     thumbnail, ScrollHtmlWidget/HtmlBoxWidget, and child widgets across
+     repeated lookups; makeHeaderWithButtons frees replaced wrap buttons;
+     keepActionMenuOnTop deduplicates UIManager._window_stack; resolveIconFile
+     caches repeated SVG lookups; DictZip:close() clears its chunk cache.
+  4. anki.koplugin compatibility: fake_popup exposes window_list for both single
+     and cascaded lookups (fixing AnkiNote:set_word_trim nil crash), restores
+     selection_snapshot for context capture, and surfaces callback errors.
+--]]
+local HERE = arg[0]:match("^(.*)/") or "."
+package.path = HERE .. "/?.lua;" .. package.path
+local T = require("common")
+
+local scheduled = {}
+local win_stack = {}
+local shown_widgets = {}
+local closed_widgets = {}
+local notified = {}
+
+local UIManager = {
+    _window_stack = win_stack,
+    show = function(_, w)
+        table.insert(shown_widgets, w)
+        table.insert(win_stack, { widget = w, x = 0, y = 0 })
+    end,
+    close = function(_, w)
+        table.insert(closed_widgets, w)
+        for i = #win_stack, 1, -1 do
+            if win_stack[i].widget == w then
+                table.remove(win_stack, i)
+            end
+        end
+    end,
+    scheduleIn = function(_, delay, fn)
+        table.insert(scheduled, { delay = delay, fn = fn })
+    end,
+    setDirty = function() end,
+}
+package.loaded["ui/uimanager"] = UIManager
+
+local SCREEN_W, SCREEN_H = 800, 1000
+package.loaded["device"] = {
+    screen = {
+        scaleBySize = function(_, n) return n end,
+        getWidth = function() return SCREEN_W end,
+        getHeight = function() return SCREEN_H end,
+        getSize = function() return { w = SCREEN_W, h = SCREEN_H } end,
+    },
+    isTouchDevice = function() return true end,
+    hasKeys = function() return false end,
+}
+
+local function widgetSize(w)
+    if type(w) == "table" and type(w.getSize) == "function" then
+        return w:getSize()
+    end
+    if type(w) == "table" and w.dimen then
+        return w.dimen
+    end
+    return { w = 0, h = 0 }
+end
+
+local InputContainer = {}
+function InputContainer:extend(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+function InputContainer:new(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    if o.init then
+        o:init()
+    end
+    return o
+end
+function InputContainer:getSize()
+    return self.dimen or { w = 0, h = 0 }
+end
+function InputContainer:free(full)
+    for _, child in ipairs(self) do
+        if type(child) == "table" and type(child.free) == "function" then
+            child:free(full)
+        end
+    end
+end
+package.loaded["ui/widget/container/inputcontainer"] = InputContainer
+package.loaded["ui/gesturerange"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/geometry"] = { new = function(_, o) return o or {} end }
+package.loaded["ui/size"] = {
+    padding = { button = 4, default = 6, small = 4, large = 10 },
+    border = { thin = 1, window = 2, default = 1 },
+    line = { thin = 1 },
+    margin = { default = 10 },
+}
+package.loaded["ffi/blitbuffer"] = {
+    COLOR_WHITE = 0,
+    COLOR_BLACK = 1,
+    COLOR_GRAY = 2,
+    COLOR_LIGHT_GRAY = 3,
+    Color8 = function(v) return v end,
+}
+package.loaded["ui/font"] = { getFace = function(_, _, sz) return { size = sz or 20 } end }
+package.loaded["ui/widget/notification"] = {
+    new = function(_, o) return o or {} end,
+}
+package.loaded["ui/event"] = {
+    new = function(_, name, ...)
+        return { name = name, args = { ... } }
+    end,
+}
+package.loaded["logger"] = { warn = function() end, dbg = function() end, info = function() end }
+
+local text_free_count = 0
+local mock_text_width = 40
+package.loaded["ui/widget/textwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = mock_text_width, h = 20 } end
+        o.free = function() text_free_count = text_free_count + 1 end
+        return o
+    end,
+}
+
+local icon_free_count = 0
+package.loaded["ui/widget/iconwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        o.getSize = function() return { w = o.width or 24, h = o.height or 24 } end
+        o.free = function() icon_free_count = icon_free_count + 1 end
+        return o
+    end,
+}
+
+local function makeContainer(kind)
+    return {
+        new = function(_, o)
+            o = o or {}
+            o._kind = kind
+            if kind == "frame" then
+                local csz = widgetSize(o[1])
+                local b = o.bordersize or 0
+                local pl = o.padding_left or o.padding or 0
+                local pr = o.padding_right or o.padding or 0
+                local pt = o.padding_top or o.padding or 0
+                local pb = o.padding_bottom or o.padding or 0
+                o.dimen = { x = 0, y = 0, w = csz.w + 2 * b + pl + pr, h = csz.h + 2 * b + pt + pb }
+                o.getSize = function() return o.dimen end
+            elseif kind == "center" then
+                o.getSize = function() return o.dimen or { w = 0, h = 0 } end
+            elseif kind == "hgroup" then
+                o.getSize = function()
+                    local sw, mh = 0, 0
+                    for _, c in ipairs(o) do
+                        local sz = widgetSize(c)
+                        sw = sw + (sz.w or 0)
+                        if (sz.h or 0) > mh then mh = sz.h or 0 end
+                    end
+                    return { w = sw, h = mh }
+                end
+            elseif kind == "vgroup" then
+                o.getSize = function()
+                    local mw, sh = 0, 0
+                    for _, c in ipairs(o) do
+                        local sz = widgetSize(c)
+                        if (sz.w or 0) > mw then mw = sz.w or 0 end
+                        sh = sh + (sz.h or 0)
+                    end
+                    return { w = mw, h = sh }
+                end
+            elseif kind == "hspan" then
+                o.getSize = function() return { w = o.width or 0, h = 0 } end
+            elseif kind == "vspan" then
+                o.getSize = function() return { w = 0, h = o.width or 0 } end
+            elseif kind == "line" then
+                o.getSize = function() return { w = (o.dimen and o.dimen.w) or 0, h = (o.dimen and o.dimen.h) or 0 } end
+            end
+            o.free = function(self_w, full)
+                for _, c in ipairs(self_w) do
+                    if type(c) == "table" and type(c.free) == "function" then
+                        c:free(full)
+                    end
+                end
+            end
+            return o
+        end,
+    }
+end
+package.loaded["ui/widget/container/centercontainer"] = makeContainer("center")
+package.loaded["ui/widget/container/framecontainer"] = makeContainer("frame")
+package.loaded["ui/widget/horizontalgroup"] = makeContainer("hgroup")
+package.loaded["ui/widget/verticalgroup"] = makeContainer("vgroup")
+package.loaded["ui/widget/horizontalspan"] = makeContainer("hspan")
+package.loaded["ui/widget/verticalspan"] = makeContainer("vspan")
+package.loaded["ui/widget/linewidget"] = makeContainer("line")
+
+local open_docs = 0
+local open_bbs = 0
+local shw_free_count = 0
+package.loaded["ui/widget/scrollhtmlwidget"] = {
+    new = function(_, o)
+        o = o or {}
+        open_docs = open_docs + 1
+        open_bbs = open_bbs + 1
+        local doc = {
+            close = function(self_d)
+                if not self_d._closed then
+                    self_d._closed = true
+                    open_docs = open_docs - 1
+                end
+            end,
+        }
+        local bb = {
+            free = function(self_b)
+                if not self_b._freed then
+                    self_b._freed = true
+                    open_bbs = open_bbs - 1
+                end
+            end,
+        }
+        local box = {
+            document = doc,
+            bb = bb,
+            free = function(self_box)
+                if self_box.bb then
+                    self_box.bb:free()
+                    self_box.bb = nil
+                end
+                if self_box.document then
+                    self_box.document:close()
+                    self_box.document = nil
+                end
+            end,
+        }
+        o.htmlbox_widget = box
+        o.getSize = function() return { w = o.width or 0, h = o.height or 0 } end
+        o.getSinglePageHeight = function() return nil end
+        o.free = function()
+            shw_free_count = shw_free_count + 1
+            box:free()
+        end
+        return o
+    end,
+}
+
+local noop = function() end
+local proxy_mt = { __index = function() return noop end }
+table.insert(package.loaders, function()
+    return function() return setmetatable({}, proxy_mt) end
+end)
+
+local settings = {}
+G_reader_settings = {
+    readSetting = function(_, k) return settings[k] end,
+    saveSetting = function(_, k, v) settings[k] = v end,
+    isTrue = function(_, k) return settings[k] == true end,
+    nilOrTrue = function(_, k) return settings[k] ~= false end,
+}
+
+local PLUGIN_DIR = T.plugin .. "/"
+local function requireLocal(name)
+    local key = "floatingdictionary." .. name
+    if package.loaded[key] == nil then
+        package.loaded[key] = assert(dofile(PLUGIN_DIR .. name .. ".lua"))
+    end
+    return package.loaded[key]
+end
+package.loaded["floatingdictionary._require"] = requireLocal
+
+local C = requireLocal("modules/constants")
+local Styles = requireLocal("modules/styles")
+Styles.getDocFontFamily = function() return "serif" end
+Styles.getDocFontFace = function() return { size = 20 }, false end
+local ButtonWidgets = requireLocal("modules/button_widgets")
+local OverlayWidgets = requireLocal("modules/overlay_widgets")
+local Popup = requireLocal("modules/popup_widget")
+local ExternalPlugins = requireLocal("modules/external_plugins")
+local Actions = requireLocal("modules/actions")
+local Appearance = requireLocal("modules/appearance_settings")
+local Preview = requireLocal("modules/preview")
+local ReaderPatches = requireLocal("modules/reader_patches")
+
+local function makePlugin()
+    local P = {}
+    P.__index = P
+    ExternalPlugins.attach(P)
+    Appearance.attach(P)
+    Actions.attach(P)
+    Preview.attach(P)
+    ReaderPatches.attach(P)
+    return setmetatable({
+        ui = {
+            dictionary = { showDict = noop },
+            handleEvent = noop,
+        },
+        popup_stack = {},
+        cascade_history = {},
+        notify = function(_, msg) table.insert(notified, msg) end,
+        getActionById = function(_, id)
+            return C.ACTION_BY_ID[id] or C.SMALL_MENU_ACTION_BY_ID[id]
+        end,
+        getSmallMenuButtonIds = function()
+            return { C.ACTION_HIGHLIGHT, C.SMALL_MENU_ACTION_ADD_NOTE, C.ACTION_VOCABULARY }
+        end,
+        getSmallMenuCustomLabel = function() return nil end,
+        getDictionaryRankMap = function() return nil end,
+        maybeAutoSaveLookup = noop,
+        showPreview = noop,
+    }, P)
+end
+
+-- ============================================================================
+-- 1. Master toggle gates Small Menu
+-- ============================================================================
+do
+    settings = {}
+    scheduled = {}
+    local plugin = makePlugin()
+    local menu_calls = 0
+    local orig_show_menu = plugin.showFloatingActionMenuForSelection
+    plugin.showFloatingActionMenuForSelection = function(self_p, ...)
+        menu_calls = menu_calls + 1
+        return orig_show_menu(self_p, ...)
+    end
+    plugin:patchDictionary()
+
+    -- Master toggle OFF at showDict time: never schedules small menu.
+    plugin:setPreviewEnabled(false)
+    plugin:setSmallMenuEnabled(true)
+    plugin.ui.dictionary:showDict("word", { { word = "word", dict = "D", definition = "def" } })
+    for _, t in ipairs(scheduled) do t.fn() end
+    T.check(menu_calls == 0 and #scheduled == 0,
+        "master toggle OFF prevents scheduling small menu in showDict")
+
+    -- Direct call to showFloatingActionMenuForSelection also respects master toggle.
+    T.check(plugin:showFloatingActionMenuForSelection(plugin.ui.dictionary, "word", nil, nil, nil) == false,
+        "showFloatingActionMenuForSelection returns false when master toggle is OFF")
+    T.check(plugin.action_menu_popup == nil,
+        "action_menu_popup remains nil when master toggle is OFF")
+
+    -- Toggling master OFF during the 0.05s delay cancels the scheduled small menu.
+    scheduled = {}
+    menu_calls = 0
+    plugin:setPreviewEnabled(true)
+    plugin:setCardHeightRatio(0.38)
+    plugin.ui.dictionary:showDict("word", { { word = "word", dict = "D", definition = "def" } })
+    T.check(#scheduled == 1, "master toggle ON schedules small menu")
+    plugin:setPreviewEnabled(false)
+    for _, t in ipairs(scheduled) do t.fn() end
+    T.check(menu_calls == 0, "turning master toggle OFF before timer fires cancels small menu")
+
+    -- setPreviewEnabled(false) closes any already-open action menu and cards.
+    local closed_menu, closed_cards = 0, 0
+    plugin.closeActionMenu = function() closed_menu = closed_menu + 1 end
+    plugin.closeAllCards = function() closed_cards = closed_cards + 1 end
+    plugin:setPreviewEnabled(false)
+    T.check(closed_menu == 1 and closed_cards == 1,
+        "setPreviewEnabled(false) closes open action menu and cards")
+end
+
+-- ============================================================================
+-- 2. Small Menu overlap suppression on tall cards (85% / 100%)
+-- ============================================================================
+do
+    settings = {}
+    local function buildMenu(dict_popup, boxes, actions)
+        return OverlayWidgets.FloatingActionMenu:new({
+            actions = actions or {
+                { text = "Highlight", callback = noop },
+                { text = "Add Note", callback = noop },
+                { text = "Save", callback = noop },
+            },
+            boxes = boxes,
+            anchor_top = false,
+            border_thickness = 1,
+            border_color = 1,
+            plugin = {
+                current_popup = dict_popup,
+                getPopupBorderThickness = function() return 1 end,
+                getPopupBorderColor = function() return 1 end,
+                getPopupFontSize = function() return 20 end,
+            },
+        })
+    end
+
+    -- 85% card: suppressed even when word is near center.
+    local m85 = buildMenu(
+        { card_y = 150, height = 850 },
+        { { x = 100, y = 480, w = 80, h = 30 } }
+    )
+    T.check(m85.suppressed == true and m85.card == nil and m85[1] == nil,
+        "small menu suppressed on 85% tall card")
+
+    -- 100% card: suppressed.
+    local m100 = buildMenu(
+        { card_y = 0, height = 1000 },
+        { { x = 100, y = 480, w = 80, h = 30 } }
+    )
+    T.check(m100.suppressed == true and m100.card == nil and m100[1] == nil,
+        "small menu suppressed on 100% tall card")
+
+    -- Mid-screen 72% card leaving only ~130px top and ~130px bottom for a 3-row menu (~140px).
+    local m_tight = buildMenu(
+        { card_y = 140, height = 720 },
+        { { x = 100, y = 480, w = 80, h = 30 } }
+    )
+    T.check(m_tight.suppressed == true,
+        "small menu suppressed when neither top nor bottom strip fits without overlapping dict card")
+
+    -- No selection boxes + 85% card: suppressed.
+    local m_nobox = buildMenu({ card_y = 150, height = 850 }, nil)
+    T.check(m_nobox.suppressed == true,
+        "small menu suppressed on 85% card even without selection boxes")
+
+    -- onShow/onCloseWidget safe no-ops on suppressed menu.
+    local ok_lifecycle = pcall(function()
+        m85:onShow()
+        m85:onCloseWidget()
+    end)
+    T.check(ok_lifecycle, "suppressed FloatingActionMenu handles onShow/onCloseWidget safely")
+
+    -- showFloatingActionMenuForSelection returns false and does not store a suppressed popup.
+    local plugin = makePlugin()
+    plugin:setPreviewEnabled(true)
+    plugin:setSmallMenuEnabled(true)
+    plugin:setCardHeightRatio(0.50)
+    plugin.current_popup = { card_y = 150, height = 850 }
+    local shown = plugin:showFloatingActionMenuForSelection(
+        plugin.ui.dictionary, "word", { { x = 100, y = 480, w = 80, h = 30 } }, nil, nil)
+    T.check(shown == false and plugin.action_menu_popup == nil,
+        "showFloatingActionMenuForSelection refuses suppressed menu")
+
+    -- isSmallMenuEnabled still forces off at >= 60% (including 85% and 100%).
+    plugin:setCardHeightRatio(0.85)
+    T.check(plugin:isSmallMenuEnabled() == false, "isSmallMenuEnabled is false at 85%")
+    plugin:setCardHeightRatio(1.00)
+    T.check(plugin:isSmallMenuEnabled() == false, "isSmallMenuEnabled is false at 100%")
+end
+
+-- ============================================================================
+-- 3. Memory leak cleanup & bounded caches across repeated lookups
+-- ============================================================================
+do
+    open_docs, open_bbs, shw_free_count, text_free_count, icon_free_count = 0, 0, 0, 0, 0
+    local thumb_bb_frees = 0
+    local thumb_widget_frees = 0
+    for i = 1, 50 do
+        local bb = {
+            free = function(self_b)
+                if not self_b._freed then
+                    self_b._freed = true
+                    thumb_bb_frees = thumb_bb_frees + 1
+                end
+            end,
+        }
+        local tw = {
+            getSize = function() return { w = 100, h = 60 } end,
+            free = function(self_t)
+                if not self_t._freed then
+                    self_t._freed = true
+                    thumb_widget_frees = thumb_widget_frees + 1
+                end
+            end,
+        }
+        local p = Popup:new({
+            style_id = C.POPUP_STYLE_CLASSIC,
+            html_body = "<p>Definition " .. i .. "</p>",
+            header_word = "Word" .. i,
+            thumbnail_widget = tw,
+            thumbnail_bb = bb,
+            actions = {
+                { spec = { icon = "appbar.search" }, callback = noop },
+                { spec = { text = "Note" }, callback = noop },
+            },
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_BOTTOM,
+        })
+        p:onCloseWidget()
+        T.check(p.htmlwidget == nil and p.thumbnail_bb == nil and p.thumbnail_widget == nil,
+            "popup " .. i .. " clears htmlwidget and thumbnail refs on close")
+    end
+    T.check(open_docs == 0, "all 50 MuPDF documents closed (open_docs=" .. open_docs .. ")")
+    T.check(open_bbs == 0, "all 50 HtmlBox Blitbuffers freed (open_bbs=" .. open_bbs .. ")")
+    T.check(shw_free_count >= 50, "ScrollHtmlWidget:free called for all 50 popups")
+    T.check(thumb_bb_frees == 50 and thumb_widget_frees == 50,
+        "all 50 thumbnail widgets and Blitbuffers freed exactly once")
+    T.check(text_free_count > 0 and icon_free_count > 0,
+        "child TextWidget and IconWidget freed via InputContainer.free")
+
+    -- freeHtmlWidget falls back to htmlbox_widget:free() when wrapper lacks child traversal.
+    local fallback_freed = 0
+    local stub_hw = {
+        free = noop,
+        htmlbox_widget = {
+            document = {},
+            bb = {},
+            free = function(self_b)
+                fallback_freed = fallback_freed + 1
+                self_b.document = nil
+                self_b.bb = nil
+            end,
+        },
+    }
+    Popup.freeHtmlWidget({}, stub_hw)
+    T.check(fallback_freed == 1, "freeHtmlWidget frees uncollected htmlbox_widget fallback")
+
+    -- Kobo Compact wrap replaces first/last PreviewButtons and frees discarded instances.
+    mock_text_width = 160
+    local before_text_frees = text_free_count
+    local before_icon_frees = icon_free_count
+    local wrap_popup = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        html_body = "<p>Def</p>",
+        header_word = "LongHeaderWord",
+        actions = {
+            { spec = { icon = "appbar.search" }, callback = noop },
+            { spec = { text = "Wikipedia" }, callback = noop },
+            { spec = { text = "Translate" }, callback = noop },
+            { spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = "close" }, callback = noop },
+        },
+        anchor_top = false,
+    })
+    T.check((icon_free_count - before_icon_frees) >= 1 and (text_free_count - before_text_frees) >= 1,
+        "Kobo Compact row-2 wrap frees replaced first and last PreviewButtons")
+    wrap_popup:onCloseWidget()
+    mock_text_width = 40
+
+    -- keepActionMenuOnTop deduplicates UIManager._window_stack across repeated Prev/Next.
+    for i = #win_stack, 1, -1 do win_stack[i] = nil end
+    local plugin = makePlugin()
+    local menu_stub = { id = "action_menu" }
+    plugin.action_menu_popup = menu_stub
+    for _ = 1, 10 do
+        plugin:keepActionMenuOnTop()
+    end
+    local count_in_stack = 0
+    for _, entry in ipairs(win_stack) do
+        if entry.widget == menu_stub then count_in_stack = count_in_stack + 1 end
+    end
+    T.check(count_in_stack == 1,
+        "keepActionMenuOnTop keeps single action menu entry in window stack (got " .. count_in_stack .. ")")
+
+    -- resolveIconFile caches repeated SVG lookups without re-opening disk file.
+    local tmp_dir = "/tmp/floatdict_test_ur650_" .. tostring(os.time())
+    assert(os.execute('mkdir -p "' .. tmp_dir .. '/cache/floatdict-svg"') == 0)
+    package.loaded["datastorage"] = { getDataDir = function() return tmp_dir end }
+    local svg_path = tmp_dir .. "/sample.svg"
+    local fh = assert(io.open(svg_path, "wb"))
+    fh:write('<svg><path stroke="currentColor"/></svg>')
+    fh:close()
+    local orig_io_open = io.open
+    local read_opens = 0
+    io.open = function(path, mode)
+        if path == svg_path and mode == "rb" then
+            read_opens = read_opens + 1
+        end
+        return orig_io_open(path, mode)
+    end
+    local p1 = ButtonWidgets.resolveIconFile(svg_path)
+    local p2 = ButtonWidgets.resolveIconFile(svg_path)
+    local p3 = ButtonWidgets.resolveIconFile(svg_path)
+    io.open = orig_io_open
+    T.check(p1 == p2 and p2 == p3 and read_opens == 1,
+        "resolveIconFile caches SVG lookup after first read (opens=" .. read_opens .. ")")
+    T.rmrf(tmp_dir)
+
+    -- DictZip:close() clears cached decompressed chunks.
+    local DictZip = requireLocal("dictzip")
+    local dz_file = "/tmp/floatdict_test_dz650_" .. tostring(os.time())
+    assert(os.execute('mkdir -p "' .. dz_file .. '"') == 0)
+    local dz_path = dz_file .. "/t.dict.dz"
+    -- Build minimal valid dictzip file using python3 zlib.
+    local cmd = string.format([[python3 -c '
+import struct, zlib
+data = b"hello world"
+comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+chunk = comp.compress(data) + comp.flush(zlib.Z_FULL_FLUSH)
+ra = struct.pack("<2sHHHHH", b"RA", 6, 1, 64, 1, len(chunk))
+hdr = struct.pack("<4sIBBH", b"\x1f\x8b\x08\x04", 0, 0, 0, len(ra)) + ra
+open(%q, "wb").write(hdr + chunk)
+']], dz_path)
+    local dz_rc = os.execute(cmd)
+    T.check(dz_rc == 0, "dictzip fixture generated")
+    if dz_rc == 0 then
+        local dz = assert(DictZip.open(dz_path))
+        T.check(dz:read(0, 5) == "hello", "dictzip reads chunk")
+        T.check(dz.cache_count == 1, "dictzip caches chunk after read")
+        dz:close()
+        T.check(dz.cache_count == 0 and next(dz.cache) == nil,
+            "DictZip:close() clears decompressed chunk cache")
+    end
+    T.rmrf(dz_file)
+end
+
+-- ============================================================================
+-- 4. anki.koplugin compatibility (window_list + selection restore + error notify)
+-- ============================================================================
+do
+    -- Mirror Ajatt-Tools/anki.koplugin's AnkiNote:set_word_trim() verbatim.
+    local function ankiSetWordTrim(note)
+        local list = note.popup_dict.window_list
+        if #list == 1 then
+            return
+        end
+        local orig, last = list[1].word, list[#list].word
+        local s_idx, e_idx = orig:find(last, 1, true)
+        if not s_idx then
+            note.contextual_lookup = false
+        else
+            note.word_trim = { before = orig:sub(1, s_idx - 1), after = orig:sub(e_idx + 1, #orig) }
+        end
+    end
+
+    local captured_popup
+    local hl = { selected_text = nil }
+    local snapshot = { highlight = hl, selected_text = { text = "ephemeral", pos0 = "p0", pos1 = "p1" } }
+    local plugin = makePlugin()
+    plugin.isShowExternalButtonsEnabled = function() return true end
+    plugin.isAssistantButtonId = function() return false end
+    plugin.selection_snapshot = snapshot
+    plugin.ui = {
+        highlight = hl,
+        dictionary = {
+            _dict_buttons = {
+                add_to_anki = {
+                    id = "add_to_anki",
+                    text = "Add to Anki",
+                    callback = function(dp)
+                        captured_popup = dp
+                        local note = {
+                            popup_dict = dp,
+                            selected_dict = dp.results[dp.dict_index],
+                            contextual_lookup = dp.ui.highlight.selected_text ~= nil,
+                            word_trim = { before = "", after = "" },
+                        }
+                        ankiSetWordTrim(note)
+                        T.check(note.contextual_lookup == true,
+                            "AnkiNote keeps contextual_lookup=true after snapshot restore")
+                        T.check(note.selected_dict.definition == "<p>short-lived</p>",
+                            "AnkiNote reads results[dict_index].definition")
+                    end,
+                },
+            },
+        },
+        handleEvent = noop,
+    }
+
+    local res = {
+        word = "ephemeral",
+        dict = "Oxford",
+        definition = "<p>short-lived</p>",
+        is_html = true,
+        ifo_lang = { lang_in = "en", lang_out = "en" },
+    }
+    local specs = plugin:discoverExternalButtons(plugin.ui.dictionary, "ephemeral", res, 1, { res }, nil, nil)
+    T.check(#specs == 1 and specs[1].id == "add_to_anki", "add_to_anki discovered")
+    plugin:runExternalButtonCallback(plugin.ui.dictionary, specs[1], false, true, { notify_on_error = true })
+    T.check(captured_popup ~= nil
+        and type(captured_popup.window_list) == "table"
+        and #captured_popup.window_list == 1
+        and captured_popup.window_list[1] == captured_popup,
+        "single lookup sets fake_popup.window_list = { fake_popup }")
+
+    -- Cascade lookup (広大な -> 広大) populates ordered window_list for set_word_trim().
+    plugin.cascade_history = { { word = "広大な" }, { word = "広大" } }
+    local cascade_res = { word = "広大", dict = "JMdict", definition = "vast", is_html = false }
+    local cspecs = plugin:discoverExternalButtons(
+        plugin.ui.dictionary, "広大", cascade_res, 1, { cascade_res }, nil, nil)
+    local cascade_note = { popup_dict = nil, contextual_lookup = true, word_trim = { before = "", after = "" } }
+    plugin.ui.dictionary._dict_buttons.add_to_anki.callback = function(dp)
+        cascade_note.popup_dict = dp
+        ankiSetWordTrim(cascade_note)
+    end
+    plugin:runExternalButtonCallback(plugin.ui.dictionary, cspecs[1], false, true, { notify_on_error = true })
+    T.check(#cascade_note.popup_dict.window_list == 2
+        and cascade_note.popup_dict.window_list[1].word == "広大な"
+        and cascade_note.popup_dict.window_list[2].word == "広大"
+        and cascade_note.word_trim.after == "な",
+        "cascade lookup populates window_list so AnkiNote trims suffix correctly")
+
+    -- Callback error notifies user when notify_on_error = true.
+    notified = {}
+    plugin:runExternalButtonCallback(plugin.ui.dictionary, {
+        id = "broken_ext",
+        callback = function() error("boom") end,
+    }, false, true, { notify_on_error = true })
+    T.check(#notified == 1, "external button error surfaces notification instead of failing silently")
+end
+
+T.finish("test_user_reports_650")
