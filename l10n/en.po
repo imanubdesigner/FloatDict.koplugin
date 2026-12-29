@@ -637,6 +637,9 @@ msgstr "Carrying forward the work of"
 msgid "FloatDict is a floating dictionary for KOReader, born from the beautiful work of its previous developer. I created it to keep his memory alive."
 msgstr "FloatDict is a floating dictionary for KOReader, born from the beautiful work of its previous developer. I created it to keep his memory alive."
 
+msgid "Site and Wiki"
+msgstr "Site and Wiki"
+
 msgid "Close"
 msgstr "Close"
 

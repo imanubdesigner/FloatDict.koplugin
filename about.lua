@@ -10,7 +10,7 @@ Layout, top to bottom:
   3. A text block crediting DisastrousPatience83, the
      author of the original Floating Dictionary.
   4. Copyright line.
-  5. Project URL.
+  5. Project URL and Site & Wiki link.
 
 The screen is plain black and white on purpose, so it reads well on e-ink.
 Tap anywhere, press Back, or use the Close button to dismiss it.
@@ -40,6 +40,7 @@ local Screen = Device.screen
 
 local COPYRIGHT = "Copyright © 2026 Manuel B."
 local REPO_URL = "https://github.com/imanubdesigner/FloatDict.koplugin"
+local SITE_URL = "https://imanubdesigner.github.io/FloatDict.koplugin"
 local ORIGINAL_AUTHOR = "DisastrousPatience83"
 
 local PLUGIN_DIR = (debug.getinfo(1, "S").source or ""):match("^@(.*)/[^/]+$") or "."
@@ -212,7 +213,24 @@ function AboutScreen:init()
 		alignment = "center",
 		fgcolor = Blitbuffer.COLOR_DARK_GRAY,
 	}))
-	gap(16)
+	gap(10)
+
+	-- 6. site and wiki URL
+	add(TextBoxWidget:new({
+		text = _("Site and Wiki"),
+		face = Font:getFace("cfont", 15),
+		width = content_w,
+		alignment = "center",
+	}))
+	gap(2)
+	add(TextBoxWidget:new({
+		text = SITE_URL,
+		face = Font:getFace("smallinfofont", 15),
+		width = content_w,
+		alignment = "center",
+		fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+	}))
+	gap(14)
 
 	add(Button:new({
 		text = _("Close"),
