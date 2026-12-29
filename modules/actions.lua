@@ -869,7 +869,7 @@ end
 -- dialog opens above the virtual keyboard. Always restores the original
 -- editNote on first invocation or if addNote() raises an error.
 function FloatingDictionary:seedSelectionSnapshot(ui_highlight)
-	local hl = ui_highlight or (self.ui and self.ui.highlight)
+	local hl = (type(ui_highlight) == "table" and ui_highlight) or (self.ui and self.ui.highlight)
 	if not self.selection_snapshot and hl and hl.selected_text_backup then
 		self.selection_snapshot = {
 			highlight = hl,

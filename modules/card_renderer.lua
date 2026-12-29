@@ -152,7 +152,7 @@ end
 -- Returns true when a valid text selection (pos0/pos1) is available for
 -- Highlight / Add Note actions launched from Translate or Wikipedia cards.
 function CardRenderer.hasSelectionPositions(plugin, ui_highlight)
-	local hl = ui_highlight or (plugin.ui and plugin.ui.highlight)
+	local hl = (type(ui_highlight) == "table" and ui_highlight) or (plugin.ui and plugin.ui.highlight)
 	local sel = (hl and hl.selected_text)
 		or (hl and hl.selected_text_backup)
 		or (plugin.selection_snapshot and plugin.selection_snapshot.selected_text)

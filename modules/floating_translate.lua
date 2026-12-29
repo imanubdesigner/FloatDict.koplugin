@@ -326,7 +326,7 @@ function M.translateWithFallback(opts)
 end
 
 local function extractBoxesFromHighlight(plugin, ui_highlight)
-	local hl = ui_highlight or (plugin.ui and plugin.ui.highlight)
+	local hl = (type(ui_highlight) == "table" and ui_highlight) or (plugin.ui and plugin.ui.highlight)
 	local sel = (hl and hl.selected_text)
 		or (hl and hl.selected_text_backup)
 		or (plugin.selection_snapshot and plugin.selection_snapshot.selected_text)
@@ -489,7 +489,8 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	local boxes = opts.boxes
 	local cascade_ctx = opts.cascade_ctx
 	local bridge_close_callback = opts.bridge_close_callback
-	local ui_highlight = opts.ui_highlight
+	local orig_ui_highlight = opts.ui_highlight
+	local ui_highlight = (type(orig_ui_highlight) == "table" and orig_ui_highlight) or nil
 	local note_index = opts.note_index
 	local orig_args = opts.orig_args
 	local translator_self = opts.translator_self
@@ -523,13 +524,14 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	local dict_self = plugin.ui and plugin.ui.dictionary
 
 	local function seedSelection()
+		local hl = ui_highlight or (plugin.ui and plugin.ui.highlight)
 		if type(plugin.seedSelectionSnapshot) == "function" then
-			plugin:seedSelectionSnapshot(ui_highlight)
-		elseif not plugin.selection_snapshot and ui_highlight and ui_highlight.selected_text_backup then
+			plugin:seedSelectionSnapshot(hl)
+		elseif not plugin.selection_snapshot and hl and hl.selected_text_backup then
 			plugin.selection_snapshot = {
-				highlight = ui_highlight,
-				selected_text = U.copyTable(ui_highlight.selected_text_backup),
-				hold_pos = U.copyTable(ui_highlight.hold_pos),
+				highlight = hl,
+				selected_text = U.copyTable(hl.selected_text_backup),
+				hold_pos = U.copyTable(hl.hold_pos),
 				is_word_selection = false,
 			}
 		end
@@ -627,7 +629,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 				detailed_view,
 				orig_args and orig_args.source_lang,
 				orig_args and orig_args.target_lang,
-				ui_highlight,
+				orig_ui_highlight,
 				note_index
 			)
 		end)

@@ -806,7 +806,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		getButtonById = function() return dummy_button end,
 	}
 
-	local active_hl = (context_opts and context_opts.ui_highlight)
+	local active_hl = (context_opts and type(context_opts.ui_highlight) == "table" and context_opts.ui_highlight)
 		or (dict_self and dict_self.highlight)
 		or (self.ui and self.ui.highlight)
 	local sel = (active_hl and active_hl.selected_text)

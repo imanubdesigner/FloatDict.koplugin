@@ -779,6 +779,93 @@ do
     end
 end
 
+-- Multi-line selection from ReaderHighlight:onTranslateText (KOReader v2026.07.2 passes boolean ui_highlight=true)
+do
+    local multiline_boxes = {
+        { x = 40, y = 780, w = 820, h = 36 },
+        { x = 40, y = 822, w = 760, h = 36 },
+        { x = 40, y = 864, w = 510, h = 36 },
+    }
+    local multiline_hl = {
+        -- ReaderHighlight:onTranslateText saves selected_text_backup then calls self:clear()
+        selected_text = nil,
+        hold_pos = nil,
+        selected_text_backup = {
+            text = "First line of quote.\nSecond line continues.\nThird line ends here.",
+            pos0 = { x = 40, y = 798 },
+            pos1 = { x = 550, y = 882 },
+            sboxes = multiline_boxes,
+        },
+        clear = function(self) self.cleared = true end,
+    }
+    local seeded_arg = "UNSET"
+    local ml_plugin = setmetatable({
+        ui = {
+            highlight = multiline_hl,
+            dictionary = {},
+        },
+        seedSelectionSnapshot = function(self, hl_arg)
+            seeded_arg = hl_arg
+            if not self.selection_snapshot and type(hl_arg) == "table" and hl_arg.selected_text_backup then
+                self.selection_snapshot = {
+                    highlight = hl_arg,
+                    selected_text = {
+                        text = hl_arg.selected_text_backup.text,
+                        pos0 = hl_arg.selected_text_backup.pos0,
+                        pos1 = hl_arg.selected_text_backup.pos1,
+                    },
+                    is_word_selection = false,
+                }
+            end
+        end,
+        highlightSelection = function() return true end,
+    }, { __index = plugin })
+    FT.attach(ml_plugin)
+    ml_plugin:patchTranslator()
+
+    local orig_net = package.loaded["ui/network/manager"].willRerunWhenOnline
+    local orig_trapper_calls = 0
+    local orig_dismiss = package.loaded["ui/trapper"].dismissableRunInSubprocess
+    package.loaded["ui/network/manager"].willRerunWhenOnline = function() return false end
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = function(_, fn)
+        orig_trapper_calls = orig_trapper_calls + 1
+        return true, fn()
+    end
+
+    settings._style = C.POPUP_STYLE_CLASSIC
+    captured_popups = {}
+    orig_translator_calls = {}
+
+    -- Simulate ReaderHighlight:onTranslateText passing boolean true as ui_highlight
+    Translator:showTranslation(multiline_hl.selected_text_backup.text, true, "en", "it", true, nil)
+    T.check(orig_trapper_calls == 1, "Multi-line translate runs inside Trapper subprocess")
+    T.check(#captured_popups == 1, "Multi-line translate with boolean ui_highlight=true opens floating card")
+    local mp = captured_popups[1]
+    T.check(type(mp.boxes) == "table" and #mp.boxes == 3, "Multi-line translate extracts all 3 sboxes from selected_text_backup")
+    T.check(mp.anchor_top == true, "Multi-line translate anchors top when lowest box is in lower half")
+
+    -- Highlight action stays enabled and receives table highlight (not boolean true)
+    local hl_btn, details_btn
+    for _, a in ipairs(mp.actions) do
+        if a.id == C.ACTION_HIGHLIGHT then hl_btn = a end
+        if a.id == C.ACTION_TRANSLATE_DETAILS then details_btn = a end
+    end
+    T.check(hl_btn ~= nil, "Multi-line translate keeps Highlight action enabled from selected_text_backup")
+    hl_btn.callback()
+    T.check(seeded_arg == multiline_hl, "Multi-line translate seedSelection normalizes boolean ui_highlight to plugin.ui.highlight")
+
+    -- Details preserves raw ui_highlight=true for native KOReader compatibility
+    T.check(details_btn ~= nil, "Multi-line translate exposes Details button")
+    details_btn.callback()
+    T.check(#orig_translator_calls == 1 and orig_translator_calls[1].ui_highlight == true,
+        "Multi-line translate Details passes original boolean ui_highlight=true to native Translator")
+
+    -- Restore stubs and re-attach base plugin as owner
+    package.loaded["ui/network/manager"].willRerunWhenOnline = orig_net
+    package.loaded["ui/trapper"].dismissableRunInSubprocess = orig_dismiss
+    plugin:patchTranslator()
+end
+
 -- unpatch clears owner so Translator reverts cleanly
 plugin:unpatchTranslator()
 local before = #orig_translator_calls
