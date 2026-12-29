@@ -552,7 +552,8 @@ do
 
     -- resolveIconFile caches repeated SVG lookups without re-opening disk file.
     local tmp_dir = "/tmp/floatdict_test_ur650_" .. tostring(os.time())
-    assert(os.execute('mkdir -p "' .. tmp_dir .. '/cache/floatdict-svg"') == 0)
+    local mkdir_rc = os.execute('mkdir -p "' .. tmp_dir .. '/cache/floatdict-svg"')
+    assert(mkdir_rc == 0 or mkdir_rc == true)
     package.loaded["datastorage"] = { getDataDir = function() return tmp_dir end }
     local svg_path = tmp_dir .. "/sample.svg"
     local fh = assert(io.open(svg_path, "wb"))
@@ -577,7 +578,8 @@ do
     -- DictZip:close() clears cached decompressed chunks.
     local DictZip = requireLocal("dictzip")
     local dz_file = "/tmp/floatdict_test_dz650_" .. tostring(os.time())
-    assert(os.execute('mkdir -p "' .. dz_file .. '"') == 0)
+    local dz_mkdir_rc = os.execute('mkdir -p "' .. dz_file .. '"')
+    assert(dz_mkdir_rc == 0 or dz_mkdir_rc == true)
     local dz_path = dz_file .. "/t.dict.dz"
     -- Build minimal valid dictzip file using python3 zlib.
     local cmd = string.format([[python3 -c '
@@ -590,8 +592,9 @@ hdr = struct.pack("<4sIBBH", b"\x1f\x8b\x08\x04", 0, 0, 0, len(ra)) + ra
 open(%q, "wb").write(hdr + chunk)
 ']], dz_path)
     local dz_rc = os.execute(cmd)
-    T.check(dz_rc == 0, "dictzip fixture generated")
-    if dz_rc == 0 then
+    local dz_ok = dz_rc == 0 or dz_rc == true
+    T.check(dz_ok, "dictzip fixture generated")
+    if dz_ok then
         local dz = assert(DictZip.open(dz_path))
         T.check(dz:read(0, 5) == "hello", "dictzip reads chunk")
         T.check(dz.cache_count == 1, "dictzip caches chunk after read")
