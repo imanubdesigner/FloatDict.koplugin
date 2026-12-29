@@ -1134,6 +1134,33 @@ do
         "Wikipedia Prev/Next preserves selection and does not clear highlight")
 end
 
+-- Opening Floating Wikipedia closes any lingering ReaderHighlight selection dialog
+do
+    local closed_widgets = {}
+    local orig_close = uimanager_stub.close
+    uimanager_stub.close = function(self, w)
+        table.insert(closed_widgets, w)
+        return orig_close(self, w)
+    end
+    local hl_dialog = { tag = "selection_menu", closed = false }
+    hl_dialog.onCloseWidget = function(self) self.closed = true end
+    local hl = { highlight_dialog = hl_dialog }
+    local hl_plugin = setmetatable({
+        ui = { dictionary = {}, wikipedia = plugin.ui.wikipedia, highlight = hl },
+    }, { __index = plugin })
+    FW.attach(hl_plugin)
+    captured_popups = {}
+    hl_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
+    T.check(hl.highlight_dialog == nil, "showFloatingWikipedia clears active highlight_dialog reference")
+    T.check(hl_dialog.closed == true, "showFloatingWikipedia closes open highlight_dialog via UIManager:close")
+    local closed_hl_dialog = false
+    for _, w in ipairs(closed_widgets) do
+        if w == hl_dialog then closed_hl_dialog = true end
+    end
+    T.check(closed_hl_dialog, "UIManager:close called with active highlight_dialog")
+    uimanager_stub.close = orig_close
+end
+
 -- unpatch restores original
 plugin:unpatchWikipedia()
 T.check(plugin.ui.wikipedia.showDict == orig_wiki_showDict, "unpatchWikipedia restores original showDict")

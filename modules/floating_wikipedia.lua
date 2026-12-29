@@ -163,6 +163,12 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 	if type(self.closeTranslatePopup) == "function" then
 		self:closeTranslatePopup()
 	end
+	local active_hl = (self.ui and self.ui.highlight) or (type(wiki_self) == "table" and wiki_self.highlight or nil)
+	if active_hl and active_hl.highlight_dialog then
+		local hl_dialog = active_hl.highlight_dialog
+		active_hl.highlight_dialog = nil
+		pcall(UIManager.close, UIManager, hl_dialog)
+	end
 
 	local bridge = self._pending_bridge_ctx
 	self._pending_bridge_ctx = nil

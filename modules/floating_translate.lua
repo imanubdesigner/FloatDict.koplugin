@@ -491,6 +491,12 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	local bridge_close_callback = opts.bridge_close_callback
 	local orig_ui_highlight = opts.ui_highlight
 	local ui_highlight = (type(orig_ui_highlight) == "table" and orig_ui_highlight) or nil
+	local active_hl = ui_highlight or (self.ui and self.ui.highlight)
+	if active_hl and active_hl.highlight_dialog then
+		local hl_dialog = active_hl.highlight_dialog
+		active_hl.highlight_dialog = nil
+		pcall(UIManager.close, UIManager, hl_dialog)
+	end
 	local note_index = opts.note_index
 	local orig_args = opts.orig_args
 	local translator_self = opts.translator_self

@@ -781,6 +781,7 @@ end
 
 -- Multi-line selection from ReaderHighlight:onTranslateText (KOReader v2026.07.2 passes boolean ui_highlight=true)
 do
+    local hl_dialog = { tag = "selection_menu" }
     local multiline_boxes = {
         { x = 40, y = 780, w = 820, h = 36 },
         { x = 40, y = 822, w = 760, h = 36 },
@@ -790,6 +791,7 @@ do
         -- ReaderHighlight:onTranslateText saves selected_text_backup then calls self:clear()
         selected_text = nil,
         hold_pos = nil,
+        highlight_dialog = hl_dialog,
         selected_text_backup = {
             text = "First line of quote.\nSecond line continues.\nThird line ends here.",
             pos0 = { x = 40, y = 798 },
@@ -834,12 +836,19 @@ do
 
     settings._style = C.POPUP_STYLE_CLASSIC
     captured_popups = {}
+    closed_popups = {}
     orig_translator_calls = {}
 
     -- Simulate ReaderHighlight:onTranslateText passing boolean true as ui_highlight
     Translator:showTranslation(multiline_hl.selected_text_backup.text, true, "en", "it", true, nil)
     T.check(orig_trapper_calls == 1, "Multi-line translate runs inside Trapper subprocess")
     T.check(#captured_popups == 1, "Multi-line translate with boolean ui_highlight=true opens floating card")
+    T.check(multiline_hl.highlight_dialog == nil, "Multi-line translate clears active highlight_dialog reference")
+    local closed_hl_dialog = false
+    for _, w in ipairs(closed_popups) do
+        if w == hl_dialog then closed_hl_dialog = true end
+    end
+    T.check(closed_hl_dialog, "Multi-line translate closes open highlight_dialog via UIManager:close")
     local mp = captured_popups[1]
     T.check(type(mp.boxes) == "table" and #mp.boxes == 3, "Multi-line translate extracts all 3 sboxes from selected_text_backup")
     T.check(mp.anchor_top == true, "Multi-line translate anchors top when lowest box is in lower half")
@@ -859,6 +868,26 @@ do
     details_btn.callback()
     T.check(#orig_translator_calls == 1 and orig_translator_calls[1].ui_highlight == true,
         "Multi-line translate Details passes original boolean ui_highlight=true to native Translator")
+
+    -- Table ui_highlight path also closes highlight_dialog
+    local table_dialog = { tag = "selection_menu_table" }
+    local table_hl = { highlight_dialog = table_dialog }
+    closed_popups = {}
+    captured_popups = {}
+    ml_plugin:showFloatingTranslationCard({
+        source_text = "Hello world",
+        translated_text = "Ciao mondo",
+        engine_label = "Google Translate",
+        source_lang = "en",
+        target_lang = "it",
+        ui_highlight = table_hl,
+    })
+    local closed_table_dialog = false
+    for _, w in ipairs(closed_popups) do
+        if w == table_dialog then closed_table_dialog = true end
+    end
+    T.check(table_hl.highlight_dialog == nil and closed_table_dialog,
+        "showFloatingTranslationCard closes highlight_dialog on table ui_highlight")
 
     -- Restore stubs and re-attach base plugin as owner
     package.loaded["ui/network/manager"].willRerunWhenOnline = orig_net
