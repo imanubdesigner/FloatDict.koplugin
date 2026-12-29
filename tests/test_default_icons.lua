@@ -160,7 +160,7 @@ T.check(plugin:getActionIconSpec("ext:srs_got_it").icon_file:find("Got It (Duoto
     "ext:srs_got_it resolves Bold Duotone Got It (Duotone).svg")
 plugin:setIconSet(C.ICON_SET_LINE)
 
--- Verify bundled icon count in floatingdictionary-images/ (52 SVGs + logo.svg)
+-- Verify bundled icon count in floatingdictionary-images/ (58 SVGs + logo.svg)
 local count = 0
 local p = io.popen('ls -1 "' .. T.plugin .. '/floatingdictionary-images"/*.svg')
 if p then
@@ -171,7 +171,7 @@ if p then
     end
     p:close()
 end
-T.check(count == 52, "floatingdictionary-images has 52 bundled button icon SVGs (got " .. count .. ")")
+T.check(count == 58, "floatingdictionary-images has 58 bundled button icon SVGs (got " .. count .. ")")
 
 -- 3b. Unknown external buttons fall back naturally to initial letters, and
 -- "Use icon" stays tappable (opens the icon picker directly)

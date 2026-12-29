@@ -21,7 +21,7 @@ local C = requireLocal("modules/constants")
 local U = requireLocal("modules/utils")
 local FloatingDictAnim = requireLocal("modules/animation")
 local Styles = requireLocal("modules/styles")
-local FloatingDictionaryPopup = requireLocal("modules/popup_widget")
+local CardRenderer = requireLocal("modules/card_renderer")
 local Dictionaries = requireLocal("modules/dictionaries")
 local XRayBridge = requireLocal("modules/xray_bridge")
 local Screen = Device.screen
@@ -128,21 +128,7 @@ local function buildPreviewResults(results, translation_first, rank_map, xray_po
 end
 
 local function getPinnedCloseIconInfo(self)
-	if type(self.getActionPinnedIconSpec) == "function" then
-		local spec, is_custom = self:getActionPinnedIconSpec(C.ACTION_CLOSE_POPUP)
-		return spec, is_custom and true or false
-	end
-	local custom_icon = type(self.getActionCustomIcon) == "function"
-		and self:getActionCustomIcon(C.ACTION_CLOSE_POPUP)
-		or nil
-	if custom_icon then
-		return { icon_file = custom_icon }, true
-	end
-	local icon_spec = self:getActionIconSpec(C.ACTION_CLOSE_POPUP)
-	if icon_spec and (icon_spec.icon_file or icon_spec.icon) then
-		return icon_spec, false
-	end
-	return nil, false
+	return CardRenderer.getPinnedCloseIconInfo(self)
 end
 
 local M = {
@@ -312,30 +298,13 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	result = result or {}
 
 	-- Match the popup's typeface to whatever font the currently open book
-	-- is using, instead of a fixed UI font (same approach as xray_ui.lua) —
+	-- is using, instead of a fixed UI font (same approach as xray_ui.lua) --
 	-- unless the user picked an explicit override in the Font tab, which
 	-- always wins.
 	local doc_font_family = self:getFontFamilyOverride() or Styles.getDocFontFamily(self)
 	local popup_font_size = self:getPopupFontSize()
-	-- The chosen popup font size also scales the footer buttons (icon size,
-	-- row height, and text-fallback font) by the same ratio as the text, so
-	-- the whole preview grows/shrinks together instead of the buttons
-	-- staying a fixed size.
-	local button_scale = popup_font_size / C.UI_FONT_SIZE
-	-- Damp icon and row-height scaling relative to definition text size so
-	-- icons neither shrink too small at 12-16pt nor bloat at 28-44pt, staying
-	-- optically balanced and homogeneous across all four popup styles.
-	local icon_scale = math.max(0.92, math.min(1.15, 1 + (button_scale - 1) * 0.4))
-	local row_scale = math.max(0.9, math.min(1.2, 1 + (button_scale - 1) * 0.5))
-	local button_face = Styles.getDocFontFace(self, math.max(16, math.min(24, math.floor(popup_font_size * 0.9 + 0.5))))
-	local button_icon_size = math.floor(Screen:scaleBySize(26 * icon_scale) + 0.5)
-	local button_row_height = math.floor(Screen:scaleBySize(46 * row_scale) + 0.5)
-
-
 	local style_id = self:getPopupStyle()
 	local minimal = self:isMinimalModeEnabled()
-	local is_kobo_family = (style_id == C.POPUP_STYLE_KOBO or style_id == C.POPUP_STYLE_KOBO_COMPACT)
-	local is_kobo_compact = (style_id == C.POPUP_STYLE_KOBO_COMPACT)
 
 	local shown_word = U.truncateHeaderText(result.word or word or _("Dictionary"))
 	local dict_name = result.dict or _("Dictionary")
@@ -364,32 +333,14 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		end
 	end
 
-	-- Kobo's reference popup puts the "word · n/m" counter on the headword's
-	-- own line (never appended to the dictionary name), and shows the
-	-- dictionary name alone, on its own line, with no counter and no bullet.
-	-- Classic keeps its previous behavior (counter appended to dict_name)
-	-- unchanged.
-	local word_counter_suffix = ""
-	if not minimal and not result.no_result and result_count and result_count > 1 then
-		if is_kobo_family or style_id == C.POPUP_STYLE_KINDLE then
-			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
-		else
-			dict_name = string.format("%s · %d/%d", dict_name, result_index or 1, result_count)
-		end
-	end
+	local has_multi_results = (not result.no_result and result_count and result_count > 1) and true or false
+	local counter_text = (not minimal and has_multi_results)
+		and string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
+		or nil
 
-	-- The word/dictionary-name/separator HTML fragments are always the same
-	-- three pieces regardless of style -- only their *order* differs: Kobo's
-	-- reference layout keeps the headword up top but shows the dictionary
-	-- name at the very end, after the definition, instead of right below
-	-- the word. This is the only style-dependent branch in this function;
-	-- shown_word/dict_name/definition_html/css above are computed exactly
-	-- once, identically, for every style.
 	-- Kindle only: pull the entry's own leading pronunciation (if any) out
 	-- of the body so it can be shown next to the headword instead of
-	-- repeated inside the definition (see the module-level comment above
-	-- normalizeFloatingDictionaryHtml for why this helper lives here,
-	-- nested, instead of as a top-level local).
+	-- repeated inside the definition.
 	local pron_text
 	if style_id == C.POPUP_STYLE_KINDLE then
 		local function stripTags(fragment)
@@ -404,11 +355,6 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 
 		local function extractLeadingPronunciation(html)
 			html = tostring(html or "")
-			-- Only scans the opening stretch of the entry: the
-			-- pronunciation always sits immediately after the headword,
-			-- never deep inside the definition, so this can never
-			-- accidentally pull a later, unrelated "pron"-classed fragment
-			-- (e.g. inside a usage example) out of the body.
 			local head = U.truncateUtf8(html, 400)
 			local pos = 1
 			while true do
@@ -421,7 +367,7 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 					if not close_s then
 						return nil, html
 					end
-					local close_e = close_s + 6 -- #"</span>" - 1
+					local close_e = close_s + 6
 					local text = stripTags(head:sub(tag_e + 1, close_s - 1))
 					if text == "" then
 						return nil, html
@@ -436,98 +382,20 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		pron_text, definition_html = extractLeadingPronunciation(definition_html)
 	end
 
-	local word_pron_html = ""
-	if pron_text then
-		word_pron_html = '<span class="floatingdictionary-word-pron">' .. U.htmlEscape(pron_text) .. "</span>"
-	end
-
-	local has_multi_results = (not result.no_result and result_count and result_count > 1) and true or false
-	local word_html
-	if (is_kobo_family or style_id == C.POPUP_STYLE_KINDLE) and word_counter_suffix ~= "" then
-		local counter_html = U.htmlEscape(word_counter_suffix)
-		if has_multi_results then
-			counter_html = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. counter_html .. "</a>"
-		end
-		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html
-			.. '<span class="floatingdictionary-word-counter">' .. counter_html .. "</span></div>"
-	else
-		word_html = '<div class="floatingdictionary-word">' .. U.htmlEscape(shown_word) .. word_pron_html .. "</div>"
-	end
-	local meta_inner = U.htmlEscape(dict_name)
-	if has_multi_results then
-		meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
-	end
-	local meta_html = minimal and "" or ('<div class="floatingdictionary-meta">' .. meta_inner .. "</div>")
-	local separator_html = '<div class="floatingdictionary-separator"></div>'
-	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
-	-- definition markup in a class the header CSS above can target, so the
-	-- "whole body italic, source citation at the very end" look applies no
-	-- matter what raw HTML a given dictionary's entry happens to contain.
-	local body_html = definition_html
-	if style_id == C.POPUP_STYLE_KINDLE then
-		body_html = '<div class="floatingdictionary-body">' .. definition_html .. "</div>"
-	end
-
-	local html_body
-	local header_word
-	local header_counter
-	local header_pron
-	local header_font_face
-	local header_font_is_bold
-	local header_meta_face
-	if is_kobo_compact then
-		-- Headword and hairline separator are rendered as a native widget row
-		-- alongside the compact action buttons in FloatingDictionaryPopup.
-		html_body = table.concat({
-			definition_html,
-			meta_html,
-		}, "\n")
-		header_word = shown_word
-		header_counter = word_counter_suffix ~= "" and word_counter_suffix or nil
-		header_pron = pron_text
-		local header_word_size = math.floor(popup_font_size * 1.35 + 0.5)
-		local header_meta_size = math.max(10, math.floor(popup_font_size * 0.8 + 0.5))
-		header_font_face, header_font_is_bold = Styles.getDocFontFace(self, header_word_size, true, true)
-		header_meta_face = Styles.getDocFontFace(self, header_meta_size)
-	elseif style_id == C.POPUP_STYLE_KOBO then
-		html_body = table.concat({
-			word_html,
-			separator_html,
-			definition_html,
-			meta_html,
-		}, "\n")
-	elseif style_id == C.POPUP_STYLE_KINDLE then
-		html_body = table.concat({
-			word_html,
-			separator_html,
-			body_html,
-			meta_html,
-		}, "\n")
-	else
-		html_body = table.concat({
-			word_html,
-			meta_html,
-			separator_html,
-			definition_html,
-		}, "\n")
-	end
-
-	return {
-		html_body = html_body,
-		css = css,
-		html_resource_directory = result.dictionary_resource_directory,
-		button_face = button_face,
-		button_icon_size = button_icon_size,
-		button_row_height = button_row_height,
+	return CardRenderer.buildStyledPayload(self, {
+		doc_font_family = doc_font_family,
+		popup_font_size = popup_font_size,
 		style_id = style_id,
 		minimal = minimal,
-		header_word = header_word,
-		header_counter = header_counter,
-		header_pron = header_pron,
-		header_font_face = header_font_face,
-		header_font_is_bold = header_font_is_bold,
-		header_meta_face = header_meta_face,
-	}
+		header_text = shown_word,
+		counter_text = counter_text,
+		pron_text = pron_text,
+		meta_text = dict_name,
+		body_html = definition_html,
+		css = css,
+		html_resource_directory = result.dictionary_resource_directory,
+		interactive_meta = has_multi_results,
+	})
 end
 
 -- Resolves the word that Word Review should actually remember for this
@@ -1088,6 +956,10 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			-- down here. Only the prev/next arrows stay on the footer.
 			if kindle_tabs_shown and (not action.kind or action.kind == "external_button") then
 				-- skip
+			elseif action.kind == "context_button" then
+				-- Translate/Wikipedia-only actions (Full, Copy, Details) are
+				-- configured in Dictionary bar buttons but never drawn on
+				-- Dictionary cards.
 			elseif action.kind == "nav_prev" then
 				local spec = self:getActionIconSpec(action.id)
 				spec.disabled = preview_count <= 1
@@ -1208,42 +1080,19 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 
 		closeCurrentPopup()
 
-		popup = FloatingDictionaryPopup:new({
-			html_body = preview_payload.html_body,
-			css = preview_payload.css,
-			html_resource_directory = preview_payload.html_resource_directory,
-			button_face = preview_payload.button_face,
-			button_icon_size = preview_payload.button_icon_size,
-			button_row_height = preview_payload.button_row_height,
-			style_id = preview_payload.style_id,
-			minimal = preview_payload.minimal,
-			header_word = preview_payload.header_word,
-			header_counter = preview_payload.header_counter,
-			header_pron = preview_payload.header_pron,
-			header_font_face = preview_payload.header_font_face,
-			header_font_is_bold = preview_payload.header_font_is_bold,
-			header_meta_face = preview_payload.header_meta_face,
-			card_height_ratio = self:getCardHeightRatio(),
-			fixed_height = self:isCardHeightFixed(),
-			close_icon_file = self:getActionCustomIcon(C.ACTION_CLOSE),
+		popup = CardRenderer.createPopup(self, preview_payload, {
 			pin_close_right = pin_close_right,
-			border_thickness = self:getPopupBorderThickness(),
-			border_color = self:getPopupBorderColor(),
-			doc_font_size = self:getInterfaceFontSize(),
 			dialog = dict_self and dict_self.dialog,
 			result_count = preview_count,
 			initial_scroll_to_bottom = scroll_to_bottom and true or false,
 			anchor_top = anchor_top,
 			boxes = boxes,
-			popup_position_mode = self:getPopupPositionMode(),
 			breadcrumb_labels = breadcrumb_labels,
 			breadcrumb_callback = function(crumb_index)
 				return self:onBreadcrumbSelect(crumb_index)
 			end,
 			kindle_tabs = kindle_tabs,
 			kindle_pinned_close = kindle_pinned_close,
-			kindle_top_bar_height = kindle_style and self:getKindleTopBarHeight() or nil,
-			kindle_bottom_bar_height = kindle_style and self:getKindleBottomBarHeight() or nil,
 			lookup_word_callback = function(text)
 				return self:lookupSelectedWord(dict_self, text)
 			end,
@@ -1482,35 +1331,14 @@ function FloatingDictionary:showReviewPopup(word, results)
 		local close_spec, is_custom_close = getPinnedCloseIconInfo(self)
 		local review_close_icon_file = (is_custom_close and close_spec and close_spec.icon_file)
 			or self:getActionCustomIcon(C.ACTION_CLOSE)
-		review_popup = FloatingDictionaryPopup:new({
-			html_body = preview_payload.html_body,
-			css = preview_payload.css,
-			html_resource_directory = preview_payload.html_resource_directory,
-			button_face = preview_payload.button_face,
-			button_icon_size = preview_payload.button_icon_size,
-			button_row_height = preview_payload.button_row_height,
-			style_id = preview_payload.style_id,
-			minimal = preview_payload.minimal,
-			header_word = preview_payload.header_word,
-			header_counter = preview_payload.header_counter,
-			header_pron = preview_payload.header_pron,
-			header_font_face = preview_payload.header_font_face,
-			header_font_is_bold = preview_payload.header_font_is_bold,
-			header_meta_face = preview_payload.header_meta_face,
-			card_height_ratio = self:getCardHeightRatio(),
-			fixed_height = self:isCardHeightFixed(),
+		review_popup = CardRenderer.createPopup(self, preview_payload, {
 			close_icon_file = review_close_icon_file,
-			pin_close_right = type(self.isPinCloseRightEnabled) ~= "function" or self:isPinCloseRightEnabled(),
-			border_thickness = self:getPopupBorderThickness(),
-			border_color = self:getPopupBorderColor(),
-			doc_font_size = self:getInterfaceFontSize(),
 			dialog = nil,
 			result_count = preview_count,
 			initial_scroll_to_bottom = scroll_to_bottom and true or false,
 			anchor_top = false,
 			popup_position_mode = review_pos_mode,
 			center_on_screen = not is_kindle_review,
-			kindle_bottom_bar_height = is_kindle_review and self:getKindleBottomBarHeight() or nil,
 			custom_title = _("Word to review"),
 			actions = action_specs,
 			lookup_word_callback = function(text)

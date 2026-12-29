@@ -310,6 +310,13 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	if action_id == C.ACTION_WIKIPEDIA then
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
+			if type(self.isFloatingWikipediaEnabled) == "function" and self:isFloatingWikipediaEnabled() then
+				local top_frame = self.cascade_history and self.cascade_history[#self.cascade_history]
+				self._pending_bridge_ctx = {
+					boxes = top_frame and top_frame.boxes or nil,
+					cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+				}
+			end
 			self:closeAllCards(false, true)
 			self:lookupWikipedia(dict_self, word, dict_close_callback)
 		end)
@@ -317,6 +324,13 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	elseif action_id == C.ACTION_TRANSLATE then
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
+			if type(self.isFloatingTranslateEnabled) == "function" and self:isFloatingTranslateEnabled() then
+				local top_frame = self.cascade_history and self.cascade_history[#self.cascade_history]
+				self._pending_bridge_ctx = {
+					boxes = top_frame and top_frame.boxes or nil,
+					cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+				}
+			end
 			self:closeAllCards(false, true)
 			-- Keep the selection/highlight state around: translating
 			-- doesn't consume the selection, and the translation viewer is
@@ -854,6 +868,18 @@ end
 -- instance (never on the class) so FloatDict's compact top-aligned Edit note
 -- dialog opens above the virtual keyboard. Always restores the original
 -- editNote on first invocation or if addNote() raises an error.
+function FloatingDictionary:seedSelectionSnapshot(ui_highlight)
+	local hl = ui_highlight or (self.ui and self.ui.highlight)
+	if not self.selection_snapshot and hl and hl.selected_text_backup then
+		self.selection_snapshot = {
+			highlight = hl,
+			selected_text = U.copyTable(hl.selected_text_backup),
+			hold_pos = U.copyTable(hl.hold_pos),
+			is_word_selection = false,
+		}
+	end
+end
+
 function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 	local highlight = self:restoreSelection(dict_self)
 
@@ -1588,6 +1614,14 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		local restore_context
 		if action_id == C.ACTION_LOOKUP_HISTORY and type(self.captureCascadeContext) == "function" then
 			restore_context = self:captureCascadeContext()
+		end
+		if (action_id == C.ACTION_WIKIPEDIA and type(self.isFloatingWikipediaEnabled) == "function" and self:isFloatingWikipediaEnabled())
+			or (action_id == C.ACTION_TRANSLATE and type(self.isFloatingTranslateEnabled) == "function" and self:isFloatingTranslateEnabled()) then
+			local top_frame = self.cascade_history and self.cascade_history[#self.cascade_history]
+			self._pending_bridge_ctx = {
+				boxes = top_frame and top_frame.boxes or nil,
+				cascade_ctx = type(self.captureCascadeContext) == "function" and self:captureCascadeContext() or nil,
+			}
 		end
 		self:closeAllCards(false, action_id == C.SMALL_MENU_ACTION_ADD_NOTE or action_id == C.ACTION_HIGHLIGHT)
 

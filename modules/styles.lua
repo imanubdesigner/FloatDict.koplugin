@@ -499,8 +499,14 @@ local function resolveCssFont(font_family)
 	return "", font_family or C.UI_FONT_FACE
 end
 
-local function getBaseCss(font_family, style_id)
+local function getBaseCss(font_family, style_id, is_rtl)
 	local face_css, face = resolveCssFont(font_family)
+	local rtl_css = is_rtl and [[
+.floatingdictionary-body, .floatingdictionary-body p {
+    direction: rtl;
+    text-align: right;
+}
+]] or ""
 	return face_css .. [[
 @page {
     margin: 0;
@@ -525,7 +531,7 @@ a.floatingdictionary-dict-picker {
     color: inherit;
     text-decoration: none;
 }
-]] .. getPopupStyleHeaderCss(style_id)
+]] .. getPopupStyleHeaderCss(style_id) .. rtl_css
 end
 
 local FALLBACK_CSS = getBaseCss(nil, C.POPUP_STYLE_DEFAULT)

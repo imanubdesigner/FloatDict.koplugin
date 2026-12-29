@@ -57,6 +57,8 @@ Updater.setLegacyIconAliases(ButtonSettings.LEGACY_BUNDLE_ICON_ALIASES)
 requireLocal("modules/actions").attach(FloatingDictionary)
 requireLocal("modules/reader_patches").attach(FloatingDictionary)
 requireLocal("modules/preview").attach(FloatingDictionary)
+requireLocal("modules/floating_translate").attach(FloatingDictionary)
+requireLocal("modules/floating_wikipedia").attach(FloatingDictionary)
 
 -- Plugin lifecycle -----------------------------------------------------------
 
@@ -110,6 +112,8 @@ function FloatingDictionary:init()
 		self:patchFastDict()
 		self:patchHighlightMenu()
 		self:patchHoldRelease()
+		self:patchTranslator()
+		self:patchWikipedia()
 	end
 end
 
@@ -194,6 +198,13 @@ function FloatingDictionary:onSuspend()
 	-- and could pile up alongside/underneath a new one shown on the next wake.
 	if self.close_review_popup then
 		pcall(self.close_review_popup)
+	end
+	self._pending_bridge_ctx = nil
+	if self.closeTranslatePopup then
+		pcall(self.closeTranslatePopup, self)
+	end
+	if self.closeWikipediaPopup then
+		pcall(self.closeWikipediaPopup, self)
 	end
 end
 
@@ -519,6 +530,18 @@ function FloatingDictionary:_buildMainMenuEntry()
 				end,
 			},
 			{
+				text_func = function() return _("Translate") end,
+				sub_item_table_func = function()
+					return self:genTranslateMenu()
+				end,
+			},
+			{
+				text_func = function() return _("Wikipedia") end,
+				sub_item_table_func = function()
+					return self:genWikipediaMenu()
+				end,
+			},
+			{
 				text_func = function() return _("Word Review") end,
 				sub_item_table_func = function()
 					return WordReview:genMenu(self)
@@ -614,6 +637,10 @@ end
 function FloatingDictionary:destroy()
 	self:closeActionMenu()
 	self:closeAllCards(false)
+	self:closeTranslatePopup()
+	self:closeWikipediaPopup()
+	self:unpatchTranslator()
+	self:unpatchWikipedia()
 	if self.pending_word_review_task then
 		pcall(function()
 			UIManager:unschedule(self.pending_word_review_task)

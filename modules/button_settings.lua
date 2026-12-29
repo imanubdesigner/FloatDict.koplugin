@@ -151,6 +151,9 @@ function FloatingDictionary:isActionVisible(action_id)
 	end
 	local saved = self:getVisibleActionsSetting()
 	if saved[action_id] == nil then
+		if action_id == C.ACTION_WIKI_FULL then
+			return G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON) ~= false
+		end
 		local action = C.ACTION_BY_ID[action_id]
 		if action and action.default_hidden then
 			return false
@@ -169,8 +172,17 @@ function FloatingDictionary:setActionVisible(action_id, visible)
 		return self:setExternalButtonVisible(action_id:sub(5), visible)
 	end
 	local saved = self:getVisibleActionsSetting()
-	saved[action_id] = visible and true or false
+	local flag = visible and true or false
+	saved[action_id] = flag
 	G_reader_settings:saveSetting(C.SETTING_VISIBLE_ACTIONS, saved)
+	if action_id == C.ACTION_WIKI_FULL then
+		G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON, flag)
+		local wiki_vis = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS)
+		if type(wiki_vis) == "table" then
+			wiki_vis[C.ACTION_WIKI_FULL] = flag
+			G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS, wiki_vis)
+		end
+	end
 end
 
 -- Button Text for the small menu ONLY. Deliberately its own setting, separate
@@ -514,6 +526,13 @@ local function formatActionDisplayName(action)
 			return T(_("%1 (Plugin)"), label)
 		end
 		return T("%1 (%2)", label, action.source_plugin)
+	end
+	if action.kind == "context_button" then
+		local ctx_label = action.card_context == "wikipedia" and _("Wikipedia")
+			or (action.card_context == "translate" and _("Translate"))
+		if ctx_label then
+			return T("%1 (%2)", label, ctx_label)
+		end
 	end
 	return label
 end
@@ -2831,6 +2850,310 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	rebuild()
 end
 
+-- Context-aware bar button helpers (Option A: Translate & Wikipedia inherit
+-- Dictionary's order/visibility by default with optional per-context override).
+local function getContextSpec(context_id)
+	if context_id == "translate" then
+		return {
+			inherit_key = C.SETTING_TRANSLATE_INHERIT_BUTTONS,
+			order_key = C.SETTING_TRANSLATE_BUTTONS_ORDER,
+			visible_key = C.SETTING_TRANSLATE_VISIBLE_BUTTONS,
+			allowed_ids = C.TRANSLATE_ALLOWED_ACTIONS,
+		}
+	elseif context_id == "wikipedia" then
+		return {
+			inherit_key = C.SETTING_WIKIPEDIA_INHERIT_BUTTONS,
+			order_key = C.SETTING_WIKIPEDIA_BUTTONS_ORDER,
+			visible_key = C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS,
+			allowed_ids = C.WIKIPEDIA_ALLOWED_ACTIONS,
+		}
+	end
+	return nil
+end
+
+local function isExternalActionId(action_id)
+	return type(action_id) == "string" and action_id:sub(1, 4) == "ext:"
+end
+
+local function isExternalAction(action)
+	return action ~= nil and (action.kind == "external_button" or isExternalActionId(action.id))
+end
+
+local function isContextAllowed(spec, action_id)
+	if not spec then
+		return false
+	end
+	return spec.allowed_ids[action_id] == true or isExternalActionId(action_id)
+end
+
+function FloatingDictionary:isContextInheritEnabled(context_id)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		return false
+	end
+	return G_reader_settings:readSetting(spec.inherit_key) ~= false
+end
+
+function FloatingDictionary:isContextActionVisible(context_id, action_id)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		return self:isActionVisible(action_id)
+	end
+	if not isContextAllowed(spec, action_id) then
+		return false
+	end
+	if self:isContextInheritEnabled(context_id) then
+		if action_id == C.ACTION_WIKI_FULL then
+			local saved = self:getVisibleActionsSetting()
+			if saved[action_id] ~= nil then
+				return saved[action_id] and true or false
+			end
+			return G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON) ~= false
+		end
+		if action_id == C.ACTION_SEARCH_DICT then
+			return true
+		end
+		return self:isActionVisible(action_id)
+	end
+	local saved = G_reader_settings:readSetting(spec.visible_key)
+	if type(saved) == "table" and saved[action_id] ~= nil then
+		return saved[action_id] and true or false
+	end
+	if action_id == C.ACTION_WIKI_FULL then
+		return G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON) ~= false
+	end
+	if action_id == C.ACTION_SEARCH_DICT then
+		return true
+	end
+	return self:isActionVisible(action_id)
+end
+
+function FloatingDictionary:getContextOrderedActions(context_id)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		local out = {}
+		for _i, action in ipairs(self:getOrderedActions()) do
+			if action.kind ~= "context_button" then
+				table.insert(out, action)
+			end
+		end
+		return out
+	end
+	local inherited_order = {}
+	for _i, action in ipairs(self:getOrderedActions()) do
+		if isContextAllowed(spec, action.id) then
+			table.insert(inherited_order, action.id)
+		end
+	end
+	local order
+	if self:isContextInheritEnabled(context_id) then
+		order = inherited_order
+	else
+		local saved = G_reader_settings:readSetting(spec.order_key)
+		if type(saved) ~= "table" then
+			saved = {}
+		end
+		local seen = {}
+		order = {}
+		for _i, id in ipairs(saved) do
+			if isContextAllowed(spec, id) and not seen[id] then
+				seen[id] = true
+				table.insert(order, id)
+			end
+		end
+		for _i, id in ipairs(inherited_order) do
+			if not seen[id] then
+				seen[id] = true
+				table.insert(order, id)
+			end
+		end
+	end
+	local out = {}
+	for _i, id in ipairs(order) do
+		local action = self:getActionById(id)
+		if action then
+			table.insert(out, action)
+		end
+	end
+	return out
+end
+
+function FloatingDictionary:getContextVisibleActions(context_id)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		local out = {}
+		for _i, action in ipairs(self:getVisibleActions()) do
+			if action.kind ~= "context_button" then
+				table.insert(out, action)
+			end
+		end
+		return out
+	end
+	local ext_enabled = self:isShowExternalButtonsEnabled()
+	local out = {}
+	for _i, action in ipairs(self:getContextOrderedActions(context_id)) do
+		local allowed_ext = (not isExternalAction(action)) or ext_enabled
+		if allowed_ext and self:isContextActionVisible(context_id, action.id) then
+			table.insert(out, action)
+		end
+	end
+	return out
+end
+
+function FloatingDictionary:setContextInheritEnabled(context_id, enabled)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		return
+	end
+	local flag = enabled and true or false
+	local was_inheriting = self:isContextInheritEnabled(context_id)
+	if not flag and was_inheriting then
+		-- Snapshot current effective order + visibility so switching to override
+		-- never reshuffles or drops buttons unexpectedly.
+		local snap_order = {}
+		local snap_vis = {}
+		for _i, action in ipairs(self:getContextOrderedActions(context_id)) do
+			table.insert(snap_order, action.id)
+			snap_vis[action.id] = self:isContextActionVisible(context_id, action.id)
+		end
+		G_reader_settings:saveSetting(spec.order_key, snap_order)
+		G_reader_settings:saveSetting(spec.visible_key, snap_vis)
+	end
+	G_reader_settings:saveSetting(spec.inherit_key, flag)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
+function FloatingDictionary:setContextActionVisible(context_id, action_id, visible)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		return self:setActionVisible(action_id, visible)
+	end
+	local flag = visible and true or false
+	local action = self:getActionById(action_id)
+	if self:isContextInheritEnabled(context_id) then
+		if action and action.kind == "context_button" then
+			self:setActionVisible(action_id, flag)
+			if G_reader_settings.flush then
+				G_reader_settings:flush()
+			end
+		end
+		return
+	end
+	local saved = G_reader_settings:readSetting(spec.visible_key)
+	if type(saved) ~= "table" then
+		saved = {}
+	end
+	saved[action_id] = flag
+	G_reader_settings:saveSetting(spec.visible_key, saved)
+	if context_id == "wikipedia" and action_id == C.ACTION_WIKI_FULL then
+		G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON, flag)
+		local global_vis = self:getVisibleActionsSetting()
+		global_vis[C.ACTION_WIKI_FULL] = flag
+		G_reader_settings:saveSetting(C.SETTING_VISIBLE_ACTIONS, global_vis)
+	end
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
+local function isActionShownInContextBar(self, context_id, action)
+	if not action then
+		return false
+	end
+	if getContextSpec(context_id) then
+		if isExternalAction(action) and not self:isShowExternalButtonsEnabled() then
+			return false
+		end
+		return self:isContextActionVisible(context_id, action.id)
+	end
+	return isActionShownInBar(self, action)
+end
+
+local function getReorderableContextVisibleActions(self, context_id)
+	if not getContextSpec(context_id) then
+		local out = {}
+		for _i, action in ipairs(self:getContextVisibleActions("dictionary")) do
+			if not isPinnedCloseAction(self, action) then
+				table.insert(out, action)
+			end
+		end
+		return out
+	end
+	local out = {}
+	for _i, action in ipairs(self:getContextVisibleActions(context_id)) do
+		if not isPinnedCloseAction(self, action) then
+			table.insert(out, action)
+		end
+	end
+	return out
+end
+
+local function moveContextVisibleActionTo(self, context_id, action_id, target_idx)
+	local spec = getContextSpec(context_id)
+	if not spec then
+		return moveVisibleActionTo(self, action_id, target_idx)
+	end
+	if self:isContextInheritEnabled(context_id) then
+		return
+	end
+	local order = {}
+	for _i, action in ipairs(self:getContextOrderedActions(context_id)) do
+		table.insert(order, action.id)
+	end
+	local visible_positions = {}
+	local cur_idx
+	for pos, id in ipairs(order) do
+		local action = self:getActionById(id)
+		if action and self:isContextActionVisible(context_id, id) and not isPinnedCloseAction(self, action) then
+			table.insert(visible_positions, pos)
+			if id == action_id then
+				cur_idx = #visible_positions
+			end
+		end
+	end
+	if not cur_idx or not target_idx or target_idx < 1 or target_idx > #visible_positions or target_idx == cur_idx then
+		return
+	end
+	local moved_id = order[visible_positions[cur_idx]]
+	if target_idx < cur_idx then
+		for i = cur_idx, target_idx + 1, -1 do
+			order[visible_positions[i]] = order[visible_positions[i - 1]]
+		end
+	else
+		for i = cur_idx, target_idx - 1 do
+			order[visible_positions[i]] = order[visible_positions[i + 1]]
+		end
+	end
+	order[visible_positions[target_idx]] = moved_id
+	G_reader_settings:saveSetting(spec.order_key, order)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
+local function moveContextVisibleAction(self, context_id, action_id, direction)
+	if not getContextSpec(context_id) then
+		return moveVisibleAction(self, action_id, direction)
+	end
+	if self:isContextInheritEnabled(context_id) then
+		return
+	end
+	local visible = getReorderableContextVisibleActions(self, context_id)
+	local cur_idx
+	for i, a in ipairs(visible) do
+		if a.id == action_id then
+			cur_idx = i
+			break
+		end
+	end
+	if not cur_idx then
+		return
+	end
+	moveContextVisibleActionTo(self, context_id, action_id, cur_idx + direction)
+end
+
 -- Compact per-button inspector opened when tapping a button row or preview
 -- slot inside ButtonBarEditor. Reuses showActionCustomIconPicker,
 -- showActionCustomLabelDialog, and SpinWidget for Move to position...
@@ -2866,9 +3189,16 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 		self:showActionCustomIconPicker(action_id, refresh_shim, noop_menu)
 	end
 
-	local in_bar = isActionShownInBar(self, action)
+	local bar_ctx = (editor and editor.bar_context) or "dictionary"
+	local ctx_spec = getContextSpec(bar_ctx)
+	local is_inherited_locked = ctx_spec ~= nil
+		and self:isContextInheritEnabled(bar_ctx)
+		and action.kind ~= "context_button"
+
+	local is_vis = self:isContextActionVisible(bar_ctx, action_id)
+	local in_bar = isActionShownInContextBar(self, bar_ctx, action)
 	local pinned_close = isPinnedCloseAction(self, action)
-	local visible = getReorderableVisibleActions(self)
+	local visible = getReorderableContextVisibleActions(self, bar_ctx)
 	local cur_pos
 	for i, a in ipairs(visible) do
 		if a.id == action_id then
@@ -2888,40 +3218,41 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 		and T(_("Text label (fallback): %1"), label_val)
 		or T(_("Text label: %1"), label_val)
 
-	local buttons = {
-		{
+	local buttons = {}
+	if not is_inherited_locked then
+		table.insert(buttons, {
 			{
-				text = (self:isActionVisible(action_id) and "✓ " or "") .. _("Shown"),
+				text = (is_vis and "✓ " or "") .. _("Shown"),
 				align = "left",
 				callback = function()
 					closeDlg()
-					self:setActionVisible(action_id, not self:isActionVisible(action_id))
+					self:setContextActionVisible(bar_ctx, action_id, not is_vis)
 					if editor and not editor._closed then
 						editor:rebuild()
 					end
 				end,
 			},
-		},
+		})
+	end
+	table.insert(buttons, {
 		{
-			{
-				text = (has_icon and "✓ " or "") .. _("Use icon"),
-				align = "left",
-				callback = function()
-					closeDlg()
-					if toggleActionUseIcon(self, action_id, openIconPicker) and editor and not editor._closed then
-						editor:rebuild()
-					end
-				end,
-			},
+			text = (has_icon and "✓ " or "") .. _("Use icon"),
+			align = "left",
+			callback = function()
+				closeDlg()
+				if toggleActionUseIcon(self, action_id, openIconPicker) and editor and not editor._closed then
+					editor:rebuild()
+				end
+			end,
 		},
+	})
+	table.insert(buttons, {
 		{
-			{
-				text = icon_text,
-				align = "left",
-				callback = openIconPicker,
-			},
+			text = icon_text,
+			align = "left",
+			callback = openIconPicker,
 		},
-	}
+	})
 
 	if has_icon and self:getActionCustomIcon(action_id) ~= nil then
 		table.insert(buttons, {
@@ -2951,7 +3282,8 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 		},
 	})
 
-	if in_bar and not pinned_close and cur_pos and #visible > 2 then
+	if in_bar and not is_inherited_locked and not (ctx_spec and self:isContextInheritEnabled(bar_ctx))
+		and not pinned_close and cur_pos and #visible > 2 then
 		table.insert(buttons, {
 			{
 				text = _("Move to position..."),
@@ -2971,7 +3303,7 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 						value_hold_step = 2,
 						ok_text = _("Set"),
 						callback = function(spin)
-							moveVisibleActionTo(self, action_id, spin.value)
+							moveContextVisibleActionTo(self, bar_ctx, action_id, spin.value)
 							if editor and not editor._closed then
 								editor:followAction(action_id)
 								editor:rebuild()
@@ -3006,8 +3338,15 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 	self._ext_actions = nil
 	local ButtonBarEditor = requireLocal("modules/button_bar_editor")
 
-	local editor = ButtonBarEditor:new({
+	local editor
+	local function activeCtx()
+		return (editor and editor.bar_context) or "dictionary"
+	end
+	editor = ButtonBarEditor:new({
 		show_font_tab = opts.show_font_tab == true,
+		enable_context_tabs = true,
+		is_context_inherit = function(ctx) return self:isContextInheritEnabled(ctx) end,
+		set_context_inherit = function(ctx, enabled) self:setContextInheritEnabled(ctx, enabled) end,
 		get_button_display = function() return self:getButtonDisplay() end,
 		set_button_display = function(mode) self:setButtonDisplay(mode) end,
 		get_icon_set = function() return self:getIconSet() end,
@@ -3020,12 +3359,12 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 				end
 			end)
 		end,
-		get_ordered_actions = function() return self:getOrderedActions() end,
-		get_visible_actions = function() return self:getVisibleActions() end,
+		get_ordered_actions = function() return self:getContextOrderedActions(activeCtx()) end,
+		get_visible_actions = function() return self:getContextVisibleActions(activeCtx()) end,
 		get_action_by_id = function(id) return self:getActionById(id) end,
-		is_action_visible = function(id) return self:isActionVisible(id) end,
-		is_action_shown_in_bar = function(action) return isActionShownInBar(self, action) end,
-		set_action_visible = function(id, visible) self:setActionVisible(id, visible) end,
+		is_action_visible = function(id) return self:isContextActionVisible(activeCtx(), id) end,
+		is_action_shown_in_bar = function(action) return isActionShownInContextBar(self, activeCtx(), action) end,
+		set_action_visible = function(id, visible) self:setContextActionVisible(activeCtx(), id, visible) end,
 		get_action_icon_spec = function(id) return self:getActionIconSpec(id) end,
 		get_action_default_icon_spec = function(id)
 			if type(self.getActionPinnedIconSpec) == "function" then
@@ -3082,8 +3421,8 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 				or nil
 			return custom or action.label or action.id
 		end,
-		move_visible_action = function(id, delta) moveVisibleAction(self, id, delta) end,
-		move_visible_action_to = function(id, pos) moveVisibleActionTo(self, id, pos) end,
+		move_visible_action = function(id, delta) moveContextVisibleAction(self, activeCtx(), id, delta) end,
+		move_visible_action_to = function(id, pos) moveContextVisibleActionTo(self, activeCtx(), id, pos) end,
 		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
 		get_font_items = opts.show_font_tab and function() return self:genFontFamilyMenu() end or nil,
 		on_font_selected = opts.on_close,
