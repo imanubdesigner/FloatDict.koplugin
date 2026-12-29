@@ -36,6 +36,21 @@ local paintFrame = PickerUI.paintFrame
 local paintCheckbox = PickerUI.paintCheckbox
 local flushSettings = PickerUI.flushSettings
 
+local function paintDashedFrame(bb, x, y, w, h, thick, color, dash, gap)
+	local is_c8 = Blitbuffer.isColor8(color)
+	local step = dash + gap
+	for dx = 0, w - 1, step do
+		local seg = math.min(dash, w - dx)
+		paintFilledRect(bb, is_c8, x + dx, y, seg, thick, color)
+		paintFilledRect(bb, is_c8, x + dx, y + h - thick, seg, thick, color)
+	end
+	for dy = 0, h - 1, step do
+		local seg = math.min(dash, h - dy)
+		paintFilledRect(bb, is_c8, x, y + dy, thick, seg, color)
+		paintFilledRect(bb, is_c8, x + w - thick, y + dy, thick, seg, color)
+	end
+end
+
 local function roundDarkness(value)
 	local clamped = math.max(C.POPUP_BORDER_DARKNESS_MIN, math.min(C.POPUP_BORDER_DARKNESS_MAX, value))
 	return math.floor(clamped * 10 + 0.5) / 10
@@ -242,7 +257,7 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 	return y + h
 end
 
-function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h)
+function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height)
 	local black = Blitbuffer.COLOR_BLACK
 	local white = Blitbuffer.COLOR_WHITE
 	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
@@ -310,12 +325,29 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		card_y = math.max(py + S(4), py + ph - card_h - bottom_inset)
 	end
 
+	local max_box_h = card_h
+	local max_box_y = card_y
+	local show_max_outline = (not fixed_height) and (max_box_h > math.min(max_card_h, min_card_h))
+	if show_max_outline then
+		card_h = math.min(max_card_h, min_card_h)
+		if is_top then
+			card_y = max_box_y
+		elseif is_edge then
+			card_y = max_box_y + max_box_h - card_h
+		else
+			card_y = max_box_y + math.floor((max_box_h - card_h) / 2)
+		end
+	end
+
 	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
 		local bx, by = ox + px, oy + py
 		-- Clean empty simulated screen backdrop (no fake book lines)
 		paintRounded(bb, bx, by, pw, ph, light_gray, outer_r)
 
 		local cx, cy = ox + card_x, oy + card_y
+		if show_max_outline then
+			paintDashedFrame(bb, cx, oy + max_box_y, card_w, max_box_h, thin, dark_gray, S(4), S(3))
+		end
 		-- Subtle drop shadow on floating ("Near word") cards for clear separation
 		if not is_edge then
 			local sh_off = math.max(2, S(3))
@@ -524,7 +556,7 @@ function PopupAppearanceEditor:build()
 	y = header_y + self.header_h + S(6)
 
 	-- Wireframe live preview
-	y = self:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h) + S(6)
+	y = self:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height) + S(6)
 
 	-- Segmented: Style
 	local style_opts = {}
@@ -641,7 +673,7 @@ function PopupAppearanceEditor:build()
 	local max_pct = math.floor(C.CARD_HEIGHT_RATIO_MAX * 100 + 0.5)
 	self:buildStepperRow(
 		y,
-		_("Card height"),
+		fixed_height and _("Card height") or _("Max card height (auto-fit)"),
 		T(_("%1 %"), ratio_pct),
 		ratio_pct > min_pct,
 		ratio_pct < max_pct,

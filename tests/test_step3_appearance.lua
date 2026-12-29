@@ -260,10 +260,56 @@ T.check(plugin:getPopupStyle() == C.POPUP_STYLE_CLASSIC, "switched back to Class
 tapBoxAt(ed, ed.pad + 20, pos_y)
 T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD, "Position segmented selects Near word")
 local fix_x = ed.pad + math.floor(ed.inner_w / 2) + 20
+local function hasWidgetText(editor, expected)
+    for _i, w in ipairs(editor._widgets) do
+        if w.text == expected then return true end
+    end
+    return false
+end
+T.check(hasWidgetText(ed, "Max card height (auto-fit)"), "stepper shows Max card height (auto-fit) when Fixed card height is OFF")
+local prev_ratio = plugin:getCardHeightRatio()
+plugin:setCardHeightRatio(1.00)
+ed:rebuild()
+local rect_count_auto, rect_count_fixed = 0, 0
+local orig_paint_rect = fake_bb.paintRect
+fake_bb.paintRect = function() rect_count_auto = rect_count_auto + 1 end
+ed:paintTo(fake_bb, 0, 0)
 tapBoxAt(ed, fix_x, min_y)
 T.check(plugin:isCardHeightFixed() == true, "Fixed card height checkbox enables fixed height")
+T.check(hasWidgetText(ed, "Card height"), "stepper shows Card height when Fixed card height is ON")
+fake_bb.paintRect = function() rect_count_fixed = rect_count_fixed + 1 end
+ed:paintTo(fake_bb, 0, 0)
+fake_bb.paintRect = orig_paint_rect
+T.check(rect_count_auto > rect_count_fixed + 10,
+    "auto-fit wireframe draws dashed max-height outline (" .. rect_count_auto .. " > " .. rect_count_fixed .. ")")
+plugin:setCardHeightRatio(prev_ratio)
 tapBoxAt(ed, fix_x, min_y)
 T.check(plugin:isCardHeightFixed() == false, "Fixed card height checkbox disables fixed height")
+
+-- Appearance menu row 7/8 dynamic label + refresh + SpinWidget title/info
+local app_menu_auto = plugin:genAppearanceMenu()
+T.check(app_menu_auto[7].text_func():find("Max card height:", 1, true) ~= nil
+    and app_menu_auto[7].text_func():find("(auto-fit)", 1, true) ~= nil,
+    "Appearance row 7 shows Max card height (auto-fit) when Fixed card height is OFF")
+T.check(app_menu_auto[8].keep_menu_open == true,
+    "Appearance Fixed card height keeps menu open to refresh row 7 label")
+shown_widgets = {}
+plugin:showCardHeightDialog(fake_tm)
+T.check(shown_widgets[1].title_text == "Max card height"
+    and shown_widgets[1].info_text:find("Short definitions shrink", 1, true) ~= nil,
+    "SpinWidget uses Max card height title and auto-fit info when Fixed card height is OFF")
+local tm_before_fix = tm_updates
+app_menu_auto[8].callback(fake_tm)
+T.check(plugin:isCardHeightFixed() == true and tm_updates == tm_before_fix + 1,
+    "toggling Fixed card height refreshes TouchMenu items")
+T.check(fake_tm.item_table[7].text_func():find("Card height:", 1, true) == 1,
+    "Appearance row 7 switches to Card height: %1 % of screen when Fixed card height is ON")
+shown_widgets = {}
+plugin:showCardHeightDialog(fake_tm)
+T.check(shown_widgets[1].title_text == "Card height",
+    "SpinWidget switches back to Card height title when Fixed card height is ON")
+plugin:setCardHeightFixed(false)
+ed:rebuild()
 
 -- Card transition animations checkbox (directly below Minimal mode / Fixed card height)
 local anim_y = min_y + ed.toggle_h

@@ -550,14 +550,16 @@ T.check(not app_has_kindle, "Kindle options hidden in Appearance when style is C
 
 plugin:setPopupStyle(C.POPUP_STYLE_KINDLE)
 plugin:setCardHeightRatio(0.85)
-local app_kindle_has_close, app_kindle_has_dict_tab = false, false
+local app_kindle_has_close, app_kindle_has_layout, app_kindle_has_dict_tab = false, false, false
 for _, row in ipairs(plugin:genAppearanceMenu()) do
     local t = row.text or (row.text_func and row.text_func()) or ""
     if t:find("Close button icon", 1, true) then app_kindle_has_close = true end
+    if t == "Kindle layout" then app_kindle_has_layout = true end
     if t:find("Dictionary tab icon", 1, true) then app_kindle_has_dict_tab = true end
 end
 T.check(app_kindle_has_close, "Close button icon shown in Appearance when card height >= 85%")
-T.check(app_kindle_has_dict_tab, "Dictionary tab icon shown inline in Appearance when Kindle style active")
+T.check(app_kindle_has_layout and not app_kindle_has_dict_tab,
+    "Kindle layout remains in Appearance while Dictionary tab icon moved to ButtonBarEditor")
 plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
 plugin:setCardHeightRatio(C.PANEL_MAX_HEIGHT_RATIO)
 

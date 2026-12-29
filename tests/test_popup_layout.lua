@@ -1608,9 +1608,10 @@ do
         "Kindle review card (screen_edge) docks flush to bottom")
     T.check(p_rk_bot._close_button ~= nil,
         "Kindle review card shows Close button in title bar even at 40% height")
-    T.check(p_rk_bot._close_button.icon_width <= 20 * SCALE
+    T.check(p_rk_bot._close_button.icon_width == 22 * SCALE
+        and p_rk_bot._close_button:getSize().h == 30 * SCALE
         and p_rk_bot._close_button:getSize().w >= 40 * SCALE,
-        "Kindle review Close icon is proportioned to title with >=40dp touch width")
+        "Kindle review Close icon is 22dp (30dp height) with >=40dp touch width")
     p_rk_bot._close_button.callback()
     T.check(closed == 1, "Kindle review Close button triggers close_preview_callback")
     local bot_first = p_rk_bot.container[1] and p_rk_bot.container[1][1]
@@ -1747,6 +1748,1335 @@ do
         "Normal docked Kindle lookup stays full-bleed with bordersize=0")
     T.check(p_kd._close_button == nil,
         "Normal docked Kindle lookup at 40% has no Close button")
+end
+
+-- 11. Pin Close right in Kindle style (Option B: always flush-right "×" icon)
+do
+    local pinned_calls, auto_close_calls = 0, 0
+    local function pinnedCb() pinned_calls = pinned_calls + 1 end
+    local function autoCloseCb() auto_close_calls = auto_close_calls + 1 end
+
+    local p_pinned = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Definition.</p>",
+        pin_close_right = true,
+        kindle_top_bar_height = C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+        kindle_bottom_bar_height = C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { label = "Highlight", callback = noop },
+            { label = "Wikipedia", callback = noop },
+        },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/custom/close-popup.svg",
+            callback = pinnedCb,
+        },
+        close_preview_callback = autoCloseCb,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_pinned._close_button ~= nil and p_pinned._top_close_button == p_pinned._close_button,
+        "Kindle 40% with pin_close_right=true pins Close button right")
+    T.check(p_pinned._close_button.align == "right" and p_pinned._close_button.padding_right == 0,
+        "Kindle pinned Close aligns flush right with padding_right = 0")
+    T.check(p_pinned._close_button.icon_file == "/custom/close-popup.svg",
+        "Kindle pinned Close uses ACTION_CLOSE_POPUP icon_file")
+    T.check(p_pinned._kindle_tab_metrics ~= nil
+        and p_pinned._close_button:getSize().h == p_pinned._kindle_tab_metrics.slot_h
+        and p_pinned._close_button.icon_offset_y == p_pinned._kindle_tab_metrics.icon_offset_y,
+        "Kindle pinned Close shares tab slot_h and optical icon_offset_y")
+    p_pinned._close_button.callback()
+    T.check(pinned_calls == 1 and auto_close_calls == 0,
+        "Kindle pinned Close invokes ACTION_CLOSE_POPUP callback (popCard) instead of onClosePreview")
+
+    -- Fallback icon when kindle_pinned_close carries no icon_file (e.g. Text mode)
+    local p_pinned_fb = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Definition.</p>",
+        pin_close_right = true,
+        kindle_tabs = { { label = "Dictionary", active = true }, { label = "Highlight", callback = noop } },
+        kindle_pinned_close = { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = pinnedCb },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_pinned_fb._close_button ~= nil
+        and (p_pinned_fb._close_button.icon_file ~= nil or p_pinned_fb._close_button.icon == C.ICON_CLOSE),
+        "Kindle pinned Close falls back to Close icon when icon_file is absent")
+
+    -- pin_close_right = false keeps ACTION_CLOSE_POPUP inline in kindle_tabs
+    local p_unpinned = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Definition.</p>",
+        pin_close_right = false,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { label = "Close popup", callback = pinnedCb },
+            { label = "Highlight", callback = noop },
+        },
+        kindle_pinned_close = { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = pinnedCb },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_unpinned._close_button == nil and #p_unpinned.kindle_tabs == 3
+        and p_unpinned.kindle_tabs[2].label == "Close popup",
+        "Kindle pin_close_right=false keeps Close popup inline right after Dictionary")
+
+    -- >= 85% card: automatic top-right Close wins, no duplicate button
+    local p_tall_dup = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 1.00,
+        html_body = "<p>Long definition.</p>",
+        pin_close_right = true,
+        close_icon_file = "/custom/auto-close.svg",
+        kindle_tabs = { { label = "Dictionary", active = true }, { label = "Highlight", callback = noop } },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/custom/pinned-close.svg",
+            callback = pinnedCb,
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_tall_dup._close_button ~= nil and p_tall_dup._close_button.icon_file == "/custom/auto-close.svg",
+        "Kindle >= 85% keeps single automatic Close button without duplicating pinned Close")
+
+    -- Cascade breadcrumb (row 1) + Kindle tabs (row 2): pinned Close sits on row 1
+    pinned_calls = 0
+    local p_crumb = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Nested definition.</p>",
+        pin_close_right = true,
+        breadcrumb_labels = { "alpha", "beta" },
+        breadcrumb_callback = noop,
+        kindle_tabs = { { label = "Dictionary", active = true }, { label = "Highlight", callback = noop } },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            label = "Close popup",
+            icon_file = "/custom/close-popup.svg",
+            callback = pinnedCb,
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_crumb._close_button ~= nil and p_crumb._close_button.icon_file == "/custom/close-popup.svg",
+        "Kindle with breadcrumb keeps pinned Close on row 1")
+    p_crumb._close_button.callback()
+    T.check(pinned_calls == 1, "Kindle breadcrumb pinned Close invokes action callback")
+
+    -- Minimal mode clears kindle_pinned_close and shows no Close button
+    local p_min_pin = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        minimal = true,
+        html_body = "<p>Minimal.</p>",
+        pin_close_right = true,
+        kindle_tabs = { { label = "Dictionary", active = true } },
+        kindle_pinned_close = { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = pinnedCb },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_min_pin.kindle_pinned_close == nil and p_min_pin._close_button == nil,
+        "Minimal mode clears kindle_pinned_close and omits Close button")
+
+    -- Overflowing tabs + pinned Close shrink within remaining width without overlap
+    local p_overflow = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Overflow.</p>",
+        pin_close_right = true,
+        kindle_top_bar_height = C.KINDLE_TOP_BAR_HEIGHT_DEFAULT,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { label = "Highlight", callback = noop },
+            { label = "Fulltext search", callback = noop },
+            { label = "Wikipedia", callback = noop },
+            { label = "Translate", callback = noop },
+            { label = "WordReference", callback = noop },
+        },
+        kindle_pinned_close = { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = pinnedCb },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        actions = {},
+    })
+    T.check(p_overflow._close_button ~= nil and p_overflow.container:getSize().w == SCREEN_W,
+        "Kindle overflowing tabs with pinned Close stay within exact screen width")
+    local layout_k = Styles.getPopupStyleLayout(C.POPUP_STYLE_KINDLE)
+    local content_w = SCREEN_W - layout_k.content_padding_left - layout_k.content_padding_right
+    local top_row = p_overflow.container[1][1]
+    T.check(top_row and top_row:getSize().w <= content_w + layout_k.content_padding_left + layout_k.content_padding_right,
+        "Kindle top row with overflowing tabs + pinned Close never overflows card width")
+end
+
+-- 11. Unified Pin Close right across Classic, Kobo, Kobo Compact, and Kindle:
+--     footer bar flush-right, icon-only in Text mode, inset vertical divider,
+--     Kobo safety gap + crowded divider, 0 other buttons, >=85% deduplication,
+--     custom icon priority, unpinned text auto-width, and Minimal mode.
+do
+    local U_mod = package.loaded["floatingdictionary._require"]("modules/utils")
+    local orig_file_exists = U_mod.fileExists
+    U_mod.fileExists = function(path)
+        local fh = io.open(path, "rb")
+        if fh then
+            fh:close()
+            return true
+        end
+        return false
+    end
+
+    local function containsWidget(node, target, seen)
+        seen = seen or {}
+        if node == target then return true end
+        if type(node) ~= "table" or seen[node] then return false end
+        seen[node] = true
+        for i = 1, #node do
+            if containsWidget(node[i], target, seen) then return true end
+        end
+        if node.frame and containsWidget(node.frame, target, seen) then return true end
+        return false
+    end
+
+    local function countWidgetsByPredicate(node, pred, seen)
+        seen = seen or {}
+        if type(node) ~= "table" or seen[node] then return 0 end
+        seen[node] = true
+        local n = pred(node) and 1 or 0
+        for i = 1, #node do
+            n = n + countWidgetsByPredicate(node[i], pred, seen)
+        end
+        if node.frame then n = n + countWidgetsByPredicate(node.frame, pred, seen) end
+        if node.label_widget then n = n + countWidgetsByPredicate(node.label_widget, pred, seen) end
+        return n
+    end
+
+    local function findLines(node, out, seen)
+        out = out or {}
+        seen = seen or {}
+        if type(node) ~= "table" or seen[node] then return out end
+        seen[node] = true
+        if node.dimen and node.background ~= nil and node.dimen.w and node.dimen.h and node.dimen.w < 10 * SCALE then
+            table.insert(out, node)
+        end
+        for i = 1, #node do
+            findLines(node[i], out, seen)
+        end
+        return out
+    end
+
+    local classic_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC)
+    local kobo_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
+    local classic_inner_w = SCREEN_W - 2 * classic_layout.card_outer_side_margin - 4
+    local kobo_inner_w = SCREEN_W - 2 * kobo_layout.card_outer_side_margin - 4
+
+    -- Classic < 85%, pin_close_right = true, Text display mode -> icon "×" + inset divider
+    local classic_calls = 0
+    local p_classic_pin = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Classic def.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true,
+              callback = function() classic_calls = classic_calls + 1 end },
+            { id = C.ACTION_WIKIPEDIA, spec = { text = "Wikipedia" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local c_footer = p_classic_pin:makeButtons(classic_inner_w)
+    T.check(p_classic_pin._close_button ~= nil, "Classic <85% pin_close_right=true promotes _close_button")
+    T.check(p_classic_pin._close_button.text == nil and p_classic_pin._close_button.icon_file ~= nil
+        and p_classic_pin._close_button.icon_file:match("Close%.svg$"),
+        "Classic pinned Close renders Close.svg icon even in Text mode")
+    T.check(p_classic_pin._close_button.align == "center"
+        and p_classic_pin._close_button:getSize().w >= 44 * SCALE
+        and p_classic_pin._close_button:getSize().h >= 44 * SCALE,
+        "Classic pinned Close is centered with >=44dp hit target")
+    T.check(c_footer:getSize().w == classic_inner_w,
+        "Classic footer with pinned Close fills exact inner_card_width")
+    local c_lines = findLines(c_footer)
+    T.check(#c_lines == 2 and c_lines[1].dimen.h == 46 * SCALE and c_lines[2].dimen.h < 46 * SCALE,
+        "Classic pinned Close uses inset vertical divider shorter than full button height")
+    p_classic_pin._close_button:onTapSelectButton()
+    T.check(classic_calls == 1, "Classic pinned Close invokes original ACTION_CLOSE_POPUP callback")
+
+    -- Classic < 85%, pin_close_right = true, 0 other buttons (only ACTION_CLOSE_POPUP)
+    local p_classic_only = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Only close.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local c_only_footer = p_classic_only:makeButtons(classic_inner_w)
+    T.check(c_only_footer:getSize().w == classic_inner_w and #findLines(c_only_footer) == 0
+        and containsWidget(c_only_footer[2], p_classic_only._close_button),
+        "Classic with only ACTION_CLOSE_POPUP renders flush-right with no stray divider")
+
+    -- Classic < 85%, pin_close_right = false -> inline, no _close_button
+    local p_classic_inline = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Inline.</p>",
+        pin_close_right = false,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local c_inline_footer = p_classic_inline:makeButtons(classic_inner_w)
+    T.check(p_classic_inline._close_button == nil and c_inline_footer:getSize().w == classic_inner_w,
+        "Classic pin_close_right=false keeps ACTION_CLOSE_POPUP inline")
+
+    -- Classic < 85%, crowded long labels + pinned Close still fit exact inner_card_width
+    local p_classic_crowd = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Crowded.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "a1", spec = { text = "Very Long Label One" }, callback = noop },
+            { id = "a2", spec = { text = "Very Long Label Two" }, callback = noop },
+            { id = "a3", spec = { text = "Very Long Label Three" }, callback = noop },
+            { id = "a4", spec = { text = "Very Long Label Four" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local c_crowd_footer = p_classic_crowd:makeButtons(classic_inner_w)
+    T.check(c_crowd_footer:getSize().w == classic_inner_w and p_classic_crowd._close_button ~= nil,
+        "Classic crowded labels reserve pinned Close + divider within exact inner_card_width")
+
+    -- Kobo < 85%, spacious pin_close_right = true -> flush-right at content_padding_right, no divider
+    local kobo_calls = 0
+    local p_kobo_pin = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Kobo def.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true,
+              callback = function() kobo_calls = kobo_calls + 1 end },
+            { id = C.ACTION_WIKIPEDIA, spec = { icon = "appbar.settings" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local k_footer = p_kobo_pin:makeButtons(kobo_inner_w)
+    T.check(p_kobo_pin._close_button ~= nil and p_kobo_pin._close_button.align == "right"
+        and p_kobo_pin._close_button.padding_right == 0
+        and p_kobo_pin._close_button:getSize().w >= 44 * SCALE
+        and p_kobo_pin._close_button:getSize().h >= 44 * SCALE,
+        "Kobo <85% pinned Close is flush-right with >=44dp hit target")
+    T.check(p_kobo_pin._close_button.text == nil and p_kobo_pin._close_button.icon_file ~= nil
+        and p_kobo_pin._close_button.icon_file:match("Close%.svg$"),
+        "Kobo pinned Close renders Close.svg icon even in Text mode")
+    T.check(k_footer:getSize().w == kobo_inner_w and #findLines(k_footer) == 0,
+        "Kobo spacious footer fills exact inner_card_width with no divider")
+    T.check(k_footer[3].width >= 12 * SCALE, "Kobo spacious footer preserves >=12dp gap before Close")
+    p_kobo_pin._close_button:onTapSelectButton()
+    T.check(kobo_calls == 1, "Kobo pinned Close invokes original callback")
+
+    -- Kobo < 85%, 0 other buttons -> flush-right at content_padding_right
+    local p_kobo_only = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Only close.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local k_only_footer = p_kobo_only:makeButtons(kobo_inner_w)
+    T.check(k_only_footer:getSize().w == kobo_inner_w and #findLines(k_only_footer) == 0,
+        "Kobo with only ACTION_CLOSE_POPUP keeps exact inner_card_width with no divider")
+
+    -- Kobo < 85%, crowded near-full row inserts inset divider and preserves safety gap
+    local kobo_crowded_actions = {}
+    for i = 1, 10 do
+        table.insert(kobo_crowded_actions, { id = "k" .. i, spec = { text = "Button" .. i }, callback = noop })
+    end
+    table.insert(kobo_crowded_actions, {
+        id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop,
+    })
+    local p_kobo_crowd = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Crowded Kobo.</p>",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = kobo_crowded_actions,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local k_crowd_footer = p_kobo_crowd:makeButtons(kobo_inner_w)
+    local k_crowd_lines = findLines(k_crowd_footer)
+    T.check(k_crowd_footer:getSize().w == kobo_inner_w and #k_crowd_lines == 1
+        and k_crowd_lines[1].dimen.h < 44 * SCALE,
+        "Kobo crowded footer inserts inset vertical divider before pinned Close within inner_card_width")
+
+    -- Kobo < 85%, pin_close_right = false -> inline
+    local p_kobo_inline = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Inline Kobo.</p>",
+        pin_close_right = false,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local k_inline_footer = p_kobo_inline:makeButtons(kobo_inner_w)
+    T.check(p_kobo_inline._close_button == nil and k_inline_footer:getSize().w == kobo_inner_w,
+        "Kobo pin_close_right=false keeps ACTION_CLOSE_POPUP inline")
+
+    -- Kobo Compact < 85% in Text mode: pinned uses Close.svg icon; unpinned uses auto_width text
+    local p_kc_text_pin = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>KC text pin.</p>",
+        header_word = "Word",
+        pin_close_right = true,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(p_kc_text_pin._close_button ~= nil
+        and p_kc_text_pin._close_button.text == nil
+        and p_kc_text_pin._close_button.icon_file ~= nil
+        and p_kc_text_pin._close_button.icon_file:match("Close%.svg$")
+        and p_kc_text_pin._close_button:getSize().h >= 44 * SCALE,
+        "Kobo Compact pinned Close uses Close.svg icon (>=44dp) even in Text mode")
+
+    local p_kc_text_unpin = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>KC text unpin.</p>",
+        header_word = "Word",
+        pin_close_right = false,
+        button_icon_size = 24 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local inline_close_found = countWidgetsByPredicate(p_kc_text_unpin.container, function(w)
+        return w.text == "Close popup" and w.auto_width == true and w.no_truncate == true
+    end)
+    T.check(p_kc_text_unpin._close_button == nil and inline_close_found == 1,
+        "Kobo Compact unpinned Text Close popup renders auto_width without truncation")
+
+    -- >= 85% deduplication across ALL 4 styles + icon priority
+    local function countCloseLike(popup)
+        return countWidgetsByPredicate(popup.container, function(w)
+            if w == popup._close_button then
+                return true
+            end
+            if w.label_widget ~= nil then
+                local lw = w.label_widget
+                return lw.text == "Close popup"
+                    or (type(lw.file) == "string" and (
+                        lw.file:match("close%-popup%.svg$")
+                        or lw.file:match("Close%.svg$")
+                        or lw.file:match("auto%-close%.svg$")
+                    ))
+            end
+            return w.onTapBreadcrumbWord ~= nil and w.text == "Close popup"
+        end)
+    end
+
+    for _, style_id in ipairs({
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }) do
+        local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
+        local p_dedup_custom = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.90,
+            html_body = "<p>Tall.</p>",
+            header_word = "Word",
+            close_icon_file = "/custom/auto-close.svg",
+            pin_close_right = true,
+            kindle_tabs = is_kindle and { { label = "Dictionary", active = true }, { label = "Highlight", callback = noop } } or nil,
+            kindle_pinned_close = is_kindle and {
+                id = C.ACTION_CLOSE_POPUP,
+                label = "Close popup",
+                icon_file = "/custom/close-popup.svg",
+                is_custom_icon = true,
+                callback = noop,
+            } or nil,
+            actions = (not is_kindle) and {
+                { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+                { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+                  pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
+                  keep_open = true, callback = noop },
+            } or {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(countCloseLike(p_dedup_custom) == 1
+            and p_dedup_custom._close_button.icon_file == "/custom/close-popup.svg",
+            style_id .. " >=85% pinned=true deduplicates to 1 Close using custom ACTION_CLOSE_POPUP icon")
+
+        local p_dedup_fallback = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.90,
+            html_body = "<p>Tall fallback.</p>",
+            header_word = "Word",
+            close_icon_file = "/custom/auto-close.svg",
+            pin_close_right = true,
+            kindle_tabs = is_kindle and { { label = "Dictionary", active = true } } or nil,
+            kindle_pinned_close = is_kindle and {
+                id = C.ACTION_CLOSE_POPUP,
+                label = "Close popup",
+                icon_file = "/bundled/Close.svg",
+                is_custom_icon = false,
+                callback = noop,
+            } or nil,
+            actions = (not is_kindle) and {
+                { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+                { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+                  pinned_icon_file = "/bundled/Close.svg", pinned_icon_custom = nil,
+                  keep_open = true, callback = noop },
+            } or {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(countCloseLike(p_dedup_fallback) == 1
+            and p_dedup_fallback._close_button.icon_file == "/custom/auto-close.svg",
+            style_id .. " >=85% pinned=true falls back to close_icon_file when ACTION_CLOSE_POPUP is not custom")
+
+        local p_unpin_tall = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.90,
+            html_body = "<p>Tall unpin.</p>",
+            header_word = "Word",
+            close_icon_file = "/custom/auto-close.svg",
+            pin_close_right = false,
+            kindle_tabs = is_kindle and {
+                { label = "Dictionary", active = true },
+                { id = C.ACTION_CLOSE_POPUP, label = "Close popup",
+                  icon_file = "/custom/close-popup.svg", is_custom_icon = true, callback = noop },
+            } or nil,
+            actions = (not is_kindle) and {
+                { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+                { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+                  pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
+                  keep_open = true, callback = noop },
+            } or {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(countCloseLike(p_unpin_tall) == 1
+            and p_unpin_tall._close_button ~= nil
+            and p_unpin_tall._close_button.icon_file == "/custom/close-popup.svg",
+            style_id .. " >=85% pinned=false deduplicates to 1 Close using custom ACTION_CLOSE_POPUP icon")
+
+        local p_min_style = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.90,
+            minimal = true,
+            html_body = "<p>Minimal.</p>",
+            header_word = "Word",
+            pin_close_right = true,
+            kindle_tabs = is_kindle and { { label = "Dictionary", active = true } } or nil,
+            kindle_pinned_close = is_kindle and { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = noop } or nil,
+            actions = {
+                { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" }, keep_open = true, callback = noop },
+            },
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_min_style._close_button == nil and countCloseLike(p_min_style) == 0,
+            style_id .. " Minimal mode suppresses pinned and auto Close buttons")
+    end
+
+    -- Kobo Compact >= 85% WITH breadcrumb: single Close on breadcrumb row, none inline in header
+    local p_kc_crumb_tall = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>KC crumb tall.</p>",
+        header_word = "Word",
+        breadcrumb_labels = { "alpha", "beta" },
+        breadcrumb_callback = noop,
+        close_icon_file = "/custom/auto-close.svg",
+        pin_close_right = true,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+              pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
+              keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(countCloseLike(p_kc_crumb_tall) == 1
+        and p_kc_crumb_tall._top_close_button == p_kc_crumb_tall._close_button
+        and p_kc_crumb_tall._close_button.icon_file == "/custom/close-popup.svg",
+        "Kobo Compact >=85% with breadcrumb deduplicates to 1 Close on breadcrumb row")
+
+    -- Kindle >= 85%, pin_close_right = false, exact preview.lua shape:
+    -- tab carries id only, actions carries pinned_icon_file/pinned_icon_custom.
+    local p_kindle_unpin_preview_shape = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>Kindle tall unpin preview shape.</p>",
+        close_icon_file = "/custom/auto-close.svg",
+        pin_close_right = false,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = noop },
+            { label = "Highlight", callback = noop },
+        },
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+              pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
+              keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(countCloseLike(p_kindle_unpin_preview_shape) == 1
+        and p_kindle_unpin_preview_shape._close_button ~= nil
+        and p_kindle_unpin_preview_shape._close_button.icon_file == "/custom/close-popup.svg",
+        "Kindle >=85% pinned=false inherits custom icon from actions when tab has id only")
+
+    U_mod.fileExists = orig_file_exists
+end
+
+local function findButtons(node, out, seen)
+    out = out or {}
+    seen = seen or {}
+    if type(node) ~= "table" or seen[node] then return out end
+    seen[node] = true
+    if node.frame and node.label_widget then
+        table.insert(out, node)
+        return out
+    end
+    for i = 1, #node do
+        findButtons(node[i], out, seen)
+    end
+    return out
+end
+
+local function buttonInkRange(btn, start_x)
+    local bw = btn:getSize().w
+    local pl = btn.padding_left ~= nil and btn.padding_left or (5 * SCALE)
+    local pr = btn.padding_right ~= nil and btn.padding_right or (5 * SCALE)
+    local iw = math.max(1, bw - pl - pr)
+    local lw = btn.label_widget:getSize().w
+    local lx
+    if btn.align == "right" then
+        lx = start_x + pl + math.max(0, iw - lw)
+    elseif btn.align == "left" then
+        lx = start_x + pl
+    else
+        lx = start_x + pl + math.floor(math.max(0, iw - lw) / 2)
+    end
+    return lx, lx + lw
+end
+
+-- Walk direct HorizontalGroup children (unwrapping centerVertically VerticalGroups).
+local function unwrapHChild(node)
+    if type(node) == "table" and node.align == "left" and #node == 3 and node[1].getSize and node[1]:getSize().w == 0 then
+        return node[2]
+    end
+    return node
+end
+
+-- 12. Optical margin alignment, visual divider centering, Kobo Compact Close
+--     consistency, and Mixed-mode edge-gap parity (with >=44dp Close targets).
+do
+    local pad_b = 5 * SCALE
+    local kobo_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
+    local classic_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC)
+    local kobo_inner_w = SCREEN_W - 2 * kobo_layout.card_outer_side_margin - 4
+    local classic_inner_w = SCREEN_W - 2 * classic_layout.card_outer_side_margin - 4
+
+    -- 12a. Kobo compact_left: first button padding_left == 0, internal gap unchanged
+    local p_kobo_align = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Kobo align.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "b1", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "b2", spec = { icon = "appbar.settings" }, callback = noop },
+            { id = "b3", spec = { icon = "appbar.search" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local k_align_footer = p_kobo_align:makeButtons(kobo_inner_w)
+    local k_btns = findButtons(k_align_footer)
+    T.check(#k_btns == 3 and k_btns[1].padding_left == 0 and k_btns[2].padding_left == nil,
+        "Kobo compact_left sets padding_left = 0 only on the first button")
+    local k_x0_l, k_x0_r = buttonInkRange(k_btns[1], kobo_layout.content_padding_left)
+    local k_span = kobo_layout.button_compact_gap
+    local k_x1_l = buttonInkRange(k_btns[2], kobo_layout.content_padding_left + k_btns[1]:getSize().w + k_span)
+    T.check(k_x0_l == kobo_layout.content_padding_left
+        and (k_x1_l - k_x0_r) == (k_span + 2 * pad_b),
+        "Kobo first icon aligns flush to content_padding_left while keeping internal icon gap unchanged")
+
+    -- 12b. Kobo Compact: row 1 without Close (last padding_right=0),
+    --      row 2 wrap (first padding_left=0, last padding_right=0),
+    --      and auto Close matches pinned Close (<=24dp icon, >=44dp height).
+    local p_kc_no_close = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>KC no close.</p>",
+        header_word = "Word",
+        header_font_face = { size = 38 },
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "a1", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "a2", spec = { icon = "appbar.settings" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local kc_hdr_nc = p_kc_no_close:makeHeaderWithButtons(900, false)
+    local kc_nc_btns = findButtons(kc_hdr_nc)
+    T.check(#kc_nc_btns == 2 and kc_nc_btns[1].padding_left == nil
+        and kc_nc_btns[2].padding_right == 0 and kc_hdr_nc:getSize().w == 900,
+        "Kobo Compact single row without Close strips padding_right on last button only")
+
+    local kc_wrap_actions = {}
+    for i = 1, 12 do
+        table.insert(kc_wrap_actions, { id = "w" .. i, spec = { icon = "appbar.search" }, callback = noop })
+    end
+    table.insert(kc_wrap_actions, {
+        id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop,
+    })
+    local p_kc_wrap_opt = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>KC wrap opt.</p>",
+        header_word = "Mirabelle Leicester",
+        header_font_face = { size = 38 },
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = kc_wrap_actions,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local kc_hdr_wrap = p_kc_wrap_opt:makeHeaderWithButtons(900, false)
+    local kc_row2_btns = findButtons(kc_hdr_wrap[3])
+    T.check(#kc_row2_btns == 12 and kc_row2_btns[1].padding_left == 0
+        and kc_row2_btns[12].padding_right == 0 and kc_row2_btns[2].padding_left == nil
+        and kc_row2_btns[2].padding_right == nil and kc_hdr_wrap[3]:getSize().w == 900,
+        "Kobo Compact row 2 strips outer padding_left/padding_right while keeping internal buttons symmetric")
+
+    local p_kc_auto_close = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>KC auto close.</p>",
+        header_word = "Word",
+        header_font_face = { size = 38 },
+        button_icon_size = 30 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "a1", spec = { icon = "appbar.search" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local kc_auto_hdr = p_kc_auto_close:makeHeaderWithButtons(900, true)
+    T.check(p_kc_auto_close._close_button ~= nil
+        and p_kc_auto_close._close_button.icon_width == 30 * SCALE
+        and p_kc_auto_close._close_button:getSize().w >= 44 * SCALE
+        and p_kc_auto_close._close_button:getSize().h >= 44 * SCALE
+        and #kc_auto_hdr == 4,
+        "Kobo Compact auto Close matches button_icon_size (30dp), enforces >=44dp height, and keeps #hdr_single == 4")
+
+    -- 12c. Classic pinned Close: divider visually centered between icLast and "×"
+    --      while pinned Close stays fixed at 44dp and icLast center stays invariant.
+    local p_classic_mid = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Classic mid.</p>",
+        pin_close_right = true,
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "c1", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "c2", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "c3", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "c4", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "c5", spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local cm_footer = p_classic_mid:makeButtons(classic_inner_w)
+    T.check(cm_footer:getSize().w == classic_inner_w
+        and p_classic_mid._close_button:getSize().w == 44 * SCALE,
+        "Classic pinned Close keeps fixed 44dp width and fills exact inner_card_width")
+    local cx = 0
+    local prev_btn_range, div_l, div_r, pin_range
+    local last_btn_pos = nil
+    local btn_seen = 0
+    for _, raw in ipairs(cm_footer) do
+        local ch = unwrapHChild(raw)
+        local cw = ch:getSize().w
+        if ch.frame and ch.label_widget then
+            if ch == p_classic_mid._close_button then
+                pin_range = { buttonInkRange(ch, cx) }
+            else
+                btn_seen = btn_seen + 1
+                prev_btn_range = { buttonInkRange(ch, cx) }
+                if btn_seen == 5 then
+                    last_btn_pos = { cx, cw, prev_btn_range[1], prev_btn_range[2] }
+                end
+            end
+        elseif ch.dimen and ch.background ~= nil and ch.dimen.w < 10 * SCALE then
+            div_l, div_r = cx, cx + cw
+        end
+        cx = cx + cw
+    end
+    local c_left_vis = div_l - prev_btn_range[2]
+    local c_right_vis = pin_range[1] - div_r
+    T.check(math.abs(c_left_vis - c_right_vis) <= 1,
+        string.format("Classic inset divider visually centered (left=%d, right=%d)", c_left_vis, c_right_vis))
+    -- Confirm icLast center matches the unshifted 5-button slot grid
+    local sep_w_c = classic_layout.button_row_separator_width
+    local avail_c = classic_inner_w - sep_w_c * 4 - (44 * SCALE + sep_w_c)
+    local slot_c = math.floor(avail_c / 5)
+    local rem_c = avail_c - slot_c * 5
+    local orig_last_x = 0
+    for i = 1, 4 do
+        orig_last_x = orig_last_x + slot_c + (i <= rem_c and 1 or 0) + sep_w_c
+    end
+    local orig_last_w = slot_c + (5 <= rem_c and 1 or 0)
+    local orig_last_ic_l = orig_last_x + pad_b + math.floor((orig_last_w - 2 * pad_b - 26 * SCALE) / 2)
+    T.check(last_btn_pos ~= nil and last_btn_pos[3] == orig_last_ic_l,
+        "Classic divider shift preserves last action icon X position exactly")
+
+    -- 12d. Kobo crowded pinned Close: divider visually centered toward midpoint
+    local kc_actions = {}
+    for i = 1, 10 do
+        table.insert(kc_actions, { id = "kc" .. i, spec = { text = "Button" .. i }, callback = noop })
+    end
+    table.insert(kc_actions, {
+        id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop,
+    })
+    local p_kobo_div = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Kobo crowded div.</p>",
+        pin_close_right = true,
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = kc_actions,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local kd_footer = p_kobo_div:makeButtons(kobo_inner_w)
+    local kx = 0
+    local kd_div_l, kd_div_r, kd_last_r, kd_pin_l
+    local kd_group = unwrapHChild(kd_footer[2])
+    local kd_grp_x = kd_footer[1]:getSize().w
+    local gx = kd_grp_x
+    for _, gch in ipairs(kd_group) do
+        local gw = gch:getSize().w
+        if gch.frame and gch.label_widget then
+            local _, gr = buttonInkRange(gch, gx)
+            kd_last_r = gr
+        end
+        gx = gx + gw
+    end
+    for _, raw in ipairs(kd_footer) do
+        local ch = unwrapHChild(raw)
+        local cw = ch:getSize().w
+        if ch.dimen and ch.background ~= nil and ch.dimen.w < 10 * SCALE then
+            kd_div_l, kd_div_r = kx, kx + cw
+        elseif ch == p_kobo_div._close_button then
+            kd_pin_l = buttonInkRange(ch, kx)
+        end
+        kx = kx + cw
+    end
+    T.check(kd_div_l ~= nil and kd_pin_l ~= nil and kd_footer:getSize().w == kobo_inner_w,
+        "Kobo crowded footer renders divider within exact inner_card_width")
+    if kd_div_l and kd_pin_l then
+        local kd_left_vis = kd_div_l - kd_last_r
+        local kd_right_vis = kd_pin_l - kd_div_r
+        local kd_clamped = (kd_div_r == kx - kobo_layout.content_padding_right - p_kobo_div._close_button:getSize().w)
+        T.check(kd_left_vis >= kd_right_vis - (kd_clamped and 4 * SCALE or 1)
+            and kd_left_vis <= kd_right_vis + 1,
+            string.format("Kobo crowded divider centers visually between last button and Close (left=%d, right=%d)", kd_left_vis, kd_right_vis))
+        T.check(kd_left_vis > pad_b + 4 * SCALE,
+            "Kobo crowded divider no longer hugs last button's right edge")
+    end
+
+    -- 12e. Classic / Kindle Mixed mode: ic<->ic and ic<->txt edge gaps match (<=1px)
+    local p_mixed = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Mixed.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "m1", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "m2", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "m3", spec = { text = "W" }, callback = noop },
+            { id = "m4", spec = { text = "Translate" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local mx_footer = p_mixed:makeButtons(classic_inner_w)
+    local mx = 0
+    local m_ranges = {}
+    for _, raw in ipairs(mx_footer) do
+        local ch = unwrapHChild(raw)
+        if ch.frame and ch.label_widget then
+            table.insert(m_ranges, { buttonInkRange(ch, mx) })
+        end
+        mx = mx + ch:getSize().w
+    end
+    local gap_ii = m_ranges[2][1] - m_ranges[1][2]
+    local gap_iw = m_ranges[3][1] - m_ranges[2][2]
+    local gap_wt = m_ranges[4][1] - m_ranges[3][2]
+    T.check(math.abs(gap_ii - gap_iw) <= 1 and math.abs(gap_ii - gap_wt) <= 1,
+        string.format("Classic Mixed mode equalizes edge gaps (ic-ic=%d, ic-W=%d, W-Translate=%d)", gap_ii, gap_iw, gap_wt))
+
+    -- Overflow check: short label "W" stays unclipped beside wide labels
+    local p_mixed_ov = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Mixed overflow.</p>",
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "o1", spec = { text = "Very Long Action Label One" }, callback = noop },
+            { id = "o2", spec = { text = "Very Long Action Label Two" }, callback = noop },
+            { id = "o3", spec = { text = "Very Long Action Label Three" }, callback = noop },
+            { id = "o4", spec = { text = "W" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local ov_footer = p_mixed_ov:makeButtons(520)
+    local ov_btns = findButtons(ov_footer)
+    local w_btn = ov_btns[4]
+    T.check(ov_footer:getSize().w == 520 and w_btn and w_btn.label_widget.text == "W"
+        and w_btn:getSize().w >= w_btn.label_widget:getSize().w,
+        "Classic Mixed overflow keeps short label 'W' legible inside card width")
+end
+
+-- 13. End-to-end FloatingDictionary:showReviewPopup() checks:
+--     canonical < > order (inverted/incomplete saved order), id + hold_callback,
+--     Kobo Compact row 1 and row 2 wrap right alignment, compact title_btn_h,
+--     kindle_bottom_bar_height, and ACTION_CLOSE_POPUP custom icon inheritance.
+do
+    local req = package.loaded["floatingdictionary._require"]
+    local U_mod = req("modules/utils")
+    local orig_file_exists = U_mod.fileExists
+    local orig_settings = G_reader_settings
+    local store = {}
+
+    U_mod.fileExists = function(path)
+        local fh = io.open(path, "rb")
+        if fh then
+            fh:close()
+            return true
+        end
+        return false
+    end
+    G_reader_settings = {
+        readSetting = function(_, k) return store[k] end,
+        saveSetting = function(_, k, v) store[k] = v end,
+        isTrue = function(_, k) return store[k] == true end,
+        nilOrTrue = function(_, k) return store[k] ~= false end,
+    }
+
+    local owner = {
+        path = T.plugin,
+        popup_stack = {},
+        cascade_history = {},
+        review_popup_stack = {},
+        getDictionaryRankMap = function() return {} end,
+        getInterfaceFontSize = function() return 20 end,
+        getExternalActions = function() return {} end,
+    }
+    req("modules/button_settings").attach(owner)
+    req("modules/appearance_settings").attach(owner)
+    req("modules/preview").attach(owner)
+    local function currentReview()
+        return owner.review_popup_stack[#owner.review_popup_stack]
+    end
+    -- Ensure custom icon validation accepts synthetic paths in this test.
+    local orig_get_custom = owner.getActionCustomIcon
+    local custom_icons_by_id = {}
+    owner.getActionCustomIcon = function(self, action_id)
+        if custom_icons_by_id[action_id] ~= nil then
+            return custom_icons_by_id[action_id] or nil
+        end
+        return orig_get_custom(self, action_id)
+    end
+
+    local results = {
+        { word = "lexicon", dict = "Dict A", definition = "<p>Definition A</p>" },
+        { word = "lexicon", dict = "Dict B", definition = "<p>Definition B</p>" },
+        { word = "lexicon", dict = "Dict C", definition = "<p>Definition C</p>" },
+    }
+
+    -- 13a. Inverted saved order still emits { prev, next }
+    store[C.SETTING_ACTIONS_ORDER] = { C.ACTION_NAV_NEXT, C.ACTION_NAV_PREV }
+    owner:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
+    owner:showReviewPopup("lexicon", results)
+    local rp = currentReview()
+    T.check(rp ~= nil and #rp.actions == 2
+        and rp.actions[1].id == C.ACTION_NAV_PREV
+        and rp.actions[2].id == C.ACTION_NAV_NEXT,
+        "showReviewPopup keeps { prev, next } canonical order with inverted SETTING_ACTIONS_ORDER")
+
+    -- 13b. Incomplete saved order (migration missing ACTION_NAV_PREV) still emits { prev, next }
+    store[C.SETTING_ACTIONS_ORDER] = { C.ACTION_NAV_NEXT }
+    owner:showReviewPopup("lexicon", results)
+    rp = currentReview()
+    T.check(rp ~= nil and #rp.actions == 2
+        and rp.actions[1].id == C.ACTION_NAV_PREV
+        and rp.actions[2].id == C.ACTION_NAV_NEXT,
+        "showReviewPopup keeps { prev, next } canonical order with incomplete SETTING_ACTIONS_ORDER")
+
+    -- 13c. tap and hold_callback jump between adjacent / first / last entries
+    T.check(type(rp.actions[1].hold_callback) == "function"
+        and type(rp.actions[2].hold_callback) == "function",
+        "showReviewPopup attaches hold_callback to both prev and next buttons")
+    rp.actions[2].callback()
+    T.check(currentReview().header_counter == " · 2/3",
+        "showReviewPopup next tap advances from 1/3 to 2/3")
+    currentReview().actions[2].hold_callback()
+    T.check(currentReview().header_counter == " · 3/3",
+        "showReviewPopup next hold jumps to last entry (3/3)")
+    currentReview().actions[1].callback()
+    T.check(currentReview().header_counter == " · 2/3",
+        "showReviewPopup prev tap moves back from 3/3 to 2/3")
+    currentReview().actions[1].hold_callback()
+    T.check(currentReview().header_counter == " · 1/3",
+        "showReviewPopup prev hold jumps to first entry (1/3)")
+
+    -- 13d. Kobo Compact row 1 (fits) and row 2 wrap (long word) alignment + compact title_btn_h
+    rp = currentReview()
+    local kc_title_close = rp._close_button
+    T.check(kc_title_close ~= nil and kc_title_close:getSize().h < 44 * SCALE,
+        "Word to review keeps compact title_btn_h (< 44dp)")
+    local kc_hdr_row1 = rp:makeHeaderWithButtons(900, false)
+    local row1_btns = findButtons(kc_hdr_row1)
+    T.check(#kc_hdr_row1 == 3 and #row1_btns == 2 and row1_btns[2].padding_right == 0
+        and kc_hdr_row1:getSize().w == 900,
+        "Kobo Compact review row 1 aligns < > flush right under title Close")
+
+    local long_word = string.rep("supercalifragilistic", 3)
+    owner:showReviewPopup(long_word, results)
+    rp = currentReview()
+    local wrap_w = 320
+    local kc_hdr_row2 = rp:makeHeaderWithButtons(wrap_w, false)
+    local row2_group = kc_hdr_row2[3]
+    local row2_btns = findButtons(row2_group)
+    T.check(#kc_hdr_row2 == 3 and row2_group ~= nil and #row2_group == 2
+        and row2_group[1].width ~= nil and row2_group[1].width > 0
+        and #row2_btns == 2 and row2_btns[1].padding_left == nil and row2_btns[2].padding_right == 0
+        and row2_group:getSize().w == wrap_w,
+        "Kobo Compact review row 2 wrap puts HorizontalSpan before < > so arrows stay right-aligned under Close")
+    T.check(rp.kindle_bottom_bar_height == nil,
+        "Non-Kindle showReviewPopup leaves kindle_bottom_bar_height nil")
+
+    -- 13e. Kindle style passes kindle_bottom_bar_height
+    owner:setPopupStyle(C.POPUP_STYLE_KINDLE)
+    store[C.SETTING_KINDLE_BOTTOM_BAR_HEIGHT] = 30
+    owner:showReviewPopup("lexicon", results)
+    rp = currentReview()
+    T.check(rp.kindle_bottom_bar_height == 30
+        and rp.button_row_height == 30 * SCALE,
+        "Kindle showReviewPopup passes and applies kindle_bottom_bar_height")
+
+    -- 13f. Custom ACTION_CLOSE_POPUP icon inheritance (takes precedence over ACTION_CLOSE)
+    custom_icons_by_id[C.ACTION_CLOSE] = "/custom/auto_close.svg"
+    custom_icons_by_id[C.ACTION_CLOSE_POPUP] = false
+    owner:showReviewPopup("lexicon", results)
+    rp = currentReview()
+    T.check(rp.close_icon_file == "/custom/auto_close.svg"
+        and rp._close_button.icon_file == "/custom/auto_close.svg",
+        "showReviewPopup falls back to ACTION_CLOSE custom icon when ACTION_CLOSE_POPUP has none")
+
+    custom_icons_by_id[C.ACTION_CLOSE_POPUP] = "/custom/popup_close.svg"
+    owner:showReviewPopup("lexicon", results)
+    rp = currentReview()
+    T.check(rp.close_icon_file == "/custom/popup_close.svg"
+        and rp._close_button.icon_file == "/custom/popup_close.svg",
+        "showReviewPopup inherits custom ACTION_CLOSE_POPUP icon over ACTION_CLOSE")
+
+    U_mod.fileExists = orig_file_exists
+    G_reader_settings = orig_settings
+end
+
+-- 14. Optical Close icon sizing across all 4 styles, Kindle min top-bar clamp,
+--     inset divider height/centering at 26dp, and Word to review title bar.
+do
+    local all_styles = {
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }
+    for _, style_id in ipairs(all_styles) do
+        for _, ic_dp in ipairs({ 26, 30 }) do
+            local ic_px = ic_dp * SCALE
+            local row_h = (ic_dp == 30 and 55 or 46) * SCALE
+            -- Pinned Close (<85%)
+            local pinned_opts = {
+                style_id = style_id,
+                border_thickness = 2,
+                card_height_ratio = 0.40,
+                html_body = "<p>Pinned.</p>",
+                header_word = "lexicon",
+                pin_close_right = true,
+                button_icon_size = ic_px,
+                button_row_height = row_h,
+                actions = {
+                    { id = C.ACTION_HIGHLIGHT, spec = { icon = "appbar.search" }, callback = noop },
+                    { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+                },
+            }
+            if style_id == C.POPUP_STYLE_KINDLE then
+                pinned_opts.kindle_tabs = {
+                    { label = "Dictionary", active = true },
+                    { id = C.ACTION_HIGHLIGHT, label = "Highlight", icon = "appbar.search", callback = noop },
+                }
+                pinned_opts.kindle_pinned_close = {
+                    id = C.ACTION_CLOSE_POPUP,
+                    icon = C.ICON_CLOSE,
+                    callback = noop,
+                }
+            end
+            local p_pin = Popup:new(pinned_opts)
+            T.check(p_pin._close_button ~= nil
+                and p_pin._close_button.icon_width == ic_px
+                and p_pin._close_button.icon_height == ic_px,
+                string.format("%s pinned Close matches icon_size=%ddp", style_id, ic_dp))
+
+            -- Auto Close (>=85%)
+            local auto_opts = {
+                style_id = style_id,
+                border_thickness = 2,
+                card_height_ratio = 0.90,
+                html_body = "<p>Auto.</p>",
+                header_word = "lexicon",
+                button_icon_size = ic_px,
+                button_row_height = row_h,
+                actions = {
+                    { id = C.ACTION_HIGHLIGHT, spec = { icon = "appbar.search" }, callback = noop },
+                },
+            }
+            if style_id == C.POPUP_STYLE_KINDLE then
+                auto_opts.kindle_tabs = {
+                    { label = "Dictionary", active = true },
+                    { id = C.ACTION_HIGHLIGHT, label = "Highlight", icon = "appbar.search", callback = noop },
+                }
+            end
+            local p_auto = Popup:new(auto_opts)
+            T.check(p_auto._close_button ~= nil
+                and p_auto._close_button.icon_width == ic_px
+                and p_auto._close_button.icon_height == ic_px,
+                string.format("%s >=85%% auto Close matches icon_size=%ddp", style_id, ic_dp))
+        end
+
+        -- Word to review: uniform 22dp Close icon, 30dp title button height
+        local p_rev = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.40,
+            html_body = "<p>Review.</p>",
+            header_word = "lexicon",
+            button_icon_size = 26 * SCALE,
+            button_row_height = 46 * SCALE,
+            center_on_screen = style_id ~= C.POPUP_STYLE_KINDLE,
+            custom_title = "Word to review",
+            actions = {
+                { id = C.ACTION_NAV_PREV, spec = { icon = "chevron.left" }, callback = noop },
+                { id = C.ACTION_NAV_NEXT, spec = { icon = "chevron.right" }, callback = noop },
+            },
+        })
+        T.check(p_rev._close_button ~= nil
+            and p_rev._close_button.icon_width == 22 * SCALE
+            and p_rev._close_button.icon_height == 22 * SCALE
+            and p_rev._close_button:getSize().h == 30 * SCALE,
+            style_id .. " Word to review Close is 22dp icon inside 30dp height")
+    end
+
+    -- Kindle footer fallback (no kindle_tabs) also uncaps pinned Close
+    local p_kindle_footer = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Kindle footer fallback.</p>",
+        pin_close_right = true,
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+        },
+    })
+    T.check(p_kindle_footer._close_button ~= nil
+        and p_kindle_footer._close_button.icon_width == 26 * SCALE,
+        "Kindle footer fallback pinned Close matches 26dp icon_size")
+
+    -- Kindle defer_kindle_close at min kindle_top_bar_height = 24dp follows shrunk tab icon_size
+    local p_k_min = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Min bar.</p>",
+        pin_close_right = true,
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        kindle_top_bar_height = 24,
+        kindle_tabs = {
+            { label = "Dictionary", active = true },
+            { id = C.ACTION_HIGHLIGHT, label = "Highlight", icon = "appbar.search", callback = noop },
+        },
+        kindle_pinned_close = {
+            id = C.ACTION_CLOSE_POPUP,
+            icon = C.ICON_CLOSE,
+            callback = noop,
+        },
+    })
+    T.check(p_k_min._kindle_tab_metrics ~= nil
+        and p_k_min._kindle_tab_metrics.icon_size == 16 * SCALE
+        and p_k_min._close_button ~= nil
+        and p_k_min._close_button.icon_width == 16 * SCALE
+        and p_k_min._close_button:getSize().h == p_k_min._kindle_tab_metrics.slot_h,
+        "Kindle defer_kindle_close at top bar 24dp shrinks to tab icon_size (16dp) and matches slot_h")
+
+    -- Classic inset divider at 26dp: height == 30dp and centered within <=1px
+    local classic_w_14 = SCREEN_W - 2 * Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC).card_outer_side_margin - 4
+    local p_div_26 = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        html_body = "<p>Divider 26.</p>",
+        pin_close_right = true,
+        button_icon_size = 26 * SCALE,
+        button_row_height = 46 * SCALE,
+        actions = {
+            { id = "d1", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "d2", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "d3", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "d4", spec = { icon = "appbar.search" }, callback = noop },
+            { id = "d5", spec = { icon = "appbar.search" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { icon = C.ICON_CLOSE }, keep_open = true, callback = noop },
+        },
+    })
+    local f_div = p_div_26:makeButtons(classic_w_14)
+    local dx = 0
+    local prev_r, d_l, d_r, d_h, pin_l
+    for _, raw in ipairs(f_div) do
+        local ch = unwrapHChild(raw)
+        local cw = ch:getSize().w
+        if ch.frame and ch.label_widget then
+            if ch == p_div_26._close_button then
+                pin_l = buttonInkRange(ch, dx)
+            else
+                local _, r = buttonInkRange(ch, dx)
+                prev_r = r
+            end
+        elseif ch.dimen and ch.background ~= nil and ch.dimen.w < 10 * SCALE then
+            d_l, d_r, d_h = dx, dx + cw, ch.dimen.h
+        end
+        dx = dx + cw
+    end
+    T.check(d_h == 30 * SCALE and prev_r ~= nil and pin_l ~= nil
+        and math.abs((d_l - prev_r) - (pin_l - d_r)) <= 1,
+        string.format("Classic inset divider at 26dp is 30dp tall and centered (h=%s, L=%s, R=%s)",
+            tostring(d_h), tostring(d_l and prev_r and (d_l - prev_r)), tostring(pin_l and d_r and (pin_l - d_r))))
 end
 
 T.finish("test_popup_layout")

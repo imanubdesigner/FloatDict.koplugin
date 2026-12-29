@@ -181,7 +181,10 @@ function FloatingDictionary:genAppearanceMenu()
 		{
 			text_func = function()
 				local percent = math.floor(self:getCardHeightRatio() * 100 + 0.5)
-				return T(_("Card height: %1 % of screen"), percent)
+				if self:isCardHeightFixed() then
+					return T(_("Card height: %1 % of screen"), percent)
+				end
+				return T(_("Max card height: %1 % (auto-fit)"), percent)
 			end,
 			keep_menu_open = true,
 			callback = function(touchmenu_instance)
@@ -194,9 +197,14 @@ function FloatingDictionary:genAppearanceMenu()
 			checked_func = function()
 				return self:isCardHeightFixed()
 			end,
+			keep_menu_open = true,
 			separator = true,
-			callback = function()
+			callback = function(touchmenu_instance)
 				self:setCardHeightFixed(not self:isCardHeightFixed())
+				if touchmenu_instance then
+					touchmenu_instance.item_table = self:genAppearanceMenu()
+					touchmenu_instance:updateItems()
+				end
 			end,
 		},
 		{
@@ -268,36 +276,6 @@ function FloatingDictionary:genAppearanceMenu()
 			{
 				text = _("Kindle layout"),
 				enabled = false,
-			},
-			{
-				text = _("Use icons for Kindle tabs"),
-				help_text = _("Show each action's icon instead of full words in the Kindle top tab bar (falls back to text when no icon is set)."),
-				checked_func = function()
-					return self:isKindleTabIconsEnabled()
-				end,
-				enabled_func = is_minimal,
-				keep_menu_open = true,
-				callback = function(touchmenu_instance)
-					self:setKindleTabIconsEnabled(not self:isKindleTabIconsEnabled())
-					if touchmenu_instance then
-						touchmenu_instance.item_table = self:genAppearanceMenu()
-						touchmenu_instance:updateItems()
-					end
-				end,
-			},
-			{
-				text_func = function()
-					local icon_path = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
-					local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
-					return T(_("Dictionary tab icon: %1"), current)
-				end,
-				enabled_func = function()
-					return not self:isMinimalModeEnabled() and self:isKindleTabIconsEnabled()
-				end,
-				keep_menu_open = true,
-				callback = function(touchmenu_instance)
-					self:showActionCustomIconPicker(C.ACTION_KINDLE_DICTIONARY, touchmenu_instance, self.genAppearanceMenu)
-				end,
 			},
 			{
 				text_func = function()
@@ -1019,10 +997,14 @@ function FloatingDictionary:showCardHeightDialog(touchmenu_instance)
 	local default_percent = math.floor(C.PANEL_MAX_HEIGHT_RATIO * 100 + 0.5)
 	local current_percent = math.floor(self:getCardHeightRatio() * 100 + 0.5)
 
+	local is_fixed = self:isCardHeightFixed()
+
 	UIManager:show(SpinWidget:new{
-		title_text = _("Card height"),
+		title_text = is_fixed and _("Card height") or _("Max card height"),
 		info_text = T(
-			_("Percentage of the screen height used by the dictionary card (%1-%2)."),
+			is_fixed
+				and _("Percentage of the screen height used by the dictionary card (%1-%2).")
+				or _("Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."),
 			min_percent, max_percent
 		),
 		value = current_percent,

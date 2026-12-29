@@ -1206,3 +1206,15 @@ msgstr "Chiudi a destra"
 
 msgid "%1 (Plugin)"
 msgstr "%1 (Plugin)"
+
+msgid "Max card height"
+msgstr "Altezza max scheda"
+
+msgid "Max card height (auto-fit)"
+msgstr "Altezza max scheda (adattiva)"
+
+msgid "Max card height: %1 % (auto-fit)"
+msgstr "Altezza max scheda: %1 % (adattiva)"
+
+msgid "Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."
+msgstr "Percentuale massima dell'altezza schermo (%1-%2). Le definizioni brevi si adattano sotto questo limite."

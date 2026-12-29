@@ -78,8 +78,6 @@ local checked_disabled = {}
 for _, entry in ipairs(app_min) do
     local txt = entry.text or (entry.text_func and entry.text_func()) or ""
     if txt:find("Close button icon", 1, true)
-        or txt == "Use icons for Kindle tabs"
-        or txt:find("Dictionary tab icon", 1, true)
         or txt:find("Top bar height", 1, true)
         or txt:find("Bottom bar height", 1, true) then
         checked_disabled[#checked_disabled + 1] = txt
@@ -87,14 +85,12 @@ for _, entry in ipairs(app_min) do
             "Minimal mode disables: " .. txt)
     end
 end
-T.check(#checked_disabled == 5, "all 5 conditional rows checked under Minimal mode")
+T.check(#checked_disabled == 3, "all 3 conditional rows checked under Minimal mode")
 plugin:setMinimalModeEnabled(false)
 plugin:setCardHeightRatio(0.38)
 for _, entry in ipairs(plugin:genAppearanceMenu()) do
     local txt = entry.text or (entry.text_func and entry.text_func()) or ""
     if txt:find("Close button icon", 1, true)
-        or txt == "Use icons for Kindle tabs"
-        or txt:find("Dictionary tab icon", 1, true)
         or txt:find("Top bar height", 1, true)
         or txt:find("Bottom bar height", 1, true) then
         T.check(entry.enabled_func() == true, "normal mode re-enables: " .. txt)
@@ -155,5 +151,20 @@ plugin:setMinimalModeEnabled(false)
 plugin:setCardHeightRatio(0.38)
 lookup({ result })
 T.check(menus == 1 and previews == 1, "normal mode: small menu opens next to the card")
+
+-- 4. Minimal mode drops pinned Close across all 4 styles even when Pin Close right is enabled
+local C = load("modules/constants")
+local prev_pin = settings[C.SETTING_PIN_CLOSE_RIGHT]
+settings[C.SETTING_PIN_CLOSE_RIGHT] = true
+plugin:setMinimalModeEnabled(true)
+plugin:setCardHeightRatio(0.90)
+for _, style in ipairs(Styles.POPUP_STYLES) do
+    plugin:setPopupStyle(style.id)
+    local p = plugin:buildPreviewPayload("ephemeral", result, 1, 3)
+    T.check(p.minimal == true, style.id .. ": minimal payload suppresses chrome even with pin_close_right=true")
+end
+settings[C.SETTING_PIN_CLOSE_RIGHT] = prev_pin
+plugin:setMinimalModeEnabled(false)
+plugin:setCardHeightRatio(0.38)
 
 T.finish("test_minimal_mode")

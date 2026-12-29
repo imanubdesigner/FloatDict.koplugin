@@ -1206,3 +1206,15 @@ msgstr "Fechar à direita"
 
 msgid "%1 (Plugin)"
 msgstr "%1 (Plugin)"
+
+msgid "Max card height"
+msgstr "Altura máx. cartão"
+
+msgid "Max card height (auto-fit)"
+msgstr "Altura máx. cartão (adaptável)"
+
+msgid "Max card height: %1 % (auto-fit)"
+msgstr "Altura máx. cartão: %1 % (ajustável)"
+
+msgid "Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."
+msgstr "Percentagem máxima da altura do ecrã (%1-%2). As definições curtas ajustam-se abaixo deste limite."
