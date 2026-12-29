@@ -26,6 +26,66 @@ local Screen = Device.screen
 
 local M = {}
 
+-- Returns which of the 5 popup position modes produce distinct, physically
+-- meaningful placement for the given (ratio, fixed_height, style_id) on the
+-- current screen height. Derived from popup_widget.lua:
+--   - Kindle always forces near_word -> screen_edge.
+--   - With fixed_height == false (auto-fit), short entries shrink below max
+--     height so all non-Kindle modes remain effective even at 100%.
+--   - With fixed_height == true:
+--       * slack < 48dp (matching popup_widget.lua's _fills_screen threshold,
+--         i.e. ~32dp line + 2 * 8dp gap) disables near_word.
+--       * slack <= 0 (ratio >= 1 - top_margin / screen_height, ~97%-100% on
+--         portrait e-ink, 95% on 600px landscape) collapses screen_edge, top,
+--         center, and bottom onto the exact same card_y == top_margin.
+function M.getPositionAvailability(ratio, fixed_height, style_id)
+	ratio = tonumber(ratio) or C.PANEL_MAX_HEIGHT_RATIO
+	ratio = math.max(C.CARD_HEIGHT_RATIO_MIN, math.min(C.CARD_HEIGHT_RATIO_MAX, ratio))
+	fixed_height = fixed_height and true or false
+	style_id = style_id or C.POPUP_STYLE_DEFAULT
+
+	local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
+	local avail = {
+		[C.POPUP_POSITION_NEAR_WORD] = not is_kindle,
+		[C.POPUP_POSITION_SCREEN_EDGE] = true,
+		[C.POPUP_POSITION_TOP] = true,
+		[C.POPUP_POSITION_CENTER] = true,
+		[C.POPUP_POSITION_BOTTOM] = true,
+	}
+	if not fixed_height then
+		return avail
+	end
+
+	local screen_height = (Screen and Screen.getHeight) and Screen:getHeight() or 800
+	local edge_margin = Styles.getPopupStyleLayout(style_id).card_outer_bottom_margin or 0
+	local prelim_max_h = math.min(
+		math.max(1, math.floor(screen_height * ratio) - edge_margin),
+		math.max(1, screen_height - 2 * edge_margin)
+	)
+	local show_close_button = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
+		or (screen_height - prelim_max_h) < Screen:scaleBySize(96)
+	local top_margin = show_close_button
+		and math.max(edge_margin, C.CARD_FULLSCREEN_TOP_CLEARANCE)
+		or edge_margin
+	local max_available_height = math.max(1, screen_height - top_margin - edge_margin)
+	local max_popup_height = math.min(
+		math.max(1, math.floor(screen_height * ratio) - edge_margin),
+		max_available_height
+	)
+	local slack = max_available_height - max_popup_height
+
+	if slack < Screen:scaleBySize(48) then
+		avail[C.POPUP_POSITION_NEAR_WORD] = false
+	end
+	if slack <= 0 then
+		avail[C.POPUP_POSITION_SCREEN_EDGE] = false
+		avail[C.POPUP_POSITION_TOP] = false
+		avail[C.POPUP_POSITION_CENTER] = false
+		avail[C.POPUP_POSITION_BOTTOM] = false
+	end
+	return avail
+end
+
 function M.attach(FloatingDictionary)
 
 -- Settings menu, reorganized into logical groups -------------------------
@@ -141,6 +201,9 @@ function FloatingDictionary:genAppearanceMenu()
 				{
 					text = _("Near word (hug the selection)"),
 					radio = true,
+					enabled_func = function()
+						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_NEAR_WORD]
+					end,
 					checked_func = function()
 						return self:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD
 					end,
@@ -151,6 +214,9 @@ function FloatingDictionary:genAppearanceMenu()
 				{
 					text = _("Screen edge (top/bottom, always)"),
 					radio = true,
+					enabled_func = function()
+						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_SCREEN_EDGE]
+					end,
 					checked_func = function()
 						return self:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
 					end,
@@ -161,6 +227,9 @@ function FloatingDictionary:genAppearanceMenu()
 				{
 					text = _("Pin to top (always)"),
 					radio = true,
+					enabled_func = function()
+						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_TOP]
+					end,
 					checked_func = function()
 						return self:getPopupPositionMode() == C.POPUP_POSITION_TOP
 					end,
@@ -171,6 +240,9 @@ function FloatingDictionary:genAppearanceMenu()
 				{
 					text = _("Pin to center (always)"),
 					radio = true,
+					enabled_func = function()
+						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_CENTER]
+					end,
 					checked_func = function()
 						return self:getPopupPositionMode() == C.POPUP_POSITION_CENTER
 					end,
@@ -181,6 +253,9 @@ function FloatingDictionary:genAppearanceMenu()
 				{
 					text = _("Pin to bottom (always)"),
 					radio = true,
+					enabled_func = function()
+						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_BOTTOM]
+					end,
 					checked_func = function()
 						return self:getPopupPositionMode() == C.POPUP_POSITION_BOTTOM
 					end,
@@ -658,23 +733,18 @@ end
 -- as-is.
 function FloatingDictionary:getPopupPositionMode()
 	local saved = G_reader_settings:readSetting(C.SETTING_POPUP_POSITION_MODE)
-	-- The Kindle popup style reproduces a full-width, screen-edge-docked
-	-- panel rather than a card floating next to the selected word, so it
-	-- allows explicit "top"/"center"/"bottom" pinning but forces "near_word"
-	-- (or unset) to "screen_edge". Switching back to Classic or Kobo restores
-	-- whatever position mode was saved.
-	if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
-		if saved == C.POPUP_POSITION_TOP
-			or saved == C.POPUP_POSITION_CENTER
-			or saved == C.POPUP_POSITION_BOTTOM then
-			return saved
-		end
+	local style_id = self:getPopupStyle()
+	local mode = (type(saved) == "string" and C.VALID_POPUP_POSITION_MODES[saved])
+		and saved
+		or C.POPUP_POSITION_NEAR_WORD
+	-- Keep the saved preference intact so lowering card height, turning Fixed
+	-- card height off, or leaving Kindle restores it automatically.
+	local avail = M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), style_id)
+	if mode == C.POPUP_POSITION_NEAR_WORD and not avail[C.POPUP_POSITION_NEAR_WORD]
+		and avail[C.POPUP_POSITION_SCREEN_EDGE] then
 		return C.POPUP_POSITION_SCREEN_EDGE
 	end
-	if type(saved) == "string" and C.VALID_POPUP_POSITION_MODES[saved] then
-		return saved
-	end
-	return C.POPUP_POSITION_NEAR_WORD
+	return mode
 end
 
 function FloatingDictionary:setPopupPositionMode(mode)

@@ -21,6 +21,7 @@ local function requireLocal(name)
 	return package.loaded[key]
 end
 
+local AppearanceSettings = requireLocal("modules/appearance_settings")
 local C = requireLocal("modules/constants")
 local L10n = requireLocal("l10n")
 local PickerUI = requireLocal("modules/picker_ui")
@@ -582,8 +583,23 @@ function PopupAppearanceEditor:build()
 	end
 	y = header_y + self.header_h + S(6)
 
+	local pos_avail = AppearanceSettings.getPositionAvailability(ratio, fixed_height, style_id)
+	local all_pos_disabled = not (
+		pos_avail[C.POPUP_POSITION_NEAR_WORD]
+		or pos_avail[C.POPUP_POSITION_SCREEN_EDGE]
+		or pos_avail[C.POPUP_POSITION_TOP]
+		or pos_avail[C.POPUP_POSITION_CENTER]
+		or pos_avail[C.POPUP_POSITION_BOTTOM]
+	)
+	local effective_pos_mode = pos_mode
+	if not all_pos_disabled
+		and effective_pos_mode == C.POPUP_POSITION_NEAR_WORD
+		and not pos_avail[C.POPUP_POSITION_NEAR_WORD] then
+		effective_pos_mode = C.POPUP_POSITION_SCREEN_EDGE
+	end
+
 	-- Wireframe live preview
-	y = self:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height) + S(6)
+	y = self:buildWireframePreview(y, style_id, effective_pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height) + S(6)
 
 	-- Segmented: Style
 	local style_opts = {}
@@ -602,12 +618,12 @@ function PopupAppearanceEditor:build()
 	end
 	y = self:buildSegmented(y, self.seg_h, style_opts, false) + S(6)
 
-	-- Segmented: Position (Near word disabled when Kindle; Top/Center/Bottom always allowed)
+	-- Segmented: Position (driven by AppearanceSettings.getPositionAvailability)
 	y = self:buildSegmented(y, self.seg_h, {
 		{
 			text = _("Near word"),
-			selected = pos_mode == C.POPUP_POSITION_NEAR_WORD,
-			disabled = is_kindle,
+			selected = effective_pos_mode == C.POPUP_POSITION_NEAR_WORD,
+			disabled = not pos_avail[C.POPUP_POSITION_NEAR_WORD],
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_NEAR_WORD and self.set_position then
 					self.set_position(C.POPUP_POSITION_NEAR_WORD)
@@ -617,7 +633,8 @@ function PopupAppearanceEditor:build()
 		},
 		{
 			text = _("Screen edge"),
-			selected = pos_mode == C.POPUP_POSITION_SCREEN_EDGE,
+			selected = effective_pos_mode == C.POPUP_POSITION_SCREEN_EDGE,
+			disabled = not pos_avail[C.POPUP_POSITION_SCREEN_EDGE],
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_SCREEN_EDGE and self.set_position then
 					self.set_position(C.POPUP_POSITION_SCREEN_EDGE)
@@ -627,7 +644,8 @@ function PopupAppearanceEditor:build()
 		},
 		{
 			text = _("Top"),
-			selected = pos_mode == C.POPUP_POSITION_TOP,
+			selected = effective_pos_mode == C.POPUP_POSITION_TOP,
+			disabled = not pos_avail[C.POPUP_POSITION_TOP],
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_TOP and self.set_position then
 					self.set_position(C.POPUP_POSITION_TOP)
@@ -637,7 +655,8 @@ function PopupAppearanceEditor:build()
 		},
 		{
 			text = _("Center"),
-			selected = pos_mode == C.POPUP_POSITION_CENTER,
+			selected = effective_pos_mode == C.POPUP_POSITION_CENTER,
+			disabled = not pos_avail[C.POPUP_POSITION_CENTER],
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_CENTER and self.set_position then
 					self.set_position(C.POPUP_POSITION_CENTER)
@@ -647,7 +666,8 @@ function PopupAppearanceEditor:build()
 		},
 		{
 			text = _("Bottom"),
-			selected = pos_mode == C.POPUP_POSITION_BOTTOM,
+			selected = effective_pos_mode == C.POPUP_POSITION_BOTTOM,
+			disabled = not pos_avail[C.POPUP_POSITION_BOTTOM],
 			on_tap = function()
 				if pos_mode ~= C.POPUP_POSITION_BOTTOM and self.set_position then
 					self.set_position(C.POPUP_POSITION_BOTTOM)
@@ -655,7 +675,7 @@ function PopupAppearanceEditor:build()
 				end
 			end,
 		},
-	}, false) + S(4)
+	}, all_pos_disabled) + S(4)
 
 	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant),
 	-- followed by a full-width Card transition animations toggle

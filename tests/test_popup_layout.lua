@@ -3501,4 +3501,170 @@ do
         string.format("PopupWidget full appearance matrix passed %d/%d combinations", matrix_ok, matrix_total))
 end
 
+-- 16. Position availability matches real Popup geometry on 1264x1680 (S=2)
+--     and across standard e-ink resolutions (600x800, 1072x1448, 1236x1648,
+--     landscape 800x600).
+do
+    local AppearanceSettings = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
+    local short_html_16 = "<p>Brief.</p>"
+    local near_gap_16 = math.floor(8 * SCALE)
+
+    -- 16a. Fixed 95% on 1264x1680 (S=2): slack = 24px < 48dp (96px), so
+    --      near_word fails even on extreme top/bottom lines while top/center/bottom
+    --      remain distinct (card_y differs by 24px).
+    local avail_95_fix = AppearanceSettings.getPositionAvailability(0.95, true, C.POPUP_STYLE_CLASSIC)
+    T.check(avail_95_fix[C.POPUP_POSITION_NEAR_WORD] == false
+        and avail_95_fix[C.POPUP_POSITION_SCREEN_EDGE] == true
+        and avail_95_fix[C.POPUP_POSITION_TOP] == true
+        and avail_95_fix[C.POPUP_POSITION_CENTER] == true
+        and avail_95_fix[C.POPUP_POSITION_BOTTOM] == true,
+        "1264x1680 fixed 95%: near_word disabled, edge/top/center/bottom still enabled")
+
+    local p95_top_edge = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.95,
+        fixed_height = true,
+        html_body = short_html_16,
+        boxes = { { x = 100, y = C.CARD_FULLSCREEN_TOP_CLEARANCE, w = 120, h = 40 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local p95_top = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.95,
+        fixed_height = true,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_TOP,
+    })
+    local p95_center = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.95,
+        fixed_height = true,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_CENTER,
+    })
+    local p95_bottom = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 0.95,
+        fixed_height = true,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_BOTTOM,
+    })
+    T.check(p95_top_edge.card_y == SCREEN_H - Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC).card_outer_bottom_margin - p95_top_edge.height
+        and p95_top_edge._fills_screen == true,
+        "1264x1680 fixed 95%: near_word collapses to screen_edge even for topmost line")
+    T.check(p95_top.card_y < p95_center.card_y and p95_center.card_y < p95_bottom.card_y,
+        string.format("1264x1680 fixed 95%%: top/center/bottom remain distinct (%d < %d < %d)",
+            p95_top.card_y, p95_center.card_y, p95_bottom.card_y))
+
+    -- 16b. Fixed 100% on 1264x1680 (S=2): slack == 0, all 5 disabled, and
+    --      top/center/bottom/screen_edge/near_word all produce identical card_y & height.
+    for _, style_id in ipairs({ C.POPUP_STYLE_CLASSIC, C.POPUP_STYLE_KOBO, C.POPUP_STYLE_KINDLE }) do
+        local avail_100 = AppearanceSettings.getPositionAvailability(1.00, true, style_id)
+        T.check(not avail_100[C.POPUP_POSITION_NEAR_WORD]
+            and not avail_100[C.POPUP_POSITION_SCREEN_EDGE]
+            and not avail_100[C.POPUP_POSITION_TOP]
+            and not avail_100[C.POPUP_POSITION_CENTER]
+            and not avail_100[C.POPUP_POSITION_BOTTOM],
+            style_id .. " 1264x1680 fixed 100%: all 5 position modes disabled")
+
+        local ys, hs = {}, {}
+        for _, mode in ipairs({
+            C.POPUP_POSITION_NEAR_WORD,
+            C.POPUP_POSITION_SCREEN_EDGE,
+            C.POPUP_POSITION_TOP,
+            C.POPUP_POSITION_CENTER,
+            C.POPUP_POSITION_BOTTOM,
+        }) do
+            local p100 = Popup:new({
+                style_id = style_id,
+                card_height_ratio = 1.00,
+                fixed_height = true,
+                html_body = short_html_16,
+                boxes = { { x = 100, y = 200, w = 120, h = 40 } },
+                popup_position_mode = mode,
+            })
+            ys[#ys + 1] = p100.card_y
+            hs[#hs + 1] = p100.height
+        end
+        local all_eq = true
+        for i = 2, #ys do
+            if ys[i] ~= ys[1] or hs[i] ~= hs[1] then all_eq = false end
+        end
+        T.check(all_eq, style_id .. " 1264x1680 fixed 100%: all 5 modes yield identical card_y and height")
+    end
+
+    -- 16c. Auto-fit 100% on 1264x1680: short entry still hugs word and keeps top/center/bottom distinct.
+    local avail_100_auto = AppearanceSettings.getPositionAvailability(1.00, false, C.POPUP_STYLE_CLASSIC)
+    T.check(avail_100_auto[C.POPUP_POSITION_NEAR_WORD]
+        and avail_100_auto[C.POPUP_POSITION_SCREEN_EDGE]
+        and avail_100_auto[C.POPUP_POSITION_TOP]
+        and avail_100_auto[C.POPUP_POSITION_CENTER]
+        and avail_100_auto[C.POPUP_POSITION_BOTTOM],
+        "1264x1680 auto-fit 100% Classic: all 5 position modes stay enabled")
+    local p100_near = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 1.00,
+        fixed_height = false,
+        html_body = short_html_16,
+        boxes = { { x = 100, y = 200, w = 120, h = 40 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local p100_top = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 1.00,
+        fixed_height = false,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_TOP,
+    })
+    local p100_ctr = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 1.00,
+        fixed_height = false,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_CENTER,
+    })
+    local p100_bot = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        card_height_ratio = 1.00,
+        fixed_height = false,
+        html_body = short_html_16,
+        popup_position_mode = C.POPUP_POSITION_BOTTOM,
+    })
+    T.check(p100_near.card_y == 240 + near_gap_16,
+        "1264x1680 auto-fit 100%: short entry still hugs word with 8dp gap")
+    T.check(p100_top.card_y < p100_ctr.card_y and p100_ctr.card_y < p100_bot.card_y,
+        "1264x1680 auto-fit 100%: short entry keeps top/center/bottom distinct")
+
+    -- 16d. Multi-resolution threshold verification (600x800, 1072x1448, 1236x1648, landscape 800x600)
+    --      via Screen:getHeight() / scaleBySize() without mutating layout tables.
+    local orig_h, orig_s = SCREEN_H, SCALE
+    local dev_screen = package.loaded["device"].screen
+    local orig_get_h, orig_scale = dev_screen.getHeight, dev_screen.scaleBySize
+    for _, res in ipairs({
+        { name = "600x800",   h = 800,  s = 1.0,   r90_near = true,  r95_all_off = false },
+        { name = "1072x1448", h = 1448, s = 1.875, r90_near = false, r95_all_off = false },
+        { name = "1236x1648", h = 1648, s = 1.875, r90_near = true,  r95_all_off = false },
+        { name = "800x600",   h = 600,  s = 1.0,   r90_near = false, r95_all_off = true  },
+    }) do
+        SCREEN_H, SCALE = res.h, res.s
+        dev_screen.getHeight = function() return res.h end
+        dev_screen.scaleBySize = function(_, n) return math.floor(n * res.s + 0.5) end
+        local prev_top_clr = C.CARD_FULLSCREEN_TOP_CLEARANCE
+        C.CARD_FULLSCREEN_TOP_CLEARANCE = dev_screen:scaleBySize(30)
+        local a90 = AppearanceSettings.getPositionAvailability(0.90, true, C.POPUP_STYLE_CLASSIC)
+        local a95 = AppearanceSettings.getPositionAvailability(0.95, true, C.POPUP_STYLE_CLASSIC)
+        local a100 = AppearanceSettings.getPositionAvailability(1.00, true, C.POPUP_STYLE_CLASSIC)
+        C.CARD_FULLSCREEN_TOP_CLEARANCE = prev_top_clr
+        T.check(a90[C.POPUP_POSITION_NEAR_WORD] == res.r90_near
+            and a95[C.POPUP_POSITION_NEAR_WORD] == false
+            and a95[C.POPUP_POSITION_TOP] == (not res.r95_all_off)
+            and a100[C.POPUP_POSITION_TOP] == false,
+            string.format("resolution %s: 90%% near=%s 95%% all_off=%s 100%% all_off=true",
+                res.name, tostring(res.r90_near), tostring(res.r95_all_off)))
+    end
+    SCREEN_H, SCALE = orig_h, orig_s
+    dev_screen.getHeight = orig_get_h
+    dev_screen.scaleBySize = orig_scale
+end
+
 T.finish("test_popup_layout")
