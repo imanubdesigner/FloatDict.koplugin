@@ -664,6 +664,97 @@ function FloatingDictionaryPopup:init()
 		end
 	end
 
+	self.height = fixed_height + html_height
+	local target_y
+	if not self.center_on_screen then
+		-- Hug the card as close as possible to the actual selection, the
+		-- same way the small "Highlight / Add Note" menu (FloatingActionMenu)
+		-- already does: just above or just below the selection's own
+		-- bounding box, rather than flush against the top/bottom screen
+		-- edge. anchor_top (from shouldAnchorTop) still decides which side
+		-- is preferred; if that preferred side doesn't actually have room,
+		-- fall back to whichever side does. In "near_word" mode, when neither
+		-- side fits the full card height, shrink the HTML viewport to fit the
+		-- roomier side so the card never overlaps the selected word. Only
+		-- skip selection boxes when no usable boxes exist OR when the user
+		-- explicitly chose an edge-anchored mode ("screen_edge", "top",
+		-- "bottom").
+		local gap = Screen:scaleBySize(8)
+		local sel_top, sel_bottom
+		local is_edge_mode = self.popup_position_mode == C.POPUP_POSITION_SCREEN_EDGE
+			or self.popup_position_mode == C.POPUP_POSITION_TOP
+			or self.popup_position_mode == C.POPUP_POSITION_BOTTOM
+		if not is_edge_mode then
+			for _, box in ipairs(self.boxes or {}) do
+				if type(box) == "table" and box.y and box.h then
+					local y0, y1 = box.y, box.y + box.h
+					sel_top = sel_top and math.min(sel_top, y0) or y0
+					sel_bottom = sel_bottom and math.max(sel_bottom, y1) or y1
+				end
+			end
+		end
+
+		local min_y = top_margin
+		local max_bottom = screen_height - bottom_margin
+		local max_y = max_bottom - self.height
+		if sel_top and sel_bottom then
+			local sel_y0 = math.floor(sel_top)
+			local sel_y1 = math.ceil(sel_bottom)
+			local top_candidate = sel_y0 - gap - self.height
+			local bottom_candidate = sel_y1 + gap
+			local fits_top = top_candidate >= min_y
+			local fits_bottom = (bottom_candidate + self.height) <= max_bottom
+
+			if self.anchor_top and fits_top then
+				target_y = top_candidate
+			elseif not self.anchor_top and fits_bottom then
+				target_y = bottom_candidate
+			elseif fits_top then
+				target_y = top_candidate
+			elseif fits_bottom then
+				target_y = bottom_candidate
+			else
+				local avail_above = sel_y0 - gap - min_y
+				local avail_below = max_bottom - (sel_y1 + gap)
+				local place_above = (avail_above > avail_below)
+					or (avail_above == avail_below and self.anchor_top)
+				local max_side_h = place_above and avail_above or avail_below
+				local capped_html_h = math.floor(max_side_h - fixed_height)
+				if capped_html_h >= min_html_height and self.height > max_side_h then
+					local resized = self:resizeHtmlWidget(self.htmlwidget, capped_html_h, true)
+					if resized == nil then
+						local capped_widget = self:makeHtmlWidget(content_width, capped_html_h, self.html_body)
+						local old_widget = self.htmlwidget
+						self.htmlwidget = capped_widget
+						self:freeHtmlWidget(old_widget)
+						resized = true
+					end
+					if resized then
+						html_height = capped_html_h
+						self.height = fixed_height + html_height
+						target_y = place_above and (sel_y0 - gap - self.height) or (sel_y1 + gap)
+					end
+				end
+				if not target_y then
+					if max_y < min_y then
+						target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
+					else
+						-- Extreme fallback when neither side has room even at
+						-- min_html_height: clamp fully on screen.
+						target_y = self.anchor_top and top_candidate or bottom_candidate
+						target_y = math.max(min_y, math.min(target_y, max_y))
+					end
+				end
+			end
+		elseif max_y < min_y then
+			target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
+		else
+			-- No usable selection boxes (or edge mode): anchor cleanly inside
+			-- the top safe-area and bottom outer margins.
+			target_y = self.anchor_top and min_y or max_y
+		end
+	end
+
 	if self.initial_scroll_to_bottom and self.htmlwidget and self.htmlwidget.htmlbox_widget then
 		local box = self.htmlwidget.htmlbox_widget
 		if box.page_count and box.page_count > 1 and box.setPageNumber then
@@ -674,7 +765,6 @@ function FloatingDictionaryPopup:init()
 		end
 	end
 
-	self.height = fixed_height + html_height
 	self._fills_screen = (max_available_height - self.height) < Screen:scaleBySize(48)
 
 	local body_rows = {}
@@ -759,68 +849,6 @@ function FloatingDictionaryPopup:init()
 			})
 		end
 	else
-		-- Hug the card as close as possible to the actual selection, the
-		-- same way the small "Highlight / Add Note" menu (FloatingActionMenu)
-		-- already does: just above or just below the selection's own
-		-- bounding box, rather than flush against the top/bottom screen
-		-- edge. anchor_top (from shouldAnchorTop) still decides which side
-		-- is preferred; if that preferred side doesn't actually have room,
-		-- fall back to whichever side does, and only fall back to the plain
-		-- edge-anchored position when no selection boxes are available at
-		-- all (shouldn't normally happen), OR when the user has explicitly
-		-- chosen "screen_edge" positioning mode (see
-		-- FloatingDictionary:getPopupPositionMode) -- in which case this
-		-- skips straight to that same edge-anchored fallback on purpose,
-		-- ignoring self.boxes entirely, for a fixed/predictable spot.
-		local gap = Screen:scaleBySize(8)
-		local sel_top, sel_bottom
-		local is_edge_mode = self.popup_position_mode == C.POPUP_POSITION_SCREEN_EDGE
-			or self.popup_position_mode == C.POPUP_POSITION_TOP
-			or self.popup_position_mode == C.POPUP_POSITION_BOTTOM
-		if not is_edge_mode then
-			for _, box in ipairs(self.boxes or {}) do
-				if type(box) == "table" and box.y and box.h then
-					local y0, y1 = box.y, box.y + box.h
-					sel_top = sel_top and math.min(sel_top, y0) or y0
-					sel_bottom = sel_bottom and math.max(sel_bottom, y1) or y1
-				end
-			end
-		end
-
-		local min_y = top_margin
-		local max_y = screen_height - self.height - bottom_margin
-		local target_y
-		if sel_top and sel_bottom then
-			local top_candidate = sel_top - gap - self.height
-			local bottom_candidate = sel_bottom + gap
-			local fits_top = top_candidate >= min_y
-			local fits_bottom = (bottom_candidate + self.height) <= (screen_height - bottom_margin)
-
-			if self.anchor_top and fits_top then
-				target_y = top_candidate
-			elseif not self.anchor_top and fits_bottom then
-				target_y = bottom_candidate
-			elseif fits_top then
-				target_y = top_candidate
-			elseif fits_bottom then
-				target_y = bottom_candidate
-			elseif max_y < min_y then
-				target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
-			else
-				-- Neither side has room without running off screen: clamp
-				-- fully on screen, closest to the preferred side, rather
-				-- than letting the card fall off the edge.
-				target_y = self.anchor_top and top_candidate or bottom_candidate
-				target_y = math.max(min_y, math.min(target_y, max_y))
-			end
-		elseif max_y < min_y then
-			target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
-		else
-			-- No usable selection boxes (or screen_edge mode): anchor cleanly
-			-- inside the top safe-area and bottom outer margins.
-			target_y = self.anchor_top and min_y or max_y
-		end
-
 		self.card_y = math.max(0, math.floor(target_y))
 		self[1] = VerticalGroup:new({
 			VerticalSpan:new({ width = self.card_y }),
@@ -2141,9 +2169,10 @@ end
 -- Resize an existing ScrollHtmlWidget in place by re-laying out its already
 -- parsed MuPDF document, avoiding a second openDocumentFromText() call and
 -- duplicate widget allocation on short/medium definitions.
--- Returns true if resized, false if shrinking caused overflow (reverted), or
--- nil when the widget lacks document:layoutDocument (caller should fall back).
-function FloatingDictionaryPopup:resizeHtmlWidget(widget, new_height)
+-- Returns true if resized, false if shrinking caused overflow (reverted,
+-- unless allow_overflow is true), or nil when the widget lacks
+-- document:layoutDocument (caller should fall back).
+function FloatingDictionaryPopup:resizeHtmlWidget(widget, new_height, allow_overflow)
 	local box = widget and widget.htmlbox_widget
 	local doc = box and box.document
 	if not (box and doc and type(doc.layoutDocument) == "function" and type(doc.getPages) == "function") then
@@ -2170,7 +2199,7 @@ function FloatingDictionaryPopup:resizeHtmlWidget(widget, new_height)
 		pcall(doc.layoutDocument, doc, box_w, old_h, self.doc_font_size)
 		return nil
 	end
-	if pages > 1 then
+	if not allow_overflow and pages > 1 then
 		if box_dimen then
 			box_dimen.h = old_h
 		end

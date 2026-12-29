@@ -1572,6 +1572,110 @@ do
     T.check(p_bot:onSwipeFollow(nil, { direction = "south" }) == true and closed_bot == 1,
         "POPUP_POSITION_BOTTOM dismisses on south swipe")
 
+    -- Near word mode always keeps a vertical safety gap (8dp) above and below
+    -- the selected word, even when a tall/50% card straddles the midpoint.
+    local near_gap = math.floor(8 * SCALE)
+    local p_near_above = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        card_height_ratio = 0.40,
+        fixed_height = true,
+        html_body = "<p>Definition.</p>",
+        anchor_top = true,
+        boxes = { { x = 300, y = 1100, w = 160, h = 40 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    T.check(p_near_above.card_y + p_near_above.height == 1100 - near_gap,
+        "near_word anchored above keeps full 8dp gap above selection")
+
+    local p_near_below = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        card_height_ratio = 0.40,
+        fixed_height = true,
+        html_body = "<p>Definition.</p>",
+        anchor_top = false,
+        boxes = { { x = 300, y = 240.4, w = 160, h = 40.3 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    T.check(p_near_below.card_y == math.ceil(240.4 + 40.3) + near_gap,
+        "near_word anchored below keeps full 8dp gap even with fractional box")
+
+    local mid_y, mid_h = 825, 42
+    local p_near_mid = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        card_height_ratio = 0.50,
+        fixed_height = true,
+        html_body = "<p>Long definition.</p>",
+        anchor_top = true,
+        boxes = { { x = 600, y = mid_y, w = 180, h = mid_h } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local kobo_edge = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_bottom_margin
+    T.check(p_near_mid.card_y >= kobo_edge
+        and p_near_mid.height < math.floor(SCREEN_H * 0.50) - kobo_edge
+        and p_near_mid.card_y + p_near_mid.height <= mid_y - near_gap,
+        string.format(
+            "near_word 50%% card near midpoint shrinks to keep 8dp gap above word (y=%d h=%d word=%d)",
+            p_near_mid.card_y, p_near_mid.height, mid_y))
+
+    local p_near_mid_below = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        card_height_ratio = 0.50,
+        fixed_height = true,
+        html_body = "<p>Long definition.</p>",
+        anchor_top = false,
+        boxes = { { x = 600, y = 796, w = 180, h = 42 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    T.check(p_near_mid_below.card_y >= 796 + 42 + near_gap
+        and p_near_mid_below.height < math.floor(SCREEN_H * 0.50) - kobo_edge
+        and p_near_mid_below.card_y + p_near_mid_below.height <= SCREEN_H - kobo_edge,
+        string.format(
+            "near_word 50%% card below midpoint shrinks to keep 8dp gap below word (y=%d h=%d)",
+            p_near_mid_below.card_y, p_near_mid_below.height))
+
+    -- resizeHtmlWidget(..., allow_overflow=true) resizes multi-page HTML in place.
+    local sb_stub = { height = 400, enable = false, dimen = { h = 400 } }
+    local updated_sb = false
+    local reset_hg = false
+    local freed_bb = false
+    local box_stub
+    box_stub = {
+        dimen = { w = 500, h = 400 },
+        document = {
+            layoutDocument = function(_, _, h) box_stub._laid_h = h end,
+            getPages = function() return 3 end,
+        },
+        freeBb = function() freed_bb = true end,
+    }
+    local hw_stub = {
+        width = 500,
+        height = 400,
+        dimen = { h = 400 },
+        htmlbox_widget = box_stub,
+        v_scroll_bar = sb_stub,
+        _updateScrollBar = function() updated_sb = true end,
+        [1] = { resetLayout = function() reset_hg = true end },
+    }
+    local resized_ok = Popup.resizeHtmlWidget(p_near_mid, hw_stub, 320, true)
+    T.check(resized_ok == true and hw_stub.height == 320 and box_stub._laid_h == 320
+        and box_stub.page_count == 3 and sb_stub.enable == true and sb_stub.height == 320
+        and freed_bb == true and updated_sb == true and reset_hg == true,
+        "resizeHtmlWidget allow_overflow=true shrinks multi-page HTML and enables scrollbar")
+
+    -- Screen edge mode remains untouched and ignores selection boxes.
+    local p_edge_mode = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        card_height_ratio = 0.50,
+        fixed_height = true,
+        html_body = "<p>Edge.</p>",
+        anchor_top = true,
+        boxes = { { x = 600, y = mid_y, w = 180, h = mid_h } },
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(p_edge_mode.card_y == kobo_edge
+        and p_edge_mode.height == math.floor(SCREEN_H * 0.50) - kobo_edge,
+        "screen_edge ignores selection boxes and keeps full configured height")
+
     -- Fixed card height vs dynamic height for short content
     local expected_fixed_h = math.floor(SCREEN_H * 0.45) - edge
     local p_dyn = Popup:new({
