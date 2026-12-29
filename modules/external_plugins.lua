@@ -552,7 +552,8 @@ end
 -- inspect the definition/sentence selection), then closes FloatDict's own
 -- cards and clears the original highlight once any window opened by the
 -- plugin closes (tracked generically on UIManager._window_stack).
-function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_hold, skip_anim)
+function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_hold, skip_anim, opts)
+	opts = opts or {}
 	if not candidate or candidate.disabled then
 		if type(self.closeActionMenu) == "function" then
 			self:closeActionMenu(true)
@@ -561,7 +562,14 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 	end
 	local cb = (is_hold and candidate.hold_callback) or candidate.callback
 	if type(cb) ~= "function" then
+		if opts.notify_on_error and type(self.notify) == "function" then
+			self:notify(_("Action not supported in this view."))
+		end
 		return true
+	end
+
+	if type(opts.before_callback) == "function" then
+		pcall(opts.before_callback)
 	end
 
 	-- Widgets already on screen: whatever appears after the callback and is
@@ -576,16 +584,98 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 	local ok, err = pcall(cb)
 	if not ok then
 		logger.warn("FloatingDictionary: external dict button failed:", err)
+		if opts.notify_on_error and type(self.notify) == "function" then
+			self:notify(_("Action not supported in this view."))
+		end
+		if opts.keep_card_on_error then
+			return true
+		end
 	end
 
 	-- Small menu and dictionary cards vanish after the callback has read any
 	-- live popup/selection state, without touching newly opened plugin windows.
-	self:closeAllCards(false, skip_anim)
+	if type(opts.close_card) == "function" then
+		pcall(opts.close_card)
+	end
+	if type(self.closeAllCards) == "function" then
+		self:closeAllCards(false, skip_anim)
+	end
 
 	self:armExternalHighlightCleanup(dict_self, before, {
 		keep_highlight_on_open = M.shouldKeepHighlightOnOpen(candidate),
 	})
 	return true
+end
+
+-- Safe adapter for discovering external plugin buttons from non-dictionary
+-- floating cards (Translate, Wikipedia). Shallow-copies any supplied result
+-- table so callers' original data is never mutated, and traps discovery errors.
+function FloatingDictionary:discoverContextExternalButtons(context_id, opts)
+	if type(self.discoverExternalButtons) ~= "function" then
+		return {}
+	end
+	opts = opts or {}
+	local word = tostring(opts.word or "")
+	local definition = tostring(opts.definition or "")
+	local is_wiki = (context_id == "wikipedia")
+	local result
+	if type(opts.result) == "table" then
+		result = {}
+		for k, v in pairs(opts.result) do
+			result[k] = v
+		end
+		if opts.word ~= nil and opts.word ~= "" then
+			result.word = word
+		end
+		if opts.definition ~= nil then
+			result.definition = definition
+		end
+		if result.dict == nil then
+			result.dict = opts.dictionary or (is_wiki and _("Wikipedia") or _("Translate"))
+		end
+		if result.lang == nil and opts.lang ~= nil then
+			result.lang = opts.lang
+		end
+	else
+		result = {
+			word = word,
+			definition = definition,
+			dict = opts.dictionary or (is_wiki and _("Wikipedia") or _("Translate")),
+			lang = opts.lang,
+			is_html = opts.is_html == true,
+			images = opts.images,
+			ifo_lang = (opts.source_lang or opts.target_lang) and {
+				lang_in = opts.source_lang,
+				lang_out = opts.target_lang,
+			} or nil,
+		}
+	end
+	local results = opts.results or { result }
+	local dict_self = opts.dict_self or (self.ui and self.ui.dictionary)
+	local ok, specs = pcall(function()
+		return self:discoverExternalButtons(
+			dict_self,
+			word,
+			result,
+			opts.result_index or 1,
+			results,
+			opts.boxes,
+			opts.link,
+			opts.include_hidden,
+			{
+				context = context_id,
+				is_wiki = is_wiki,
+				is_wiki_fullpage = false,
+				popup = opts.popup,
+				ui_highlight = opts.ui_highlight,
+			}
+		)
+	end)
+	if not ok or type(specs) ~= "table" then
+		logger.warn("FloatingDictionary: context external button discovery failed:", context_id, specs)
+		return {}
+	end
+	return specs
 end
 
 -- Clears the selection/highlight of the original word once the window the
@@ -690,7 +780,7 @@ end
 -- include_hidden = true is used by the settings menu: returns every button
 -- regardless of the show/hide choices (and ignores show_func), so each can be
 -- toggled individually.
-function FloatingDictionary:discoverExternalButtons(dict_self, word, result, result_index, results, boxes, link, include_hidden)
+function FloatingDictionary:discoverExternalButtons(dict_self, word, result, result_index, results, boxes, link, include_hidden, context_opts)
 	if not include_hidden and not self:isShowExternalButtonsEnabled() then
 		return {}
 	end
@@ -700,6 +790,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 	end
 
 	result = result or {}
+	local ctx_name = context_opts and context_opts.context or "dictionary"
 
 	-- Harmless stand-in for the real ButtonTable widget. Covers third-party
 	-- callbacks that poke at self.button_table (e.g. to refresh a button's
@@ -715,8 +806,11 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		getButtonById = function() return dummy_button end,
 	}
 
-	local active_hl = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+	local active_hl = (context_opts and context_opts.ui_highlight)
+		or (dict_self and dict_self.highlight)
+		or (self.ui and self.ui.highlight)
 	local sel = (active_hl and active_hl.selected_text)
+		or (active_hl and active_hl.selected_text_backup)
 		or (self.selection_snapshot and self.selection_snapshot.selected_text)
 	local pos0 = sel and sel.pos0 or nil
 	local pos1 = sel and sel.pos1 or nil
@@ -739,8 +833,8 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		selected_link = link,
 		pos0 = pos0,
 		pos1 = pos1,
-		is_wiki = false,
-		is_wiki_fullpage = false,
+		is_wiki = (context_opts and context_opts.is_wiki == true) or false,
+		is_wiki_fullpage = (context_opts and context_opts.is_wiki_fullpage == true) or false,
 
 		dict_index = result_index or 1,
 		dictionary = result.dict,
@@ -764,14 +858,20 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 		-- Resolve live htmlwidget lazily so plugins inspecting shw_widget or
 		-- definition_widget during their callback see the active card's widget.
 		__index = function(_, key)
-			if key == "shw_widget" then
-				return plugin_owner.current_popup and plugin_owner.current_popup.htmlwidget or nil
-			elseif key == "definition_widget" then
-				local hw = plugin_owner.current_popup and plugin_owner.current_popup.htmlwidget
-				if hw then
-					return { hw }
+			if key == "shw_widget" or key == "definition_widget" then
+				local active_popup
+				if ctx_name == "translate" then
+					active_popup = plugin_owner.translate_popup or (context_opts and context_opts.popup)
+				elseif ctx_name == "wikipedia" then
+					active_popup = plugin_owner.wiki_popup or (context_opts and context_opts.popup)
+				else
+					active_popup = plugin_owner.current_popup or (context_opts and context_opts.popup)
 				end
-				return nil
+				local hw = active_popup and active_popup.htmlwidget or nil
+				if key == "shw_widget" then
+					return hw
+				end
+				return hw and { hw } or nil
 			end
 		end,
 	})
@@ -936,7 +1036,10 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 
 		local hl_arg = active_hl
 		if not (hl_arg and hl_arg.selected_text) then
-			hl_arg = { ui = self.ui, selected_text = { text = word or "" } }
+			local fallback_sel = (active_hl and active_hl.selected_text_backup)
+				or (self.selection_snapshot and self.selection_snapshot.selected_text)
+				or { text = word or "" }
+			hl_arg = { ui = self.ui, selected_text = fallback_sel }
 		end
 
 		for _, idx in ipairs(hl_ids) do

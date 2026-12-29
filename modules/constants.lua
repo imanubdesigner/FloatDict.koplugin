@@ -178,6 +178,44 @@ Constants.SETTING_FONT_FAMILY = "floatingdictionary_font_family"
 -- FastDict: whether instant (in-process) lookups are enabled.
 Constants.SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
 
+-- Floating Translate & Floating Wikipedia (independent toggles, default ON).
+Constants.SETTING_FLOATING_TRANSLATE_ENABLED = "floatingdictionary_floating_translate_enabled"
+Constants.SETTING_TRANSLATE_ENGINE = "floatingdictionary_translate_engine"
+Constants.SETTING_TRANSLATE_DEEPL_KEY = "floatingdictionary_translate_deepl_key"
+Constants.SETTING_TRANSLATE_GEMINI_KEY = "floatingdictionary_translate_gemini_key"
+Constants.SETTING_TRANSLATE_GEMINI_MODEL = "floatingdictionary_translate_gemini_model"
+Constants.SETTING_TRANSLATE_SHOW_HEADER = "floatingdictionary_translate_show_header"
+Constants.SETTING_TRANSLATE_INHERIT_BUTTONS = "floatingdictionary_translate_inherit_buttons"
+Constants.SETTING_TRANSLATE_BUTTONS_ORDER = "floatingdictionary_translate_buttons_order"
+Constants.SETTING_TRANSLATE_VISIBLE_BUTTONS = "floatingdictionary_translate_visible_buttons"
+Constants.SETTING_FLOATING_WIKIPEDIA_ENABLED = "floatingdictionary_floating_wikipedia_enabled"
+Constants.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON = "floatingdictionary_wikipedia_show_full_button"
+Constants.SETTING_WIKIPEDIA_SHOW_IMAGES = "floatingdictionary_wikipedia_show_images"
+Constants.SETTING_WIKIPEDIA_IMAGE_SIZE = "floatingdictionary_wikipedia_image_size"
+Constants.WIKIPEDIA_IMAGE_SIZE_SMALL = "small"
+Constants.WIKIPEDIA_IMAGE_SIZE_MEDIUM = "medium"
+Constants.WIKIPEDIA_IMAGE_SIZE_LARGE = "large"
+Constants.WIKIPEDIA_IMAGE_SIZE_DEFAULT = Constants.WIKIPEDIA_IMAGE_SIZE_SMALL
+Constants.WIKIPEDIA_IMAGE_SIZE_RATIOS = {
+	[Constants.WIKIPEDIA_IMAGE_SIZE_SMALL] = 0.28,
+	[Constants.WIKIPEDIA_IMAGE_SIZE_MEDIUM] = 0.42,
+	[Constants.WIKIPEDIA_IMAGE_SIZE_LARGE] = 0.55,
+}
+Constants.WIKIPEDIA_IMAGE_SIZE_WIDTH_RATIOS = {
+	[Constants.WIKIPEDIA_IMAGE_SIZE_SMALL] = 0.35,
+	[Constants.WIKIPEDIA_IMAGE_SIZE_MEDIUM] = 0.55,
+	[Constants.WIKIPEDIA_IMAGE_SIZE_LARGE] = 0.85,
+}
+Constants.SETTING_WIKIPEDIA_INHERIT_BUTTONS = "floatingdictionary_wikipedia_inherit_buttons"
+Constants.SETTING_WIKIPEDIA_BUTTONS_ORDER = "floatingdictionary_wikipedia_buttons_order"
+Constants.SETTING_WIKIPEDIA_VISIBLE_BUTTONS = "floatingdictionary_wikipedia_visible_buttons"
+
+Constants.TRANSLATE_ENGINE_GOOGLE = "google"
+Constants.TRANSLATE_ENGINE_DEEPL = "deepl"
+Constants.TRANSLATE_ENGINE_GEMINI = "gemini"
+Constants.TRANSLATE_ENGINE_DEFAULT = Constants.TRANSLATE_ENGINE_GOOGLE
+Constants.TRANSLATE_GEMINI_MODEL_DEFAULT = "gemini-3.5-flash-lite"
+
 -- X-Ray integration (optional; uses active xray.koplugin via self.ui.xray).
 Constants.SETTING_XRAY_INTEGRATION_ENABLED = "floatingdictionary_xray_integration_enabled"
 Constants.SETTING_XRAY_RESULT_POSITION = "floatingdictionary_xray_result_position"
@@ -221,6 +259,9 @@ Constants.KINDLE_BOTTOM_BAR_HEIGHT_MAX = 96
 -- standard icon picker (never included in C.ACTIONS).
 Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
 Constants.ACTION_CLOSE = "close_button"
+Constants.ACTION_WIKI_FULL = "wiki_full"
+Constants.ACTION_TRANSLATE_COPY = "tr_copy"
+Constants.ACTION_TRANSLATE_DETAILS = "tr_details"
 
 -- Popup text size: a fixed, user-chosen point size (not a delta off
 -- UI_FONT_SIZE).
@@ -256,6 +297,9 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_WIKIPEDIA, label = _("Wikipedia"), short_label = _("Wiki") },
 	{ id = Constants.ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
 	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
+	{ id = Constants.ACTION_WIKI_FULL, label = _("Full"), short_label = _("Full"), kind = "context_button", card_context = "wikipedia" },
+	{ id = Constants.ACTION_TRANSLATE_COPY, label = _("Copy"), short_label = _("Copy"), kind = "context_button", card_context = "translate" },
+	{ id = Constants.ACTION_TRANSLATE_DETAILS, label = _("Details"), short_label = _("Details"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_EDIT_WORD, label = _("Edit word"), short_label = _("Edit"), default_hidden = true },
 	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
 	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
@@ -282,6 +326,61 @@ Constants.SMALL_MENU_ACTION_BY_ID = {}
 for _, action in ipairs(Constants.SMALL_MENU_ACTIONS) do
 	Constants.SMALL_MENU_ACTION_BY_ID[action.id] = action
 end
+
+Constants.TRANSLATE_ALLOWED_ACTIONS = {
+	[Constants.ACTION_HIGHLIGHT] = true,
+	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = true,
+	[Constants.ACTION_SEARCH_BOOK] = true,
+	[Constants.ACTION_WIKIPEDIA] = true,
+	[Constants.ACTION_VOCABULARY] = true,
+	[Constants.ACTION_EDIT_WORD] = true,
+	[Constants.ACTION_SEARCH_DICT] = true,
+	[Constants.ACTION_LOOKUP_HISTORY] = true,
+	[Constants.ACTION_OPEN_VOCAB] = true,
+	[Constants.ACTION_SETTINGS] = true,
+	[Constants.ACTION_TRANSLATE_COPY] = true,
+	[Constants.ACTION_TRANSLATE_DETAILS] = true,
+	[Constants.ACTION_CLOSE_POPUP] = true,
+}
+
+Constants.WIKIPEDIA_ALLOWED_ACTIONS = {
+	[Constants.ACTION_NAV_PREV] = true,
+	[Constants.ACTION_HIGHLIGHT] = true,
+	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = true,
+	[Constants.ACTION_SEARCH_BOOK] = true,
+	[Constants.ACTION_VOCABULARY] = true,
+	[Constants.ACTION_TRANSLATE] = true,
+	[Constants.ACTION_EDIT_WORD] = true,
+	[Constants.ACTION_SEARCH_DICT] = true,
+	[Constants.ACTION_LOOKUP_HISTORY] = true,
+	[Constants.ACTION_OPEN_VOCAB] = true,
+	[Constants.ACTION_SETTINGS] = true,
+	[Constants.ACTION_WIKI_FULL] = true,
+	[Constants.ACTION_NAV_NEXT] = true,
+	[Constants.ACTION_CLOSE_POPUP] = true,
+}
+
+-- Default button lists used when floating_translate/floating_wikipedia run
+-- without button_settings attached (e.g. minimal unit test harnesses).
+Constants.TRANSLATE_DEFAULT_BUTTONS = {
+	Constants.ACTION_SEARCH_DICT,
+	Constants.ACTION_WIKIPEDIA,
+	Constants.ACTION_VOCABULARY,
+	Constants.ACTION_HIGHLIGHT,
+	Constants.ACTION_TRANSLATE_COPY,
+	Constants.ACTION_TRANSLATE_DETAILS,
+	Constants.ACTION_CLOSE_POPUP,
+}
+
+Constants.WIKIPEDIA_DEFAULT_BUTTONS = {
+	Constants.ACTION_NAV_PREV,
+	Constants.ACTION_WIKI_FULL,
+	Constants.ACTION_SEARCH_DICT,
+	Constants.ACTION_TRANSLATE,
+	Constants.ACTION_VOCABULARY,
+	Constants.ACTION_NAV_NEXT,
+	Constants.ACTION_CLOSE_POPUP,
+}
 
 -- How much surrounding text to capture as "context" when the user saves a
 -- word for review.
@@ -316,6 +415,9 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_WORD_PREV] = "Arrow Up",
 	[Constants.ACTION_WORD_NEXT] = "Arrow Down",
 	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = "Note",
+	[Constants.ACTION_WIKI_FULL] = "Full",
+	[Constants.ACTION_TRANSLATE_COPY] = "Copy",
+	[Constants.ACTION_TRANSLATE_DETAILS] = "Details",
 }
 
 -- Where a "Save for review" action stores the word: this plugin's own Word

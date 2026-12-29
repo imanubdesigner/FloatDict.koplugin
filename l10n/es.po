@@ -1218,3 +1218,111 @@ msgstr "Altura máx. tarjeta: %1 % (adaptativa)"
 
 msgid "Maximum percentage of the screen height (%1-%2). Short definitions shrink to fit below this limit."
 msgstr "Porcentaje máximo de la altura de pantalla (%1-%2). Las definiciones cortas se ajustan por debajo de este límite."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "DeepL (API key)"
+msgstr "DeepL (clave API)"
+
+msgid "DeepL API key"
+msgstr "Clave API de DeepL"
+
+msgid "DeepL API key: %1"
+msgstr "Clave API de DeepL: %1"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Engine: %1"
+msgstr "Motor: %1"
+
+msgid "Enter API key here, or place it in apikeys.lua inside the plugin folder."
+msgstr "Introduce aquí la clave API o colócala en apikeys.lua dentro de la carpeta del plugin."
+
+msgid "Fallback chain: Gemini tries DeepL (if configured), then Google Translate. DeepL falls back to Google Translate."
+msgstr "Cadena de respaldo: Gemini prueba DeepL (si está configurado) y luego Google Translate. DeepL recurre a Google Translate."
+
+msgid "Floating Translate"
+msgstr "Traductor flotante"
+
+msgid "Floating Wikipedia"
+msgstr "Wikipedia flotante"
+
+msgid "Gemini (API key)"
+msgstr "Gemini (clave API)"
+
+msgid "Gemini API key"
+msgstr "Clave API de Gemini"
+
+msgid "Gemini API key: %1"
+msgstr "Clave API de Gemini: %1"
+
+msgid "Gemini model"
+msgstr "Modelo de Gemini"
+
+msgid "Gemini model: %1"
+msgstr "Modelo de Gemini: %1"
+
+msgid "Google Translate (default)"
+msgstr "Google Translate (predeterminado)"
+
+msgid "Leave empty to use apikeys.lua or the default (%1)."
+msgstr "Deja vacío para usar apikeys.lua o el valor predeterminado (%1)."
+
+msgid "Querying translation service…"
+msgstr "Consultando el servicio de traducción…"
+
+msgid "Show Full button"
+msgstr "Mostrar botón Completo"
+
+msgid "Show Wikipedia summaries in the floating card. Turn off to use KOReader's default Wikipedia window. Full articles always open natively."
+msgstr "Muestra resúmenes de Wikipedia en la tarjeta flotante. Desactiva para usar la ventana predeterminada de Wikipedia de KOReader. Los artículos completos siempre se abren de forma nativa."
+
+msgid "Show original text header"
+msgstr "Mostrar encabezado del texto original"
+
+msgid "Show the Full button on Wikipedia cards to open the full native article."
+msgstr "Muestra el botón Completo en las tarjetas de Wikipedia para abrir el artículo completo nativo."
+
+msgid "Show translations in the floating card. Turn off to use KOReader's default Translate window."
+msgstr "Muestra las traducciones en la tarjeta flotante. Desactiva para usar la ventana predeterminada de Traductor de KOReader."
+
+msgid "Translation copied to clipboard."
+msgstr "Traducción copiada al portapapeles."
+
+msgid "Translation failed: %1"
+msgstr "Error de traducción: %1"
+
+msgid "Translation interrupted."
+msgstr "Traducción interrumpida."
+
+msgid "saved"
+msgstr "guardada"
+
+msgid "Show images"
+msgstr "Mostrar imágenes"
+
+msgid "Show the article's first thumbnail image in floating Wikipedia cards."
+msgstr "Muestra la primera imagen en miniatura del artículo en las tarjetas flotantes de Wikipedia."
+
+msgid "Image size: %1"
+msgstr "Tamaño de imagen: %1"
+
+msgid "Small"
+msgstr "Pequeña"
+
+msgid "Medium"
+msgstr "Mediana"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Inherit from Dictionary"
+msgstr "Heredar del diccionario"
+
+msgid "Target language: %1"
+msgstr "Idioma de destino: %1"
+
+msgid "Action not supported in this view."
+msgstr "Acción no compatible en esta vista."

@@ -112,6 +112,8 @@ local stub_locals = {
     ["modules/actions"] = noop_attach,
     ["modules/reader_patches"] = noop_attach,
     ["modules/preview"] = noop_attach,
+    ["modules/floating_translate"] = noop_attach,
+    ["modules/floating_wikipedia"] = noop_attach,
 }
 
 local real_dofile = dofile
@@ -144,6 +146,8 @@ local function makePlugin(opts)
         patchFastDict = function() end,
         patchHighlightMenu = function() end,
         patchHoldRelease = function() end,
+        patchTranslator = function() end,
+        patchWikipedia = function() end,
     })
     return p
 end
@@ -324,7 +328,11 @@ T.case("onFloatDictOpenMenu falls back to standalone TouchMenu when hidden or me
     T.check(last_touch_menu_opts ~= nil, "fallback TouchMenu created")
     T.eq(#last_touch_menu_opts.tab_item_table, 1)
     T.eq(last_touch_menu_opts.tab_item_table[1].icon, "appbar.settings")
-    T.eq(#last_touch_menu_opts.tab_item_table[1], 8, "reader fallback has all 8 FloatDict entries")
+    T.eq(#last_touch_menu_opts.tab_item_table[1], 10, "reader fallback has all 10 FloatDict entries")
+    local wiki_entry = last_touch_menu_opts.tab_item_table[1][8]
+    T.eq(wiki_entry.text_func(), "Wikipedia", "8th entry is symmetric Wikipedia submenu")
+    T.check(type(wiki_entry.sub_item_table_func) == "function", "Wikipedia entry is a submenu")
+    T.eq(wiki_entry.checked_func, nil, "Wikipedia entry is not a top-level checkbox")
     T.eq(shown[1][1], last_touch_menu_opts)
 
     last_touch_menu_opts.close_callback()

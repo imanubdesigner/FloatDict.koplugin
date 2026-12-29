@@ -66,6 +66,9 @@ local ButtonBarEditor = InputContainer:extend({
 	title = nil,
 	show_font_tab = false,
 	font_only = false,
+	enable_context_tabs = false,
+	is_context_inherit = nil,
+	set_context_inherit = nil,
 	get_button_display = nil,
 	set_button_display = nil,
 	get_icon_set = nil,
@@ -136,6 +139,7 @@ function ButtonBarEditor:init()
 	self._draw_items = {}
 
 	self.current_tab = self.font_only and "font" or "buttons"
+	self.bar_context = "dictionary"
 	self.buttons_page = 1
 	self.font_page = 1
 	self.preview_offset = 0
@@ -149,6 +153,9 @@ function ButtonBarEditor:init()
 	self.tab_h = has_tab_bar and S(38) or 0
 	self.tab_gap = has_tab_bar and S(8) or 0
 	self.seg_h = S(36)
+	self.ctx_bar_h = self.enable_context_tabs and self.seg_h or 0
+	self.ctx_bar_gap = self.enable_context_tabs and S(6) or 0
+	self.inherit_row_h = self.enable_context_tabs and S(32) or 0
 	self._is_kindle_style = (type(self.is_kindle_style) == "function" and self.is_kindle_style() == true) or false
 	self.kindle_bar_h = self._is_kindle_style and S(30) or 0
 	self.kindle_bar_gap = self._is_kindle_style and S(6) or 0
@@ -413,8 +420,8 @@ end
 
 -- Packs items into pages strictly bounded by page_h, ensuring a heading never
 -- sits orphaned at the bottom of a page without its first action row.
-local function paginateButtonItems(self, items)
-	local page_h = self.per_page * self.row_h
+local function paginateButtonItems(self, items, override_page_h)
+	local page_h = override_page_h or (self.per_page * self.row_h)
 	local pages = { {} }
 	local cur_y = 0
 	for _i, item in ipairs(items) do
@@ -437,8 +444,16 @@ local function paginateButtonItems(self, items)
 	return pages
 end
 
+function ButtonBarEditor:getActiveListPageHeight()
+	local full_h = self.per_page * self.row_h
+	if self.enable_context_tabs and self.bar_context ~= "dictionary" then
+		return math.max(self.row_h, full_h - self.inherit_row_h)
+	end
+	return full_h
+end
+
 function ButtonBarEditor:followAction(action_id)
-	local pages = paginateButtonItems(self, buildButtonItems(self))
+	local pages = paginateButtonItems(self, buildButtonItems(self), self:getActiveListPageHeight())
 	for page_idx, page in ipairs(pages) do
 		for _i, entry in ipairs(page) do
 			if entry.item.kind == "action" and entry.item.action.id == action_id then
@@ -467,7 +482,8 @@ function ButtonBarEditor:getKindleBarChromeHeight()
 end
 
 function ButtonBarEditor:getButtonsTopChromeHeight()
-	return self.seg_h + S(6) + self.seg_h + S(8) + self:getKindleBarChromeHeight() + self.preview_h + S(8)
+	return (self.ctx_bar_h or 0) + (self.ctx_bar_gap or 0)
+		+ self.seg_h + S(6) + self.seg_h + S(8) + self:getKindleBarChromeHeight() + self.preview_h + S(8)
 end
 
 function ButtonBarEditor:getFontPageSize()
@@ -486,7 +502,7 @@ function ButtonBarEditor:setPage(page)
 			self:rebuild()
 		end
 	else
-		local total = math.max(1, #paginateButtonItems(self, buildButtonItems(self)))
+		local total = math.max(1, #paginateButtonItems(self, buildButtonItems(self), self:getActiveListPageHeight()))
 		local target = math.max(1, math.min(total, page))
 		if target ~= self.buttons_page then
 			self.buttons_page = target
@@ -968,6 +984,29 @@ function ButtonBarEditor:buildButtonsBody(y)
 	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
 
+	-- Optional segmented 0: Context selector (Dictionary | Translate | Wikipedia)
+	local is_ctx_override_tab = self.enable_context_tabs and self.bar_context ~= "dictionary"
+	local inherit_on = is_ctx_override_tab
+		and type(self.is_context_inherit) == "function"
+		and self.is_context_inherit(self.bar_context) == true
+	if self.enable_context_tabs then
+		local function selectContext(ctx_id)
+			return function()
+				if self.bar_context ~= ctx_id then
+					self.bar_context = ctx_id
+					self.buttons_page = 1
+					self.preview_offset = 0
+					self:rebuild()
+				end
+			end
+		end
+		y = self:buildSegmented(y, self.ctx_bar_h, {
+			{ text = _("Dictionary"), selected = self.bar_context == "dictionary", on_tap = selectContext("dictionary") },
+			{ text = _("Translate"), selected = self.bar_context == "translate", on_tap = selectContext("translate") },
+			{ text = _("Wikipedia"), selected = self.bar_context == "wikipedia", on_tap = selectContext("wikipedia") },
+		}, false) + self.ctx_bar_gap
+	end
+
 	-- Segmented 1: Button display (Icons | Text | Mixed)
 	local cur_display = self.get_button_display and self.get_button_display() or C.BUTTON_DISPLAY_ICONS
 	y = self:buildSegmented(y, self.seg_h, {
@@ -1048,10 +1087,32 @@ function ButtonBarEditor:buildButtonsBody(y)
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
+	-- Optional Inherit from Dictionary toggle row (Translate / Wikipedia tabs only)
+	local list_area_h = self:getActiveListPageHeight()
+	if is_ctx_override_tab and type(self.set_context_inherit) == "function" then
+		local inh_y = y
+		local inh_h = self.inherit_row_h
+		local inh_sz = S(18)
+		local inh_tw = self:textw(_("Inherit from Dictionary"), self.f_small, self.inner_w - inh_sz - S(10), black)
+		self:addHitBox(self.pad, inh_y, self.inner_w, inh_h, function()
+			self.set_context_inherit(self.bar_context, not inherit_on)
+			self.buttons_page = 1
+			self:rebuild()
+		end)
+		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+			local ry = oy + inh_y
+			paintCheckbox(bb, ox + self.pad + S(4), ry + math.floor((inh_h - inh_sz) / 2), inh_sz, inherit_on, black, white, dark_gray)
+			local isz = inh_tw:getSize()
+			inh_tw:paintTo(bb, ox + self.pad + S(4) + inh_sz + S(8), ry + math.floor((inh_h - isz.h) / 2))
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, ry + inh_h - 1, self.inner_w, 1, light_gray)
+		end
+		y = y + inh_h
+	end
+
 	-- Paginated compact list (active reorderable 1..N first, optional pinned Close,
 	-- then hidden rows grouped under compact non-interactive headings).
 	local items, visible_total = buildButtonItems(self)
-	local pages = paginateButtonItems(self, items)
+	local pages = paginateButtonItems(self, items, list_area_h)
 	local total_pages = math.max(1, #pages)
 	self.buttons_page = math.max(1, math.min(total_pages, self.buttons_page))
 
@@ -1085,7 +1146,8 @@ function ButtonBarEditor:buildButtonsBody(y)
 			local is_checked = self.is_action_visible and self.is_action_visible(action_id) or false
 			local in_bar = item.in_bar
 			local is_pinned = item.is_pinned
-			local show_reorder = in_bar and not is_pinned
+			local row_locked = inherit_on and action.kind ~= "context_button"
+			local show_reorder = in_bar and not is_pinned and not inherit_on
 			local vis_pos = item.vis_pos
 			local spec = self.get_action_icon_spec and self.get_action_icon_spec(action_id) or nil
 			local force_text_tab = self:isKindleTextTabsMode() and isKindleTabAction(action)
@@ -1114,13 +1176,15 @@ function ButtonBarEditor:buildButtonsBody(y)
 			local name_tw = self:textw(name_str, self.f_body, name_w, in_bar and black or dark_gray)
 			local chev_tw = self.on_open_inspector and self:textw("›", self.f_title, chevron_w, in_bar and dark_gray or disabled_arrow) or nil
 
-			-- Direct 1-tap checkbox hit-box (separated from center inspector by gutter).
-			self:addHitBox(self.pad, row_y, check_col_w, rh, function()
-				if self.set_action_visible then
-					self.set_action_visible(action_id, not is_checked)
-				end
-				self:rebuild()
-			end)
+			-- Direct 1-tap checkbox hit-box (disabled for inherited rows while Inherit is ON).
+			if not row_locked then
+				self:addHitBox(self.pad, row_y, check_col_w, rh, function()
+					if self.set_action_visible then
+						self.set_action_visible(action_id, not is_checked)
+					end
+					self:rebuild()
+				end)
+			end
 
 			-- Entire center zone (icon + name + chevron) opens mini-inspector
 			if self.on_open_inspector then
@@ -1177,9 +1241,9 @@ function ButtonBarEditor:buildButtonsBody(y)
 					ry + math.floor((rh - check_sz) / 2),
 					check_sz,
 					is_checked,
-					black,
+					row_locked and disabled_arrow or black,
 					white,
-					dark_gray
+					row_locked and light_gray or dark_gray
 				)
 
 				local ix = ox + tap_x
@@ -1222,7 +1286,7 @@ function ButtonBarEditor:buildButtonsBody(y)
 		end
 	end
 
-	y = list_top + self.list_h
+	y = list_top + list_area_h
 	y = self:buildPager(y, self.buttons_page, total_pages)
 	return y
 end

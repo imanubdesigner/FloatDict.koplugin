@@ -9,6 +9,9 @@ dist/
 crash.log
 luac.out
 
+# optional local translation API keys
+apikeys.lua
+
 .DS_Store
 
 # agent indexes and project memory

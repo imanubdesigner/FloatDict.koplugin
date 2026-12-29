@@ -196,6 +196,8 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	header_font_face = nil, -- Kobo Compact: resolved bold-italic font face for headword
 	header_font_is_bold = false, -- true when header_font_face is already a bold font file
 	header_meta_face = nil, -- Kobo Compact: resolved muted font face for pron/counter
+	thumbnail_widget = nil, -- optional dedicated ImageWidget (e.g. Wikipedia thumbnail)
+	thumbnail_bb = nil, -- Blitbuffer owned by this popup; freed once on close/destroy
 })
 
 function FloatingDictionaryPopup:init()
@@ -589,9 +591,20 @@ function FloatingDictionaryPopup:init()
 		kindle_end_line_h = math.max(1, border_thickness)
 	end
 
+	local thumb_h = 0
+	local thumb_gap = 0
+	if self.thumbnail_widget then
+		local tsz = self.thumbnail_widget.getSize and self.thumbnail_widget:getSize() or nil
+		thumb_h = (tsz and tonumber(tsz.h)) or 0
+		if thumb_h > 0 then
+			thumb_gap = Screen:scaleBySize(6)
+		end
+	end
+
 	local footer_gap_top = buttons_in_header and 0 or layout.text_button_gap
 	local footer_gap_sep = buttons_in_header and 0 or layout.button_row_separator_gap
 	local fixed_height = panel_padding_top + breadcrumb_extra_height + header_extra_height
+		+ thumb_h + thumb_gap
 		+ footer_gap_top + body_sep_h + footer_gap_sep + buttons_height
 		+ panel_padding_bottom + border_height_allowance + kindle_end_line_h
 	local min_html_height = Screen:scaleBySize(40)
@@ -670,6 +683,17 @@ function FloatingDictionaryPopup:init()
 	end
 	for _, row in ipairs(header_rows) do
 		table.insert(body_rows, row)
+	end
+	if self.thumbnail_widget and thumb_h > 0 then
+		table.insert(body_rows, HorizontalGroup:new({
+			HorizontalSpan:new({ width = layout.content_padding_left }),
+			CenterContainer:new({
+				dimen = Geom:new({ w = content_width, h = thumb_h }),
+				self.thumbnail_widget,
+			}),
+			HorizontalSpan:new({ width = layout.content_padding_right }),
+		}))
+		table.insert(body_rows, VerticalSpan:new({ width = thumb_gap }))
 	end
 	table.insert(body_rows, HorizontalGroup:new({
 		HorizontalSpan:new({ width = layout.content_padding_left }),
@@ -2218,7 +2242,27 @@ function FloatingDictionaryPopup:onShow()
 	end)
 end
 
+-- Idempotent thumbnail cleanup: releases the ImageWidget first, then the
+-- owned Blitbuffer (bb:free()) exactly once so LuaJIT FFI never double-frees.
+function FloatingDictionaryPopup:freeThumbnail()
+	local widget = self.thumbnail_widget
+	local bb = self.thumbnail_bb
+	self.thumbnail_widget = nil
+	self.thumbnail_bb = nil
+	if widget and type(widget.free) == "function" then
+		pcall(widget.free, widget)
+	end
+	if bb and type(bb.free) == "function" then
+		pcall(bb.free, bb)
+	end
+end
+
+function FloatingDictionaryPopup:free()
+	self:freeThumbnail()
+end
+
 function FloatingDictionaryPopup:onCloseWidget()
+	self:freeThumbnail()
 	UIManager:setDirty(self.dialog, function()
 		return "partial", self.container.dimen
 	end)

@@ -324,7 +324,8 @@ local function tapBoxAt(ed, x, y)
     ed:onTap(nil, { pos = Geom:new({ x = ed.ox + x, y = ed.oy + y }) })
 end
 
-local disp_y = editor.pad + editor.header_h + 6 + 10
+local ctx_y = editor.pad + editor.header_h + 6
+local disp_y = ctx_y + editor.ctx_bar_h + editor.ctx_bar_gap + 10
 local set_y = disp_y + editor.seg_h + 6
 local seg_mid_w = math.floor(editor.inner_w / 3)
 local closes_before = #closed_widgets
@@ -351,10 +352,11 @@ fake_bb.texts = {}
 fake_bb.icons = {}
 local hidden_id = plugin:getVisibleActions()[1].id
 plugin:setActionVisible(hidden_id, false)
+editor:followAction(hidden_id)
 editor:rebuild()
 editor:paintTo(fake_bb, 0, 0)
 T.check(#fake_bb.icons > 0 and #fake_bb.texts > 0, "ButtonBarEditor paints real SVG icons and text labels")
-local preview_y_limit = editor.pad + editor.header_h + 6 + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h
+local preview_y_limit = editor.pad + editor.header_h + 6 + editor.ctx_bar_h + editor.ctx_bar_gap + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h
 local preview_has_dim = false
 for _i, ic in ipairs(fake_bb.icons) do
     if ic.y < preview_y_limit and ic.dim then
@@ -372,12 +374,13 @@ end
 T.check(inactive_chev_fg and lighten_calls > 0,
     "inactive row attenuates SVG icon via lightenRect and renders chevron in COLOR_GRAY")
 plugin:setActionVisible(hidden_id, true)
+editor.buttons_page = 1
 editor:rebuild()
 fake_bb.lightenRect = nil
 
 -- Direct checkbox toggle hides first visible action in 1 tap
 local first_vis_before = plugin:getVisibleActions()[1].id
-local list_top = editor.pad + editor.header_h + 6 + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h + 8
+local list_top = editor.pad + editor.header_h + 6 + editor.ctx_bar_h + editor.ctx_bar_gap + editor.seg_h + 6 + editor.seg_h + 8 + editor.preview_h + 8
 
 -- Verify disabled ↑ arrow contrast on row 1 (mid-gray, not faint GRAY_E)
 local first_row_up_fg = nil
@@ -865,9 +868,9 @@ do
     T.check(forgot_hb.y - (ai_explain_hb.y + ed.row_h) == ed.heading_h,
         "compact heading_h separates AI Explain and Forgot hit-boxes with zero Y drift")
 
-    -- Now verify exact hit-testing on the REAL card geometry (per_page = 8)
-    -- by jumping straight to ext:forgot via followAction, after multiple headings.
-    ed.per_page = 8
+    -- Now verify exact hit-testing on a real multi-page geometry (per_page = 10)
+    -- so AI Explain, the compact Vocabulary Builder heading, and Forgot share one page.
+    ed.per_page = 10
     ed:followAction("ext:forgot")
     ed:rebuild()
     fake_bb.texts = {}
@@ -1004,7 +1007,7 @@ do
         "Kindle ButtonBarEditor adds dedicated 36px conditional bar")
     T.check(ked.H <= math.floor(800 * 0.90), "Kindle ButtonBarEditor stays within 90% of 800dp height")
 
-    local kindle_bar_y = ked.pad + ked.header_h + 6 + ked.tab_h + ked.tab_gap + ked.seg_h + 6 + ked.seg_h + 8
+    local kindle_bar_y = ked.pad + ked.header_h + 6 + ked.tab_h + ked.tab_gap + ked.ctx_bar_h + ked.ctx_bar_gap + ked.seg_h + 6 + ked.seg_h + 8
     local preview_y_top = kindle_bar_y + ked:getKindleBarChromeHeight()
     local preview_y_bot = preview_y_top + ked.preview_h
     local list_top_k = preview_y_bot + 8
@@ -1090,7 +1093,7 @@ do
     ked:onClose()
 
     local kpin = plugin:showButtonBarEditor(nil, { show_font_tab = true })
-    local kp_bar_y = kpin.pad + kpin.header_h + 6 + kpin.tab_h + kpin.tab_gap + kpin.seg_h + 6 + kpin.seg_h + 8
+    local kp_bar_y = kpin.pad + kpin.header_h + 6 + kpin.tab_h + kpin.tab_gap + kpin.ctx_bar_h + kpin.ctx_bar_gap + kpin.seg_h + 6 + kpin.seg_h + 8
     local kp_top = kp_bar_y + kpin:getKindleBarChromeHeight()
     local kp_bot = kp_top + kpin.preview_h
     fake_bb.texts = {}
@@ -1170,7 +1173,7 @@ do
         plugin:setButtonDisplay(C.BUTTON_DISPLAY_TEXT)
         plugin:setPinCloseRightEnabled(true)
         local st_ed = plugin:showButtonBarEditor(nil, { show_font_tab = true })
-        local sp_top = st_ed.pad + st_ed.header_h + 6 + st_ed.tab_h + st_ed.tab_gap + st_ed.seg_h + 6 + st_ed.seg_h + 8
+        local sp_top = st_ed.pad + st_ed.header_h + 6 + st_ed.tab_h + st_ed.tab_gap + st_ed.ctx_bar_h + st_ed.ctx_bar_gap + st_ed.seg_h + 6 + st_ed.seg_h + 8
         local sp_bot = sp_top + st_ed.preview_h
         fake_bb.texts = {}
         fake_bb.icons = {}
@@ -1240,6 +1243,193 @@ do
     plugin:setActionOrderSetting(saved_order)
     for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
     store[C.SETTING_KINDLE_TAB_ICONS] = false
+end
+
+-- 9. Option A: Dictionary | Translate | Wikipedia selector + Inherit from Dictionary + Dict pivot
+do
+    local saved_order = {}
+    for _i, a in ipairs(plugin:getOrderedActions()) do saved_order[#saved_order + 1] = a.id end
+    local saved_vis = {}
+    for _i, id in ipairs(saved_order) do saved_vis[id] = plugin:isActionVisible(id) end
+    local saved_full = store[C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON]
+    local saved_tr_inh = store[C.SETTING_TRANSLATE_INHERIT_BUTTONS]
+    local saved_tr_ord = store[C.SETTING_TRANSLATE_BUTTONS_ORDER]
+    local saved_tr_vis = store[C.SETTING_TRANSLATE_VISIBLE_BUTTONS]
+    local saved_wk_inh = store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS]
+    local saved_wk_ord = store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER]
+    local saved_wk_vis = store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS]
+
+    store[C.SETTING_TRANSLATE_INHERIT_BUTTONS] = nil
+    store[C.SETTING_TRANSLATE_BUTTONS_ORDER] = nil
+    store[C.SETTING_TRANSLATE_VISIBLE_BUTTONS] = nil
+    store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS] = nil
+    store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = nil
+    store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = nil
+
+    -- Dictionary tab excludes context-only actions (Full, Copy, Details)
+    local dict_ids = {}
+    for _i, a in ipairs(plugin:getContextOrderedActions("dictionary")) do dict_ids[a.id] = true end
+    T.check(not dict_ids[C.ACTION_WIKI_FULL]
+        and not dict_ids[C.ACTION_TRANSLATE_COPY]
+        and not dict_ids[C.ACTION_TRANSLATE_DETAILS],
+        "Dictionary tab stays clean without context-only Full/Copy/Details")
+
+    -- Default inherit ON for Translate and Wikipedia
+    T.check(plugin:isContextInheritEnabled("translate") == true, "Translate inherits from Dictionary by default")
+    T.check(plugin:isContextInheritEnabled("wikipedia") == true, "Wikipedia inherits from Dictionary by default")
+
+    -- Enable Add Note in Dictionary -> inherited automatically in Translate & Wikipedia
+    plugin:setActionVisible(C.SMALL_MENU_ACTION_ADD_NOTE, true)
+    plugin:setActionVisible(C.ACTION_SEARCH_DICT, false) -- hidden in Dictionary
+    T.check(plugin:isActionVisible(C.ACTION_SEARCH_DICT) == false, "Search dictionary is hidden in Dictionary tab")
+    T.check(plugin:isContextActionVisible("translate", C.SMALL_MENU_ACTION_ADD_NOTE) == true,
+        "Translate inherits Add Note from Dictionary")
+    T.check(plugin:isContextActionVisible("wikipedia", C.SMALL_MENU_ACTION_ADD_NOTE) == true,
+        "Wikipedia inherits Add Note from Dictionary")
+    -- Confirmation #2: Dict pivot stays VISIBLE by default on Translate/Wikipedia even when hidden in Dictionary
+    T.check(plugin:isContextActionVisible("translate", C.ACTION_SEARCH_DICT) == true,
+        "Translate keeps Dict pivot visible by default while inheriting")
+    T.check(plugin:isContextActionVisible("wikipedia", C.ACTION_SEARCH_DICT) == true,
+        "Wikipedia keeps Dict pivot visible by default while inheriting")
+    -- Context actions visible and no duplicates
+    local tr_counts = {}
+    for _i, a in ipairs(plugin:getContextOrderedActions("translate")) do tr_counts[a.id] = (tr_counts[a.id] or 0) + 1 end
+    T.check(tr_counts[C.ACTION_TRANSLATE_COPY] == 1 and tr_counts[C.ACTION_TRANSLATE_DETAILS] == 1
+        and not tr_counts[C.ACTION_TRANSLATE] and not tr_counts[C.ACTION_WIKI_FULL],
+        "Translate lists Copy & Details once and excludes Translate/Full")
+    local wk_counts = {}
+    for _i, a in ipairs(plugin:getContextOrderedActions("wikipedia")) do wk_counts[a.id] = (wk_counts[a.id] or 0) + 1 end
+    T.check(wk_counts[C.ACTION_WIKI_FULL] == 1 and not wk_counts[C.ACTION_WIKIPEDIA]
+        and not wk_counts[C.ACTION_TRANSLATE_COPY],
+        "Wikipedia lists Full once and excludes Wikipedia/Copy")
+
+    -- Switching context tabs inside ButtonBarEditor renders selector + Inherit from Dictionary
+    local ed = plugin:showButtonBarEditor(nil)
+    ed.per_page = 30
+    local ctx_tap_y = ed.pad + ed.header_h + 6 + 10
+    local cell_w = math.floor(ed.inner_w / 3)
+    tapBoxAt(ed, ed.pad + cell_w + 10, ctx_tap_y) -- Translate tab
+    T.check(ed.bar_context == "translate", "tapping Translate switches editor bar_context")
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+    local saw_inh, saw_copy, saw_other_plugins = false, false, false
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "Inherit from Dictionary" then saw_inh = true end
+        if type(t.text) == "string" and t.text:find("Copy %(Translate%)") then saw_copy = true end
+        if t.text == "Other plugins" then saw_other_plugins = true end
+    end
+    T.check(saw_inh and saw_copy and saw_other_plugins,
+        "Translate tab shows Inherit from Dictionary + Copy (Translate) and Other plugins")
+
+    -- Wikipedia tab also shows Other plugins checkbox in footer
+    tapBoxAt(ed, ed.pad + 2 * cell_w + 10, ctx_tap_y) -- Wikipedia tab
+    T.check(ed.bar_context == "wikipedia", "tapping Wikipedia switches editor bar_context")
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+    local saw_wk_other = false
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "Other plugins" then saw_wk_other = true end
+    end
+    T.check(saw_wk_other, "Wikipedia tab shows Other plugins checkbox")
+    tapBoxAt(ed, ed.pad + cell_w + 10, ctx_tap_y) -- back to Translate tab
+
+    -- External plugin buttons (ext:*) inherit into Translate & Wikipedia (ON and override)
+    local saved_ext_enabled = plugin:isShowExternalButtonsEnabled()
+    local saved_ext_vis = plugin:isActionVisible("ext:ai")
+    plugin:setShowExternalButtonsEnabled(true)
+    plugin:setActionVisible("ext:ai", true)
+    local tr_has_ext, wk_has_ext = false, false
+    for _i, a in ipairs(plugin:getContextVisibleActions("translate")) do
+        if a.id == "ext:ai" then tr_has_ext = true end
+    end
+    for _i, a in ipairs(plugin:getContextVisibleActions("wikipedia")) do
+        if a.id == "ext:ai" then wk_has_ext = true end
+    end
+    T.check(tr_has_ext and wk_has_ext,
+        "Translate and Wikipedia inherit visible ext:* buttons when Inherit ON")
+
+    -- Turning Other plugins OFF removes ext:* from effective visible bars
+    plugin:setShowExternalButtonsEnabled(false)
+    local tr_ext_off, wk_ext_off = false, false
+    for _i, a in ipairs(plugin:getContextVisibleActions("translate")) do
+        if a.id == "ext:ai" then tr_ext_off = true end
+    end
+    for _i, a in ipairs(plugin:getContextVisibleActions("wikipedia")) do
+        if a.id == "ext:ai" then wk_ext_off = true end
+    end
+    T.check(not tr_ext_off and not wk_ext_off,
+        "Other plugins OFF hides ext:* from Translate and Wikipedia visible bars")
+    -- Per-button checkbox state stays true so re-enabling restores it
+    T.check(plugin:isContextActionVisible("translate", "ext:ai") == true,
+        "ext:* checkbox state persists while Other plugins is OFF")
+    plugin:setShowExternalButtonsEnabled(true)
+
+    -- Toggling inherited ext:* row while Inherit ON never mutates Dictionary
+    plugin:setContextActionVisible("translate", "ext:ai", false)
+    T.check(plugin:isActionVisible("ext:ai") == true,
+        "toggling inherited ext:* while Inherit ON never mutates Dictionary")
+
+    -- Inherited rows are read-only while Inherit is ON (cannot accidentally mutate Dictionary)
+    plugin:setContextActionVisible("translate", C.ACTION_HIGHLIGHT, false)
+    T.check(plugin:isActionVisible(C.ACTION_HIGHLIGHT) == true,
+        "toggling inherited row while Inherit ON never mutates Dictionary")
+
+    -- Override mode: turning Inherit OFF snapshots effective state, lets user hide Dict independently
+    plugin:setContextInheritEnabled("translate", false)
+    T.check(plugin:isContextInheritEnabled("translate") == false, "Translate switches to override mode")
+    T.check(type(store[C.SETTING_TRANSLATE_BUTTONS_ORDER]) == "table"
+        and type(store[C.SETTING_TRANSLATE_VISIBLE_BUTTONS]) == "table",
+        "disabling Inherit snapshots order and visibility")
+    T.check(plugin:isContextActionVisible("translate", C.ACTION_SEARCH_DICT) == true,
+        "snapshot preserves Dict pivot visible")
+    T.check(plugin:isContextActionVisible("translate", "ext:ai") == true,
+        "snapshot preserves ext:* button visibility in Translate override")
+    plugin:setContextActionVisible("translate", "ext:ai", false)
+    T.check(plugin:isContextActionVisible("translate", "ext:ai") == false
+        and plugin:isActionVisible("ext:ai") == true
+        and plugin:isContextActionVisible("wikipedia", "ext:ai") == true,
+        "ext:* can be hidden in Translate override without affecting Dictionary or Wikipedia")
+    plugin:setShowExternalButtonsEnabled(saved_ext_enabled)
+    plugin:setActionVisible("ext:ai", saved_ext_vis)
+
+    -- Wikipedia bidirectional sync for Full (in both inherit and override modes)
+    plugin:setContextActionVisible("wikipedia", C.ACTION_WIKI_FULL, false)
+    T.check(store[C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON] == false,
+        "hiding Full in Wikipedia tab syncs SETTING_WIKIPEDIA_SHOW_FULL_BUTTON=false")
+    plugin:setContextInheritEnabled("wikipedia", false)
+    plugin:setContextActionVisible("wikipedia", C.ACTION_WIKI_FULL, true)
+    T.check(store[C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON] == true,
+        "showing Full in Wikipedia override syncs SETTING_WIKIPEDIA_SHOW_FULL_BUTTON=true")
+
+    -- Hidden Copy/Details/Full appear under Hidden · FloatDict in their context tab
+    plugin:setContextActionVisible("translate", C.ACTION_TRANSLATE_COPY, false)
+    plugin:setContextActionVisible("translate", C.ACTION_TRANSLATE_DETAILS, false)
+    ed:rebuild()
+    fake_bb.texts = {}
+    ed:paintTo(fake_bb, 0, 0)
+    local hidden_y, copy_y, details_y
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "Hidden · FloatDict" then hidden_y = t.y end
+        if t.text == "Copy (Translate)" then copy_y = t.y end
+        if t.text == "Details (Translate)" then details_y = t.y end
+    end
+    T.check(hidden_y and copy_y and details_y and copy_y > hidden_y and details_y > hidden_y,
+        "hidden Copy and Details sit inside Hidden · FloatDict on Translate tab")
+
+    -- Inspector opens for context actions too
+    local dlg_copy = plugin:openButtonInspector(C.ACTION_TRANSLATE_COPY, ed)
+    T.check(dlg_copy ~= nil, "openButtonInspector works for Copy on Translate tab")
+
+    ed:onClose()
+    plugin:setActionOrderSetting(saved_order)
+    for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
+    store[C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON] = saved_full
+    store[C.SETTING_TRANSLATE_INHERIT_BUTTONS] = saved_tr_inh
+    store[C.SETTING_TRANSLATE_BUTTONS_ORDER] = saved_tr_ord
+    store[C.SETTING_TRANSLATE_VISIBLE_BUTTONS] = saved_tr_vis
+    store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS] = saved_wk_inh
+    store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = saved_wk_ord
+    store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = saved_wk_vis
 end
 
 T.finish("test_button_bar_editor")
