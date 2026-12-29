@@ -26,67 +26,62 @@ local Screen = Device.screen
 
 local M = {}
 
--- Returns which of the 5 popup position modes produce distinct, physically
--- meaningful placement for the given (ratio, fixed_height, style_id) on the
--- current screen height. Derived from popup_widget.lua:
---   - Kindle always forces near_word -> screen_edge.
---   - With fixed_height == false (auto-fit), short entries shrink below max
---     height so all non-Kindle modes remain effective even at 100%.
---   - With fixed_height == true:
---       * slack < 48dp (matching popup_widget.lua's _fills_screen threshold,
---         i.e. ~32dp line + 2 * 8dp gap) disables near_word.
---       * slack <= 0 (ratio >= 1 - top_margin / screen_height, ~97%-100% on
---         portrait e-ink, 95% on 600px landscape) collapses screen_edge, top,
---         center, and bottom onto the exact same card_y == top_margin.
-function M.getPositionAvailability(ratio, fixed_height, style_id)
+-- Returns which of the 5 popup position modes are offered for the given card
+-- height and style. The rule is about usefulness while reading, not pure
+-- geometry, and ignores Fixed card height so that toggle never changes which
+-- buttons are active (the argument is kept for callers' signature):
+--   - up to NEAR_WORD_MAX_CARD_RATIO (50%): all modes (Kindle excludes near_word);
+--   - above it (55%-80%): no near_word, the card would often cover the selection;
+--   - from POSITION_LOCK_CARD_RATIO (85%): none, positions barely differ.
+function M.getPositionAvailability(ratio, _fixed_height, style_id)
 	ratio = tonumber(ratio) or C.PANEL_MAX_HEIGHT_RATIO
 	ratio = math.max(C.CARD_HEIGHT_RATIO_MIN, math.min(C.CARD_HEIGHT_RATIO_MAX, ratio))
-	fixed_height = fixed_height and true or false
 	style_id = style_id or C.POPUP_STYLE_DEFAULT
 
-	local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
-	local avail = {
-		[C.POPUP_POSITION_NEAR_WORD] = not is_kindle,
-		[C.POPUP_POSITION_SCREEN_EDGE] = true,
-		[C.POPUP_POSITION_TOP] = true,
-		[C.POPUP_POSITION_CENTER] = true,
-		[C.POPUP_POSITION_BOTTOM] = true,
+	local movable = ratio < C.POSITION_LOCK_CARD_RATIO
+	return {
+		[C.POPUP_POSITION_NEAR_WORD] = style_id ~= C.POPUP_STYLE_KINDLE
+			and ratio <= C.NEAR_WORD_MAX_CARD_RATIO,
+		[C.POPUP_POSITION_SCREEN_EDGE] = movable,
+		[C.POPUP_POSITION_TOP] = movable,
+		[C.POPUP_POSITION_CENTER] = movable,
+		[C.POPUP_POSITION_BOTTOM] = movable,
 	}
-	if not fixed_height then
-		return avail
-	end
+end
 
-	local screen_height = (Screen and Screen.getHeight) and Screen:getHeight() or 800
-	local edge_margin = Styles.getPopupStyleLayout(style_id).card_outer_bottom_margin or 0
-	local prelim_max_h = math.min(
-		math.max(1, math.floor(screen_height * ratio) - edge_margin),
-		math.max(1, screen_height - 2 * edge_margin)
-	)
-	local show_close_button = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
-		or (screen_height - prelim_max_h) < Screen:scaleBySize(96)
-	local top_margin = show_close_button
-		and math.max(edge_margin, C.CARD_FULLSCREEN_TOP_CLEARANCE)
-		or edge_margin
-	local max_available_height = math.max(1, screen_height - top_margin - edge_margin)
-	local max_popup_height = math.min(
-		math.max(1, math.floor(screen_height * ratio) - edge_margin),
-		max_available_height
-	)
-	local slack = max_available_height - max_popup_height
-
-	if slack < Screen:scaleBySize(48) then
-		avail[C.POPUP_POSITION_NEAR_WORD] = false
+-- Short reason shown in PopupAppearanceEditor when some position is unavailable.
+function M.getPositionHint(ratio, style_id)
+	local avail = M.getPositionAvailability(ratio, false, style_id)
+	if not avail[C.POPUP_POSITION_SCREEN_EDGE] then
+		return T(_("Position has no effect from %1 % card height"),
+			math.floor(C.POSITION_LOCK_CARD_RATIO * 100 + 0.5))
+	elseif avail[C.POPUP_POSITION_NEAR_WORD] then
+		return nil
+	elseif style_id == C.POPUP_STYLE_KINDLE then
+		return _("Near word is not available in Kindle style")
 	end
-	if slack <= 0 then
-		avail[C.POPUP_POSITION_SCREEN_EDGE] = false
-		avail[C.POPUP_POSITION_TOP] = false
-		avail[C.POPUP_POSITION_CENTER] = false
-		avail[C.POPUP_POSITION_BOTTOM] = false
-	end
-	return avail
+	return T(_("Near word: card height up to %1 %"),
+		math.floor(C.NEAR_WORD_MAX_CARD_RATIO * 100 + 0.5))
 end
 
 function M.attach(FloatingDictionary)
+
+-- Position TouchMenu entry label; a disabled entry gets a compact suffix so it
+-- stays readable without truncation on 6" e-ink screens.
+function FloatingDictionary:getPositionMenuText(label, mode)
+	local style_id = self:getPopupStyle()
+	local ratio = self:getCardHeightRatio()
+	local avail = M.getPositionAvailability(ratio, false, style_id)
+	if avail[mode] then
+		return label
+	end
+	if not avail[C.POPUP_POSITION_SCREEN_EDGE] then
+		return T("%1 (< %2 %)", label, math.floor(C.POSITION_LOCK_CARD_RATIO * 100 + 0.5))
+	elseif style_id == C.POPUP_STYLE_KINDLE then
+		return T("%1 (%2)", label, _("Kindle"))
+	end
+	return T("%1 (≤ %2 %)", label, math.floor(C.NEAR_WORD_MAX_CARD_RATIO * 100 + 0.5))
+end
 
 -- Settings menu, reorganized into logical groups -------------------------
 --
@@ -199,7 +194,9 @@ function FloatingDictionary:genAppearanceMenu()
 			end,
 			sub_item_table = {
 				{
-					text = _("Near word (hug the selection)"),
+					text_func = function()
+						return self:getPositionMenuText(_("Near word (hug the selection)"), C.POPUP_POSITION_NEAR_WORD)
+					end,
 					radio = true,
 					enabled_func = function()
 						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_NEAR_WORD]
@@ -212,7 +209,9 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 				},
 				{
-					text = _("Screen edge (top/bottom, always)"),
+					text_func = function()
+						return self:getPositionMenuText(_("Screen edge (top/bottom, always)"), C.POPUP_POSITION_SCREEN_EDGE)
+					end,
 					radio = true,
 					enabled_func = function()
 						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_SCREEN_EDGE]
@@ -225,7 +224,9 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 				},
 				{
-					text = _("Pin to top (always)"),
+					text_func = function()
+						return self:getPositionMenuText(_("Pin to top (always)"), C.POPUP_POSITION_TOP)
+					end,
 					radio = true,
 					enabled_func = function()
 						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_TOP]
@@ -238,7 +239,9 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 				},
 				{
-					text = _("Pin to center (always)"),
+					text_func = function()
+						return self:getPositionMenuText(_("Pin to center (always)"), C.POPUP_POSITION_CENTER)
+					end,
 					radio = true,
 					enabled_func = function()
 						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_CENTER]
@@ -251,7 +254,9 @@ function FloatingDictionary:genAppearanceMenu()
 					end,
 				},
 				{
-					text = _("Pin to bottom (always)"),
+					text_func = function()
+						return self:getPositionMenuText(_("Pin to bottom (always)"), C.POPUP_POSITION_BOTTOM)
+					end,
 					radio = true,
 					enabled_func = function()
 						return M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), self:getPopupStyle())[C.POPUP_POSITION_BOTTOM]
@@ -737,11 +742,11 @@ function FloatingDictionary:getPopupPositionMode()
 	local mode = (type(saved) == "string" and C.VALID_POPUP_POSITION_MODES[saved])
 		and saved
 		or C.POPUP_POSITION_NEAR_WORD
-	-- Keep the saved preference intact so lowering card height, turning Fixed
-	-- card height off, or leaving Kindle restores it automatically.
+	-- Keep the saved preference intact so lowering card height or leaving
+	-- Kindle restores it automatically. Any unavailable mode falls back
+	-- consistently to screen_edge.
 	local avail = M.getPositionAvailability(self:getCardHeightRatio(), self:isCardHeightFixed(), style_id)
-	if mode == C.POPUP_POSITION_NEAR_WORD and not avail[C.POPUP_POSITION_NEAR_WORD]
-		and avail[C.POPUP_POSITION_SCREEN_EDGE] then
+	if not avail[mode] then
 		return C.POPUP_POSITION_SCREEN_EDGE
 	end
 	return mode

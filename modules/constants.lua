@@ -40,6 +40,12 @@ Constants.CARD_HEIGHT_RATIO_MAX = 1.00
 -- and reserves top safe-area clearance so the card never slices across a top
 -- status/header bar (clock, title, battery) on Kindle/Kobo.
 Constants.CARD_FULLSCREEN_CLOSE_RATIO = 0.85
+-- Popup position availability (same rule with Fixed card height on or off):
+-- "Near word" is offered up to NEAR_WORD_MAX_CARD_RATIO; at or above
+-- POSITION_LOCK_CARD_RATIO no position can be picked, the card fills most of
+-- the screen.
+Constants.NEAR_WORD_MAX_CARD_RATIO = 0.50
+Constants.POSITION_LOCK_CARD_RATIO = Constants.CARD_FULLSCREEN_CLOSE_RATIO
 -- At or above this card height the small menu is forced off: card and menu
 -- would overlap, and the footer already offers the same buttons.
 Constants.SMALL_MENU_MAX_CARD_RATIO = 0.60

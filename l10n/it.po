@@ -1332,3 +1332,12 @@ msgstr "Lingua di destinazione: %1"
 
 msgid "Action not supported in this view."
 msgstr "Azione non supportata in questa vista."
+
+msgid "Position has no effect from %1 % card height"
+msgstr "La posizione non ha effetto da %1 % di altezza scheda"
+
+msgid "Near word is not available in Kindle style"
+msgstr "Vicino alla parola non è disponibile nello stile Kindle"
+
+msgid "Near word: card height up to %1 %"
+msgstr "Vicino alla parola: altezza scheda fino al %1 %"

@@ -228,7 +228,7 @@ T.check(saw_word and saw_def, "preview renders headword 'lexicon' and definition
 T.check(saw_dict and saw_gt and saw_lt, "Kindle preview renders Dictionary tab and '>' / '<' nav arrows")
 
 -- Minimal mode toggle hides Kindle bar steppers while keeping outer frame fixed
-local min_y = style_y + ed.seg_h + 6 + ed.seg_h + 4 + 10
+local min_y = style_y + ed.seg_h + 6 + ed.seg_h + ed.hint_h + 4 + 10
 local oy_before = ed.oy
 tapBoxAt(ed, ed.pad + 20, min_y)
 T.check(plugin:isMinimalModeEnabled() == true and ed.H == h_classic and ed.oy == oy_before,
@@ -337,7 +337,7 @@ plugin:setAnimationsEnabled(true)
 ed:rebuild()
 tapBoxAt(ed, ed.pad + 20, anim_y)
 T.check(plugin:areAnimationsEnabled() == false, "external animation change reflects after rebuild")
-local anim_box_y = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + ed.toggle_h
+local anim_box_y = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + ed.hint_h + 4 + ed.toggle_h
 local anim_hit = nil
 for _i, hb in ipairs(ed._hit_boxes) do
     if hb.y == anim_box_y then anim_hit = hb end
@@ -345,7 +345,7 @@ end
 T.check(anim_hit ~= nil, "Card transition animations hit-box exists directly after Fixed card height")
 
 -- Steppers: Card height, Font size, Border thickness, Border darkness
-local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + 4 + 2 * ed.toggle_h + 4
+local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + ed.hint_h + 4 + 2 * ed.toggle_h + 4
 local inc_x = ed.pad + ed.inner_w - 20
 local dec_x = ed.pad + ed.inner_w - 44 - 4 - 78 - 4 - 22
 local val_x = ed.pad + ed.inner_w - 44 - 4 - 39
@@ -586,8 +586,8 @@ do
     T.check(m_ok == m_total, string.format("PopupAppearanceEditor matrix passed %d/%d combinations", m_ok, m_total))
 end
 
--- 5. Centralized position availability across height bands, fixed_height, and
---    styles (synced between AppearanceSettings, TouchMenu, and PopupAppearanceEditor)
+-- 5. Centralized 3-band position availability (<=50%, 55%-80%, >=85%),
+--    Fixed ON/OFF parity, hints, TouchMenu compact suffixes, and wireframe sync
 do
     local AppearanceSettings = dofile(T.plugin .. "/modules/appearance_settings.lua")
     local all_pos_modes = {
@@ -604,57 +604,84 @@ do
         C.POPUP_STYLE_KINDLE,
     }
 
-    -- On 600x800 (S=1):
-    --   fixed=false: all non-Kindle modes stay enabled up to 100%; Kindle disables near_word only.
-    --   fixed=true:  <=90% keeps non-Kindle near_word enabled (slack >= 48px),
-    --                95% disables near_word (slack = 10px < 48px),
-    --                100% disables all 5 (slack = 0px).
+    -- Same 3-band rule for both Fixed card height OFF and ON:
+    --   <= 0.50: all 5 enabled (Near word non-Kindle only)
+    --   0.55..0.80 (>0.50 and <0.85): Near word disabled, other 4 enabled
+    --   >= 0.85: all 5 disabled
     for _, style_id in ipairs(all_styles) do
         local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
-        for _, ratio in ipairs({ 0.20, 0.50, 0.85, 0.90, 0.95, 1.00 }) do
-            local avail_auto = AppearanceSettings.getPositionAvailability(ratio, false, style_id)
-            T.check(avail_auto[C.POPUP_POSITION_NEAR_WORD] == (not is_kindle)
-                and avail_auto[C.POPUP_POSITION_SCREEN_EDGE] == true
-                and avail_auto[C.POPUP_POSITION_TOP] == true
-                and avail_auto[C.POPUP_POSITION_CENTER] == true
-                and avail_auto[C.POPUP_POSITION_BOTTOM] == true,
-                string.format("availability auto-fit %s %.0f%%", style_id, ratio * 100))
-
-            local avail_fix = AppearanceSettings.getPositionAvailability(ratio, true, style_id)
-            local exp_all_off = (ratio >= 0.97)
-            local exp_near = (not is_kindle) and (ratio <= 0.90)
-            local exp_edge = not exp_all_off
-            T.check(avail_fix[C.POPUP_POSITION_NEAR_WORD] == exp_near
-                and avail_fix[C.POPUP_POSITION_SCREEN_EDGE] == exp_edge
-                and avail_fix[C.POPUP_POSITION_TOP] == exp_edge
-                and avail_fix[C.POPUP_POSITION_CENTER] == exp_edge
-                and avail_fix[C.POPUP_POSITION_BOTTOM] == exp_edge,
-                string.format("availability fixed %s %.0f%% (near=%s edge=%s)",
-                    style_id, ratio * 100, tostring(exp_near), tostring(exp_edge)))
+        for _, ratio in ipairs({ 0.20, 0.50, 0.55, 0.80, 0.85, 0.90, 0.95, 1.00 }) do
+            local exp_movable = (ratio < C.POSITION_LOCK_CARD_RATIO)
+            local exp_near = (not is_kindle) and (ratio <= C.NEAR_WORD_MAX_CARD_RATIO)
+            for _, fixed_h in ipairs({ false, true }) do
+                local avail = AppearanceSettings.getPositionAvailability(ratio, fixed_h, style_id)
+                T.check(avail[C.POPUP_POSITION_NEAR_WORD] == exp_near
+                    and avail[C.POPUP_POSITION_SCREEN_EDGE] == exp_movable
+                    and avail[C.POPUP_POSITION_TOP] == exp_movable
+                    and avail[C.POPUP_POSITION_CENTER] == exp_movable
+                    and avail[C.POPUP_POSITION_BOTTOM] == exp_movable,
+                    string.format("availability %s %.0f%% fix=%s (near=%s movable=%s)",
+                        style_id, ratio * 100, tostring(fixed_h), tostring(exp_near), tostring(exp_movable)))
+            end
         end
     end
+
+    -- Hint text across all 4 states
+    T.check(AppearanceSettings.getPositionHint(0.50, C.POPUP_STYLE_CLASSIC) == nil,
+        "Classic 50% has no disabled-position hint")
+    T.check(AppearanceSettings.getPositionHint(0.50, C.POPUP_STYLE_KINDLE)
+        == "Near word is not available in Kindle style",
+        "Kindle 50% explains Near word is unavailable in Kindle style")
+    T.check(AppearanceSettings.getPositionHint(0.55, C.POPUP_STYLE_CLASSIC)
+        == "Near word: card height up to 50 %",
+        "Classic 55% explains Near word cap at 50 %")
+    T.check(AppearanceSettings.getPositionHint(0.85, C.POPUP_STYLE_CLASSIC)
+        == "Position has no effect from 85 % card height",
+        "Classic 85% explains position lock from 85 %")
+    T.check(AppearanceSettings.getPositionHint(0.95, C.POPUP_STYLE_KINDLE)
+        == "Position has no effect from 85 % card height",
+        "Kindle 95% explains position lock from 85 %")
 
     -- Edge-case guards: nil/out-of-range ratio
     local avail_nil = AppearanceSettings.getPositionAvailability(nil, false, nil)
     T.check(avail_nil[C.POPUP_POSITION_NEAR_WORD] == true and avail_nil[C.POPUP_POSITION_BOTTOM] == true,
         "getPositionAvailability handles nil ratio/style safely")
 
-    -- Saved near_word preserved across temporary 95%/100% fixed clamp
-    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
-    plugin:setPopupPositionMode(C.POPUP_POSITION_NEAR_WORD)
-    plugin:setCardHeightFixed(true)
-    plugin:setCardHeightRatio(0.95)
-    T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE,
-        "Classic 95% fixed forces effective near_word -> screen_edge")
-    plugin:setCardHeightRatio(0.90)
-    T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD,
-        "lowering Classic fixed height to 90% restores saved near_word")
-    plugin:setCardHeightRatio(0.95)
-    plugin:setCardHeightFixed(false)
-    T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD,
-        "turning Fixed card height OFF at 95% restores saved near_word")
+    -- Consistent fallback to screen_edge whenever saved mode is unavailable,
+    -- while preserving the saved preference in G_reader_settings (Fixed ON & OFF)
+    for _, fixed_h in ipairs({ false, true }) do
+        plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+        plugin:setCardHeightFixed(fixed_h)
 
-    -- Live sync between PopupAppearanceEditor segment hit-boxes/colors and TouchMenu enabled_func
+        plugin:setPopupPositionMode(C.POPUP_POSITION_NEAR_WORD)
+        plugin:setCardHeightRatio(0.55)
+        T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
+            and store[C.SETTING_POPUP_POSITION_MODE] == C.POPUP_POSITION_NEAR_WORD,
+            "Classic 55% fix=" .. tostring(fixed_h) .. " falls back near_word -> screen_edge without mutating store")
+        plugin:setCardHeightRatio(0.50)
+        T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_NEAR_WORD,
+            "lowering to 50% fix=" .. tostring(fixed_h) .. " restores saved near_word")
+
+        for _, pinned in ipairs({ C.POPUP_POSITION_TOP, C.POPUP_POSITION_CENTER, C.POPUP_POSITION_BOTTOM }) do
+            plugin:setPopupPositionMode(pinned)
+            plugin:setCardHeightRatio(0.80)
+            T.check(plugin:getPopupPositionMode() == pinned,
+                "Classic 80% fix=" .. tostring(fixed_h) .. " honors " .. pinned)
+            plugin:setCardHeightRatio(0.85)
+            T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE
+                and store[C.SETTING_POPUP_POSITION_MODE] == pinned,
+                "Classic 85% fix=" .. tostring(fixed_h) .. " falls back " .. pinned .. " -> screen_edge preserving store")
+            plugin:setCardHeightRatio(0.95)
+            T.check(plugin:getPopupPositionMode() == C.POPUP_POSITION_SCREEN_EDGE,
+                "Classic 95% fix=" .. tostring(fixed_h) .. " falls back " .. pinned .. " -> screen_edge")
+            plugin:setCardHeightRatio(0.80)
+            T.check(plugin:getPopupPositionMode() == pinned,
+                "lowering to 80% fix=" .. tostring(fixed_h) .. " restores saved " .. pinned)
+        end
+    end
+
+    -- Live sync between PopupAppearanceEditor segment hit-boxes/colors/hints
+    -- and TouchMenu enabled_func + compact text_func suffixes
     local avail_menu = plugin:genAppearanceMenu()
     local pos_sub = avail_menu[6].sub_item_table
     local avail_ed = plugin:showPopupAppearanceEditor(fake_tm)
@@ -678,50 +705,120 @@ do
     end
 
     local sync_cases = {
-        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.90, fixed = true,  exp_hits = 5 },
-        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.95, fixed = true,  exp_hits = 4 },
-        { style = C.POPUP_STYLE_CLASSIC, ratio = 1.00, fixed = true,  exp_hits = 0 },
-        { style = C.POPUP_STYLE_CLASSIC, ratio = 1.00, fixed = false, exp_hits = 5 },
-        { style = C.POPUP_STYLE_KINDLE,  ratio = 0.90, fixed = true,  exp_hits = 4 },
-        { style = C.POPUP_STYLE_KINDLE,  ratio = 1.00, fixed = true,  exp_hits = 0 },
-        { style = C.POPUP_STYLE_KINDLE,  ratio = 1.00, fixed = false, exp_hits = 4 },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.50, fixed = false, exp_hits = 5, exp_suffix = nil },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.50, fixed = true,  exp_hits = 5, exp_suffix = nil },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.55, fixed = false, exp_hits = 4, exp_suffix = "(≤ 50 %)" },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.80, fixed = true,  exp_hits = 4, exp_suffix = "(≤ 50 %)" },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.85, fixed = false, exp_hits = 0, exp_suffix = "(< 85 %)" },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 0.90, fixed = true,  exp_hits = 0, exp_suffix = "(< 85 %)" },
+        { style = C.POPUP_STYLE_CLASSIC, ratio = 1.00, fixed = false, exp_hits = 0, exp_suffix = "(< 85 %)" },
+        { style = C.POPUP_STYLE_KINDLE,  ratio = 0.50, fixed = false, exp_hits = 4, exp_suffix = "(Kindle)" },
+        { style = C.POPUP_STYLE_KINDLE,  ratio = 0.80, fixed = true,  exp_hits = 4, exp_suffix = "(Kindle)" },
+        { style = C.POPUP_STYLE_KINDLE,  ratio = 0.85, fixed = false, exp_hits = 0, exp_suffix = "(< 85 %)" },
     }
+    plugin:setPopupPositionMode(C.POPUP_POSITION_TOP)
     for _, sc in ipairs(sync_cases) do
         plugin:setPopupStyle(sc.style)
         plugin:setCardHeightRatio(sc.ratio)
         plugin:setCardHeightFixed(sc.fixed)
         avail_ed:rebuild()
         local expected = AppearanceSettings.getPositionAvailability(sc.ratio, sc.fixed, sc.style)
+        local eff_mode = plugin:getPopupPositionMode()
         local hits = countPosHits(avail_ed)
         local colors = posLabelColors(avail_ed)
         local menu_ok = true
+        local suffix_ok = true
         local colors_ok = true
         for i, mode in ipairs(all_pos_modes) do
             if pos_sub[i].enabled_func() ~= expected[mode] then
                 menu_ok = false
             end
-            local is_dim = colors[i] and colors[i].color8 == bb_mod.COLOR_GRAY.color8
-            if is_dim == expected[mode] then
-                colors_ok = false
+            local label_txt = pos_sub[i].text_func()
+            if expected[mode] then
+                if label_txt:find("%(< 85 %%%)") or label_txt:find("%(≤ 50 %%%)") or label_txt:find("%(Kindle%)") then
+                    suffix_ok = false
+                end
+            elseif sc.exp_suffix and not label_txt:find(sc.exp_suffix, 1, true) then
+                suffix_ok = false
+            end
+            local is_selected = (eff_mode == mode)
+            if is_selected then
+                if not (colors[i] and colors[i].color8 == bb_mod.COLOR_WHITE.color8) then
+                    colors_ok = false
+                end
+            else
+                local is_dim = colors[i] and colors[i].color8 == bb_mod.COLOR_GRAY.color8
+                if is_dim == expected[mode] then
+                    colors_ok = false
+                end
             end
         end
-        T.check(hits == sc.exp_hits and menu_ok and colors_ok,
-            string.format("sync %s %.0f%% fix=%s: hits=%d(exp %d) menu=%s colors=%s",
+        local expected_hint = AppearanceSettings.getPositionHint(sc.ratio, sc.style)
+        local hint_ok = (expected_hint == nil)
+        if expected_hint then
+            for _, w in ipairs(avail_ed._widgets) do
+                if w.text == expected_hint then hint_ok = true end
+            end
+        end
+        T.check(hits == sc.exp_hits and menu_ok and suffix_ok and colors_ok and hint_ok,
+            string.format("sync %s %.0f%% fix=%s: hits=%d(exp %d) menu=%s suffix=%s colors=%s hint=%s",
                 sc.style, sc.ratio * 100, tostring(sc.fixed), hits, sc.exp_hits,
-                tostring(menu_ok), tostring(colors_ok)))
+                tostring(menu_ok), tostring(suffix_ok), tostring(colors_ok), tostring(hint_ok)))
     end
 
-    -- Tapping dimmed segments at 100% fixed does not mutate saved position
+    -- Tapping Screen edge while highlighted as Near word fallback actually saves screen_edge
     plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
-    plugin:setPopupPositionMode(C.POPUP_POSITION_CENTER)
-    plugin:setCardHeightRatio(1.00)
-    plugin:setCardHeightFixed(true)
+    plugin:setPopupPositionMode(C.POPUP_POSITION_NEAR_WORD)
+    plugin:setCardHeightRatio(0.60)
+    plugin:setCardHeightFixed(false)
     avail_ed:rebuild()
     local s5w = math.floor(avail_ed.inner_w / 5)
+    tapBoxAt(avail_ed, avail_ed.pad + s5w + 10, seg_pos_y + 10)
+    T.check(store[C.SETTING_POPUP_POSITION_MODE] == C.POPUP_POSITION_SCREEN_EDGE,
+        "tapping Screen edge while active as Near word fallback persists screen_edge")
+
+    -- Wireframe word marker: drawn for Near word (<=50%) and Screen edge (55%-80%),
+    -- omitted for Top/Center/Bottom and omitted when locked (>=85%)
+    local function countWordMarks(editor)
+        local n = 0
+        local orig_rr = fake_bb.paintRoundedRect
+        fake_bb.paintRoundedRect = function(_, _, _, w, h, c)
+            if w == 46 and h == 8 and c and c.color8 == bb_mod.COLOR_BLACK.color8 then
+                n = n + 1
+            end
+        end
+        editor:paintTo(fake_bb, 0, 0)
+        fake_bb.paintRoundedRect = orig_rr
+        return n
+    end
+    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    plugin:setCardHeightFixed(true)
+    plugin:setPopupPositionMode(C.POPUP_POSITION_NEAR_WORD)
+    plugin:setCardHeightRatio(0.45)
+    avail_ed:rebuild()
+    T.check(countWordMarks(avail_ed) == 1, "wireframe draws word marker for Near word at 45%")
+    plugin:setPopupPositionMode(C.POPUP_POSITION_SCREEN_EDGE)
+    plugin:setCardHeightRatio(0.75)
+    avail_ed:rebuild()
+    T.check(countWordMarks(avail_ed) == 1, "wireframe draws word marker for Screen edge at 75%")
+    plugin:setCardHeightRatio(0.85)
+    avail_ed:rebuild()
+    T.check(countWordMarks(avail_ed) == 0, "wireframe hides word marker at 85% when positions are locked")
+    plugin:setPopupPositionMode(C.POPUP_POSITION_TOP)
+    plugin:setCardHeightRatio(0.45)
+    avail_ed:rebuild()
+    T.check(countWordMarks(avail_ed) == 0, "wireframe hides word marker for Top")
+
+    -- Tapping dimmed segments at 85% / 100% does not mutate saved position
+    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    plugin:setPopupPositionMode(C.POPUP_POSITION_CENTER)
+    plugin:setCardHeightRatio(0.85)
+    plugin:setCardHeightFixed(false)
+    avail_ed:rebuild()
     tapBoxAt(avail_ed, avail_ed.pad + 10, seg_pos_y + 10)
     tapBoxAt(avail_ed, avail_ed.pad + 4 * s5w + 10, seg_pos_y + 10)
     T.check(store[C.SETTING_POPUP_POSITION_MODE] == C.POPUP_POSITION_CENTER,
-        "tapping dimmed position segments at 100% fixed leaves saved mode unchanged")
+        "tapping dimmed position segments at 85% auto-fit leaves saved mode unchanged")
 
     avail_ed:onClose()
 end

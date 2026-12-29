@@ -130,7 +130,8 @@ function PopupAppearanceEditor:init()
 	self.pad = S(10)
 	self.inner_w = self.W - 2 * self.pad
 	self.header_h = S(36)
-	self.preview_h = S(148)
+	self.preview_h = S(130)
+	self.hint_h = S(18) -- taken from the preview: total height unchanged
 	self.seg_h = S(34)
 	self.toggle_h = S(44)
 	self.row_h = S(44)
@@ -142,7 +143,7 @@ function PopupAppearanceEditor:init()
 	-- On short screens the preview gives up height first so no row is clipped.
 	local overflow = self:computeCardHeight(6) - self.max_h
 	if overflow > 0 then
-		self.preview_h = math.max(S(96), self.preview_h - overflow)
+		self.preview_h = math.max(S(78), self.preview_h - overflow)
 	end
 	self.H = math.min(self.max_h, self:computeCardHeight(6))
 	self.ox = math.floor((sw - self.W) / 2)
@@ -195,7 +196,7 @@ function PopupAppearanceEditor:computeCardHeight(stepper_count)
 		+ self.header_h + S(6)
 		+ self.preview_h + S(6)
 		+ self.seg_h + S(6)
-		+ self.seg_h + S(4)
+		+ self.seg_h + self.hint_h + S(4)
 		+ 2 * self.toggle_h + S(4)
 		+ stepper_count * self.row_h
 		+ S(8) + self.footer_h
@@ -217,7 +218,7 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 		local sx = x0 + (i - 1) * cell_w
 		local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
 		local opt_disabled = disabled or opt.disabled
-		local fg = opt_disabled and disabled_fg or (opt.selected and white or black)
+		local fg = opt.selected and white or (opt_disabled and disabled_fg or black)
 		labels[i] = self:textw(opt.text, self.f_seg, sw - S(6), fg)
 		if not opt_disabled and opt.on_tap then
 			self:addHitBox(sx, y, sw, h, opt.on_tap)
@@ -231,17 +232,18 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 			local sx = ox + x0 + (i - 1) * cell_w
 			local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
 			local opt_disabled = disabled or opt.disabled
-			if opt.selected and not opt_disabled then
+			if opt.selected then
+				local fill = opt_disabled and dark_gray or black
 				if i == 1 or i == n then
-					paintRounded(bb, sx, oy + seg_y, sw, h, black, r)
+					paintRounded(bb, sx, oy + seg_y, sw, h, fill, r)
 					local half = math.floor(sw / 2)
 					if i == 1 and n > 1 then
-						paintFilledRect(bb, Blitbuffer.isColor8(black), sx + half, oy + seg_y, sw - half, h, black)
+						paintFilledRect(bb, Blitbuffer.isColor8(fill), sx + half, oy + seg_y, sw - half, h, fill)
 					elseif i == n and n > 1 then
-						paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, half, h, black)
+						paintFilledRect(bb, Blitbuffer.isColor8(fill), sx, oy + seg_y, half, h, fill)
 					end
 				else
-					paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, sw, h, black)
+					paintFilledRect(bb, Blitbuffer.isColor8(fill), sx, oy + seg_y, sw, h, fill)
 				end
 			end
 			if i > 1 then
@@ -272,7 +274,12 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local is_top = (pos_mode == C.POPUP_POSITION_TOP)
 	local is_center = (pos_mode == C.POPUP_POSITION_CENTER)
 	local is_bottom = (pos_mode == C.POPUP_POSITION_BOTTOM)
-	local is_edge = (pos_mode == C.POPUP_POSITION_SCREEN_EDGE) or is_top or is_bottom or (is_kindle and not is_center)
+	local is_near = (pos_mode == C.POPUP_POSITION_NEAR_WORD) and not is_kindle
+	local is_auto_edge = (pos_mode == C.POPUP_POSITION_SCREEN_EDGE)
+	local is_edge = is_auto_edge or is_top or is_bottom or (is_kindle and not is_center)
+	-- Screen edge is drawn with a selection low on the page, so the card docks
+	-- at the top and reads differently from Bottom.
+	local docked_top = is_top or is_auto_edge
 
 	local px = self.pad
 	local py = y
@@ -291,7 +298,7 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		if is_center then
 			top_border_h = draw_thick
 			bot_border_h = draw_thick
-		elseif is_top and not is_tall_band then
+		elseif docked_top and not is_tall_band then
 			top_border_h = 0
 			bot_border_h = draw_thick
 		else
@@ -335,10 +342,25 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local bot_margin_px = edge_px
 	local max_card_h = math.max(1, ph - top_margin_px - bot_margin_px)
 	local prop_h = math.min(math.max(1, math.floor(ph * ratio) - bot_margin_px), max_card_h)
-	local card_h = math.max(math.min(max_card_h, min_card_h), math.min(max_card_h, prop_h))
+	local min_eff_card_h = math.min(max_card_h, min_card_h)
+	local card_h = math.max(min_eff_card_h, math.min(max_card_h, prop_h))
 	local card_x = px + side_inset
 	local card_y
-	if is_top then
+	-- Sample selected word, shown only for the two modes that depend on it
+	-- (omitted when all positions are locked or when the preview is too short
+	-- to keep min_eff_card_h without overflowing inner text).
+	local mark_h, mark_gap = S(8), S(4)
+	local mark_y
+	if is_near and ratio < C.POSITION_LOCK_CARD_RATIO then
+		local room_above = py + ph - bot_margin_px - min_eff_card_h - mark_h - mark_gap
+		if room_above >= py + top_margin_px then
+			mark_y = math.min(py + top_margin_px + S(6), room_above)
+			card_h = math.max(min_eff_card_h, math.min(card_h, py + ph - bot_margin_px - mark_y - mark_h - mark_gap))
+		end
+	end
+	if mark_y and is_near then
+		card_y = mark_y + mark_h + mark_gap
+	elseif docked_top then
 		card_y = py + top_margin_px
 	elseif is_edge then
 		card_y = py + ph - bot_margin_px - card_h
@@ -348,15 +370,23 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 
 	local max_box_h = card_h
 	local max_box_y = card_y
-	local show_max_outline = (not fixed_height) and (max_box_h > math.min(max_card_h, min_card_h))
+	local show_max_outline = (not fixed_height) and (max_box_h > min_eff_card_h)
 	if show_max_outline then
-		card_h = math.min(max_card_h, min_card_h)
-		if is_top then
+		card_h = min_eff_card_h
+		if (mark_y and is_near) or docked_top then
 			card_y = max_box_y
 		elseif is_edge then
 			card_y = max_box_y + max_box_h - card_h
 		else
 			card_y = max_box_y + math.floor((max_box_h - card_h) / 2)
+		end
+	end
+
+	if is_auto_edge and ratio < C.POSITION_LOCK_CARD_RATIO then
+		local below = py + top_margin_px + max_box_h + mark_gap
+		if below + mark_h <= py + ph - bot_margin_px then
+			mark_y = math.max(below, py + math.floor(ph * 0.78))
+			mark_y = math.min(mark_y, py + ph - bot_margin_px - mark_h)
 		end
 	end
 
@@ -366,6 +396,9 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		paintRounded(bb, bx, by, pw, ph, light_gray, outer_r)
 
 		local cx, cy = ox + card_x, oy + card_y
+		if mark_y then
+			paintRounded(bb, cx + S(24), oy + mark_y, S(46), mark_h, black, S(2))
+		end
 		if show_max_outline then
 			paintDashedFrame(bb, cx, oy + max_box_y, card_w, max_box_h, thin, dark_gray, S(4), S(3))
 		end
@@ -592,9 +625,7 @@ function PopupAppearanceEditor:build()
 		or pos_avail[C.POPUP_POSITION_BOTTOM]
 	)
 	local effective_pos_mode = pos_mode
-	if not all_pos_disabled
-		and effective_pos_mode == C.POPUP_POSITION_NEAR_WORD
-		and not pos_avail[C.POPUP_POSITION_NEAR_WORD] then
+	if not pos_avail[effective_pos_mode] then
 		effective_pos_mode = C.POPUP_POSITION_SCREEN_EDGE
 	end
 
@@ -636,7 +667,9 @@ function PopupAppearanceEditor:build()
 			selected = effective_pos_mode == C.POPUP_POSITION_SCREEN_EDGE,
 			disabled = not pos_avail[C.POPUP_POSITION_SCREEN_EDGE],
 			on_tap = function()
-				if pos_mode ~= C.POPUP_POSITION_SCREEN_EDGE and self.set_position then
+				-- No "already selected" guard: Screen edge may be highlighted
+				-- only as the Near word fallback, and a tap must save it.
+				if self.set_position then
 					self.set_position(C.POPUP_POSITION_SCREEN_EDGE)
 					self:rebuild()
 				end
@@ -675,7 +708,19 @@ function PopupAppearanceEditor:build()
 				end
 			end,
 		},
-	}, all_pos_disabled) + S(4)
+	}, all_pos_disabled)
+
+	-- Reason for disabled positions (row always reserved: no layout jumps)
+	local hint = AppearanceSettings.getPositionHint(ratio, style_id)
+	if hint then
+		local hint_y = y
+		local hint_tw = self:textw(hint, self.f_small, self.inner_w, black)
+		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+			local hsz = hint_tw:getSize()
+			hint_tw:paintTo(bb, ox + self.pad, oy + hint_y + math.floor((self.hint_h - hsz.h) / 2))
+		end
+	end
+	y = y + self.hint_h + S(4)
 
 	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant),
 	-- followed by a full-width Card transition animations toggle
