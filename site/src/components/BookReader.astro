@@ -11,6 +11,10 @@ const sampleIcons = [
   { slug: "note", label: "Note" },
   { slug: "got-it", label: "Got It" },
   { slug: "forgot", label: "Forgot" },
+  { slug: "full", label: "Full" },
+  { slug: "copy", label: "Copy" },
+  { slug: "details", label: "Details" },
+  { slug: "close", label: "Close" },
 ];
 
 const barIcons = [
@@ -40,10 +44,13 @@ const barIcons = [
           A long-press opens definitions in one of{" "}
           <button type="button" class="word-ref hl-wavy" data-lookup="styles" aria-pressed="true">four styles</button>:
           Classic, Kobo, Kobo Compact, and Kindle. Cards stay{" "}
-          <button type="button" class="word-ref hl-plain" data-lookup="position" aria-pressed="false">near the word</button>,
-          dock to the screen edge, or pin to the top or bottom, with optional fixed card height and a close button. Turn on{" "}
+          <button type="button" class="word-ref hl-plain" data-lookup="position" aria-pressed="false">near the word</button>{" "}
+          with an 8 dp safety gap, dock to the screen edge, or pin to the top, center, or bottom, with optional fixed card height and a close button. Turn on{" "}
           <button type="button" class="word-ref hl-dotted" data-lookup="minimal" aria-pressed="false">Minimal mode</button>{" "}
-          to leave only the headword and its definition.
+          to leave only the headword and its definition. The same card hosts{" "}
+          <button type="button" class="word-ref hl-dash" data-lookup="translate" aria-pressed="false">Floating Translate</button>{" "}
+          and{" "}
+          <button type="button" class="word-ref hl-double" data-lookup="wikipedia" aria-pressed="false">Floating Wikipedia</button>.
         </p>
       </div>
 
@@ -78,10 +85,10 @@ const barIcons = [
       <div class="reader-chapter" id="buttons">
         <h3>Buttons, icons, and highlights</h3>
         <p>
-          Manage every action inside the unified Dictionary bar buttons editor: toggle Icons, Text, and{" "}
+          Manage every action inside the unified 3-tab Button Bar Editor (Dictionary, Translate, and Wikipedia) with Inherit from Dictionary: toggle Icons, Text, and{" "}
           <button type="button" class="word-ref hl-plain" data-lookup="mixed" aria-pressed="false">Mixed</button>{" "}
           bars with a live SVG preview strip, pick from{" "}
-          <button type="button" class="word-ref hl-double" data-lookup="icons" aria-pressed="false">50 built-in icons</button>{" "}
+          <button type="button" class="word-ref hl-double" data-lookup="icons" aria-pressed="false">58 built-in icons</button>{" "}
           and your own SVG or PNG folder, and reorder inline with arrows. The{" "}
           <button type="button" class="word-ref hl-dash" data-lookup="smallmenu" aria-pressed="false">small menu</button>{" "}
           editor holds up to five actions beside a selection, and the visual picker for{" "}

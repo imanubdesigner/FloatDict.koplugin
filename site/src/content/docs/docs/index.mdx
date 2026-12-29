@@ -1,6 +1,6 @@
 ---
 title: Overview
-description: What FloatDict is, how it works inside KOReader, and where to go next.
+description: What FloatDict is, how v6.5.0 works inside KOReader, and where to go next.
 ---
 
 import DocShot from "../../../components/DocShot.astro";
@@ -50,12 +50,13 @@ It continues the original **Floating Dictionary** plugin by DisastrousPatience83
 
 ## What it does
 
-- Opens definitions in four popup styles (Classic, Kobo, Kobo Compact, and Kindle) with **Near word**, **Screen edge**, **Pin to top**, or **Pin to bottom** positioning, optional **Fixed card height**, **Minimal mode**, and a live **Customize appearance** wireframe editor.
-- Answers exact-word StarDict lookups through **FastDict** and falls back to KOReader's `sdcv` when needed.
+- Opens definitions in four popup styles (Classic, Kobo, Kobo Compact, and Kindle) with **Near word** (preserving an **8 dp safety gap** above or below the selection), **Screen edge**, **Pin to top**, **Pin to center (always)**, or **Pin to bottom** positioning, optional **Fixed card height**, **Minimal mode**, and a live **Customize appearance** wireframe editor.
+- Shows **Floating Translate** (Google Translate default, DeepL, and Gemini `gemini-3.5-flash-lite` with automatic fallback, quick **Target language** selector, optional original header, **Copy** / **Details**) and **Floating Wikipedia** (shared 4-style card, optional **Small / Medium / Large** lead images, **Full** native article button, `1/N` navigation, and quick **Dict / Translate / Wikipedia** bridge). Both have independent toggles back to KOReader's native dialogs.
+- Answers exact-word StarDict lookups through **FastDict** (with an in-process 6-language morphological stemmer for **IT, ES, PT, FR, DE, and EN**) and falls back to KOReader's `sdcv` when needed.
 - Integrates optional spoiler-safe **X-Ray** entries from `xray.koplugin` as a dedicated dictionary card, placed before or after installed dictionaries.
 - Opens cascade lookups from words inside a definition, with a breadcrumb trail up to four cards deep.
-- Manages buttons in the unified **Dictionary bar buttons** visual editor with live SVG preview, **Icons**, **Text**, or **Mixed** mode, **50 built-in English SVGs** (Editorial Line and Bold Duotone, including **Close popup**), and custom icon folders.
-- Adds a visual **Highlight styles** tile grid with 15 patterns, draft thickness and darkness previews, a compact selection reorder modal, and optional Smart Highlight for multi-word selections.
+- Manages buttons in one unified **3-tab Button Bar Editor** (**Dictionary | Translate | Wikipedia**) with smart **Inherit from Dictionary** (default ON), shared `ext:*` third-party plugin adapters, live SVG preview, **Icons**, **Text**, or **Mixed** mode, **58 built-in English SVGs** (29 Editorial Line and 29 Bold Duotone, including **Full**, **Copy**, **Details**, **Close**, and **Settings**), and custom icon folders.
+- Adds a visual **Highlight styles** tile grid with 15 patterns, draft thickness and darkness previews, a compact selection reorder modal, a compact Smart Near-Word **Edit note** dialog, optional Smart Highlight for multi-word selections, and a native **Dispatcher** action (**Open FloatDict menu**).
 - Saves words to a per-book **Word Review** list with optional auto-save, style-matched review popups, flashcards, and **Vocabulary Builder** mirroring.
 - Speaks English, Spanish, Italian, Portuguese, and Brazilian Portuguese independently of KOReader.
 - Checks stable releases, beta releases, and development branches from **About & Updates**.
@@ -82,4 +83,5 @@ FloatDict does not bundle dictionaries. Without an installed StarDict dictionary
 | Find every menu option and setting key | [Settings](./settings/) |
 | Update FloatDict and read the licence | [Updating and licence](./updating-and-licence/) |
 | Fix a lookup or menu problem | [Troubleshooting](./troubleshooting/) |
+| Read release notes for v6.5.0 and earlier | [Changelog](./changelog/) |
 | Architecture, tests, and contributing | [Development](./development/) |

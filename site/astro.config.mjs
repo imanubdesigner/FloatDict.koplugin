@@ -145,6 +145,7 @@ export default defineConfig({
             { label: "Settings", slug: "docs/settings" },
             { label: "Updating and licence", slug: "docs/updating-and-licence" },
             { label: "Troubleshooting", slug: "docs/troubleshooting" },
+            { label: "Changelog", slug: "docs/changelog" },
             { label: "Development", slug: "docs/development" },
           ],
         },

@@ -671,13 +671,13 @@ function FloatingDictionaryPopup:init()
 		-- same way the small "Highlight / Add Note" menu (FloatingActionMenu)
 		-- already does: just above or just below the selection's own
 		-- bounding box, rather than flush against the top/bottom screen
-		-- edge. anchor_top (from shouldAnchorTop) still decides which side
-		-- is preferred; if that preferred side doesn't actually have room,
-		-- fall back to whichever side does. In "near_word" mode, when neither
-		-- side fits the full card height, shrink the HTML viewport to fit the
-		-- roomier side so the card never overlaps the selected word. Only
-		-- skip selection boxes when no usable boxes exist OR when the user
-		-- explicitly chose an edge-anchored mode ("screen_edge", "top",
+		-- edge. When the full card height plus the 8dp gap fits on either side
+		-- of the word, place it on the roomier fitting side with that gap
+		-- preserved. When neither side fits (typical with tall 70-100% cards
+		-- or cards near the screen midpoint), keep the user's requested
+		-- height and anchor to the top or bottom screen edge instead of
+		-- shrinking the card. Skip selection boxes when none exist or when
+		-- the user chose an edge-anchored mode ("screen_edge", "top",
 		-- "bottom").
 		local gap = Screen:scaleBySize(8)
 		local sel_top, sel_bottom
@@ -686,7 +686,7 @@ function FloatingDictionaryPopup:init()
 			or self.popup_position_mode == C.POPUP_POSITION_BOTTOM
 		if not is_edge_mode then
 			for _, box in ipairs(self.boxes or {}) do
-				if type(box) == "table" and box.y and box.h then
+				if type(box) == "table" and type(box.y) == "number" and type(box.h) == "number" and box.h > 0 then
 					local y0, y1 = box.y, box.y + box.h
 					sel_top = sel_top and math.min(sel_top, y0) or y0
 					sel_bottom = sel_bottom and math.max(sel_bottom, y1) or y1
@@ -704,47 +704,25 @@ function FloatingDictionaryPopup:init()
 			local bottom_candidate = sel_y1 + gap
 			local fits_top = top_candidate >= min_y
 			local fits_bottom = (bottom_candidate + self.height) <= max_bottom
+			local avail_above = sel_y0 - gap - min_y
+			local avail_below = max_bottom - (sel_y1 + gap)
+			local prefer_top = (avail_above > avail_below)
+				or (avail_above == avail_below and self.anchor_top)
 
-			if self.anchor_top and fits_top then
-				target_y = top_candidate
-			elseif not self.anchor_top and fits_bottom then
-				target_y = bottom_candidate
+			if fits_top and fits_bottom then
+				target_y = prefer_top and top_candidate or bottom_candidate
+				self.anchor_top = prefer_top
 			elseif fits_top then
 				target_y = top_candidate
+				self.anchor_top = true
 			elseif fits_bottom then
 				target_y = bottom_candidate
+				self.anchor_top = false
+			elseif max_y < min_y then
+				target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
 			else
-				local avail_above = sel_y0 - gap - min_y
-				local avail_below = max_bottom - (sel_y1 + gap)
-				local place_above = (avail_above > avail_below)
-					or (avail_above == avail_below and self.anchor_top)
-				local max_side_h = place_above and avail_above or avail_below
-				local capped_html_h = math.floor(max_side_h - fixed_height)
-				if capped_html_h >= min_html_height and self.height > max_side_h then
-					local resized = self:resizeHtmlWidget(self.htmlwidget, capped_html_h, true)
-					if resized == nil then
-						local capped_widget = self:makeHtmlWidget(content_width, capped_html_h, self.html_body)
-						local old_widget = self.htmlwidget
-						self.htmlwidget = capped_widget
-						self:freeHtmlWidget(old_widget)
-						resized = true
-					end
-					if resized then
-						html_height = capped_html_h
-						self.height = fixed_height + html_height
-						target_y = place_above and (sel_y0 - gap - self.height) or (sel_y1 + gap)
-					end
-				end
-				if not target_y then
-					if max_y < min_y then
-						target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))
-					else
-						-- Extreme fallback when neither side has room even at
-						-- min_html_height: clamp fully on screen.
-						target_y = self.anchor_top and top_candidate or bottom_candidate
-						target_y = math.max(min_y, math.min(target_y, max_y))
-					end
-				end
+				target_y = prefer_top and min_y or max_y
+				self.anchor_top = prefer_top
 			end
 		elseif max_y < min_y then
 			target_y = math.max(top_margin, math.floor((screen_height - self.height) / 2))

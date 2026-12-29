@@ -1,0 +1,406 @@
+---
+/* FloatDict website. Author: Manuel B. */
+import EreaderFrame from "./EreaderFrame.astro";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const releaseUrl = "https://github.com/imanubdesigner/FloatDict.koplugin/releases/latest";
+
+const cardShots = [
+  {
+    num: "01",
+    label: "Floating Translate",
+    caption: "Google Translate, DeepL, or Gemini card with Wiki, X-Ray, Copy, Details, and pinned Close.",
+    variant: "charcoal" as const,
+    src: `${base}assets/screenshots/float-translate.webp`,
+    alt: "FloatDict Floating Translate card on KOReader displaying an Italian translation via Google Translate above the highlighted passage, with Duotone action icons including Wikipedia, X-Ray, Copy, Details, and pinned Close.",
+    href: `${base}docs/features/#floating-translate`,
+  },
+  {
+    num: "02",
+    label: "Floating Wikipedia",
+    caption: "Article intro with Medium lead image, 1/N navigation, Full article button, and mode switching.",
+    variant: "sage" as const,
+    src: `${base}assets/screenshots/wikipedia-images-medium.webp`,
+    alt: "FloatDict Floating Wikipedia card on KOReader showing the London article with a Medium grayscale lead image, 1/30 counter, scrollbar, and Duotone action bar over the book page.",
+    href: `${base}docs/features/#floating-wikipedia`,
+  },
+];
+
+const highlights = [
+  {
+    icon: "translate.svg",
+    title: "Floating Translate",
+    summary:
+      "Translate words and passages in place with Google Translate, DeepL, or Gemini and automatic fallback.",
+    detail: "Quick Target language picker, optional original header, Copy, Details, and native dialog toggle.",
+    href: `${base}docs/features/#floating-translate`,
+    cta: "Translate docs",
+  },
+  {
+    icon: "wikipedia.svg",
+    title: "Floating Wikipedia",
+    summary:
+      "Read clean article intros across all four popup styles with optional Small, Medium, or Large lead images.",
+    detail: "1/N navigation, one-tap Full native article button, and direct Dict / Translate / Wikipedia switching.",
+    href: `${base}docs/features/#floating-wikipedia`,
+    cta: "Wikipedia docs",
+  },
+  {
+    icon: "settings.svg",
+    title: "3-tab Button Bar Editor",
+    summary:
+      "Configure Dictionary, Translate, and Wikipedia bars inside one visual editor with smart inheritance.",
+    detail: "Inherit from Dictionary stays on by default. Includes Pin Close right and shared ext:* plugins.",
+    href: `${base}docs/features/#buttons--icons`,
+    cta: "Bar editor docs",
+  },
+  {
+    icon: "full.svg",
+    title: "58 Built-in SVG Icons",
+    summary:
+      "29 Editorial Line and 29 Bold Duotone monochrome 40x40 SVGs for reading, lookup, and card actions.",
+    detail: "Pair icons and text labels per button with Mixed mode, or browse custom SVG and PNG folders.",
+    href: `${base}docs/features/#buttons--icons`,
+    cta: "Icon library docs",
+  },
+  {
+    icon: "dictionary.svg",
+    title: "Center Pin & 8 dp Gap",
+    summary:
+      "Pin cards to the center across every style, floating with dual top and bottom rules on Kindle.",
+    detail: "Near word mode keeps an 8 dp safety gap above or below the selection and shrinks to avoid overlap.",
+    href: `${base}docs/features/#floating-card-and-styles`,
+    cta: "Positioning docs",
+  },
+  {
+    icon: "note.svg",
+    title: "FastDict & X-Ray Ready",
+    summary:
+      "In-process 6-language FastDict stemmer for StarDict lookups, plus spoiler-safe X-Ray cards alongside your dictionaries.",
+    detail: "Minimal mode, Smart Near-Word note dialogs, and automatic sdcv fallback.",
+    href: `${base}docs/fastdict/`,
+    cta: "FastDict docs",
+  },
+];
+---
+
+<section class="release-showcase" id="core-capabilities" aria-labelledby="capabilities-title">
+  <div class="container">
+    <header class="release-header">
+      <div class="release-intro">
+        <p class="release-eyebrow">Core Capabilities</p>
+        <h2 id="capabilities-title">Dictionary, Translate, and Wikipedia in <span class="heading-accent">one floating card</span></h2>
+        <p class="release-lead">
+          All three views share one card renderer and one button bar editor, styled for e-ink reading on KOReader.
+        </p>
+      </div>
+    </header>
+
+    <div class="release-grid">
+      {highlights.map((item) => (
+        <article class="release-card">
+          <div class="release-card-head">
+            <span class="release-icon-wrap" aria-hidden="true">
+              <img
+                class="release-icon"
+                src={`${base}assets/icons/${item.icon}`}
+                alt=""
+                width="20"
+                height="20"
+                loading="lazy"
+              />
+            </span>
+            <h3>{item.title}</h3>
+          </div>
+          <p class="release-summary">{item.summary}</p>
+          <p class="release-detail">{item.detail}</p>
+          <a class="release-card-link" href={item.href}>{item.cta}</a>
+        </article>
+      ))}
+    </div>
+
+    <div class="release-devices" aria-label="Real KOReader screenshots of Floating Translate and Floating Wikipedia">
+      {cardShots.map((item) => (
+        <figure class="device-item">
+          <a class="device-frame-link" href={item.href} aria-label={`${item.label} documentation`}>
+            <EreaderFrame variant={item.variant} size="md">
+              <img
+                src={item.src}
+                alt={item.alt}
+                width="1236"
+                height="1648"
+                loading="lazy"
+                decoding="async"
+              />
+            </EreaderFrame>
+          </a>
+          <figcaption class="device-caption">
+            <a class="device-tag" href={item.href}>
+              <span class="device-num">{item.num}</span>
+              <span class="device-label">{item.label}</span>
+            </a>
+            <p class="device-desc">{item.caption}</p>
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+
+    <div class="release-footer">
+      <a class="action-primary" href={`${base}docs/changelog/`}>Read full changelog</a>
+      <a class="action-secondary" href={releaseUrl}>Download latest release</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .release-showcase {
+    padding-block: clamp(var(--space-xl), 5vw, var(--space-3xl));
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    background-color: var(--color-paper);
+  }
+
+  .release-header {
+    margin-bottom: clamp(var(--space-lg), 3.5vw, var(--space-2xl));
+    padding-bottom: var(--space-lg);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+  }
+
+  .release-intro {
+    max-width: 48rem;
+  }
+
+  .release-eyebrow {
+    display: inline-block;
+    margin-bottom: var(--space-xs);
+    padding: 4px 10px;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    line-height: 1.2;
+  }
+
+  .release-intro h2 {
+    font-size: clamp(1.75rem, 2.1vw + 0.85rem, 2.65rem);
+    font-weight: var(--weight-medium);
+    line-height: 1.09;
+    letter-spacing: var(--tracking-display);
+    color: var(--color-ink);
+    text-wrap: balance;
+  }
+
+  .release-lead {
+    max-width: 52ch;
+    margin-top: var(--space-sm);
+    font-size: var(--text-md);
+    line-height: 1.56;
+    color: var(--color-ink-2);
+    text-wrap: pretty;
+  }
+
+  .release-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-md);
+  }
+
+  .release-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: var(--space-lg);
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-card);
+    background-color: var(--color-card);
+  }
+
+  .release-card-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+  }
+
+  .release-icon-wrap {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-control);
+    background-color: var(--color-paper-2);
+  }
+
+  .release-icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+  }
+
+  :root[data-theme="dark"] .release-icon {
+    filter: invert(0.92);
+  }
+
+  .release-card h3 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: 1.25;
+    letter-spacing: var(--tracking-title);
+    color: var(--color-ink);
+  }
+
+  .release-summary {
+    margin: var(--space-2xs) 0 0;
+    font-size: var(--text-sm);
+    line-height: 1.54;
+    color: var(--color-ink-2);
+  }
+
+  .release-detail {
+    margin: 0;
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    color: var(--color-muted);
+  }
+
+  .release-card-link {
+    align-self: flex-start;
+    margin-top: auto;
+    padding-top: var(--space-sm);
+    color: var(--color-accent);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+  }
+
+  .release-card-link:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+
+  .release-devices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: clamp(var(--space-lg), 3.5vw, var(--space-2xl));
+    max-width: 780px;
+    margin: clamp(var(--space-xl), 4vw, var(--space-2xl)) auto 0;
+    padding-top: clamp(var(--space-lg), 3.5vw, var(--space-2xl));
+    border-top: var(--rule-hair) solid var(--color-rule);
+  }
+
+  .device-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-md);
+    margin: 0;
+  }
+
+  .device-frame-link {
+    display: block;
+    width: 100%;
+    text-decoration: none;
+    border-radius: 24px;
+    transition: transform 160ms var(--ease-out);
+  }
+
+  .device-frame-link:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 6px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .device-frame-link:hover {
+      transform: translateY(-2px);
+    }
+  }
+
+  .device-caption {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    text-align: center;
+  }
+
+  .device-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px 5px 5px;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: 10px;
+    background-color: var(--color-card);
+    color: var(--color-ink);
+    text-decoration: none;
+    box-shadow: 0 4px 14px rgb(29 38 35 / 0.06);
+  }
+
+  .device-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 21px;
+    padding-inline: 5px;
+    border-radius: 6px;
+    background-color: var(--color-accent);
+    color: var(--color-accent-ink);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .device-label {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .device-desc {
+    max-width: 34ch;
+    margin: 0;
+    font-size: var(--text-xs);
+    line-height: 1.48;
+    color: var(--color-muted);
+  }
+
+  .release-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-md);
+    margin-top: var(--space-xl);
+  }
+
+  @media (max-width: 68rem) {
+    .release-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 48rem) {
+    .release-devices {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 400px;
+      gap: var(--space-xl);
+    }
+  }
+
+  @media (max-width: 42rem) {
+    .release-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .release-card {
+      padding: var(--space-md);
+    }
+  }
+</style>

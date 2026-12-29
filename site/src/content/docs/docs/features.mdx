@@ -1,6 +1,6 @@
 ---
 title: Features
-description: Popup styles, top/bottom pinning, fixed card height, Minimal mode, X-Ray integration, cascade lookups, 50 built-in icons, FastDict, Word Review, and highlight patterns.
+description: Popup styles, Floating Translate, Floating Wikipedia, 5-way positioning with 8 dp gap, 3-tab Button Bar Editor, 58 built-in icons, FastDict, X-Ray, and Word Review.
 ---
 
 import DocShot from "../../../components/DocShot.astro";
@@ -18,16 +18,16 @@ Select a word and the definition appears in a compact card with the dictionary s
 | **Kobo Compact** | Square card with buttons beside the headword and no footer bar, leaving more of the page visible. |
 | **Kindle** | Full-width panel docked to the screen edge, with top tabs, bold headword with inline pronunciation, italic definition, bottom source citation, and Previous/Next bar. |
 
-Popup position has four modes: **Near word (hug the selection)**, **Screen edge (top/bottom, always)**, **Pin to top (always)**, and **Pin to bottom (always)**. Kindle disables **Near word** while keeping **Screen edge**, **Pin to top**, and **Pin to bottom** available; switching back to another style restores your previous position choice.
+Popup position has five modes: **Near word (hug the selection)**, **Screen edge (top/bottom, always)**, **Pin to top (always)**, **Pin to center (always)**, and **Pin to bottom (always)**. In **Near word** mode, FloatDict preserves an **8 dp safety gap** above and below the selected word and shrinks the HTML viewport to the roomier side when neither side fits the full card height, so the card never overlaps the selection. Kindle disables **Near word** while keeping **Screen edge**, **Pin to top**, **Pin to center** (floating with both top and bottom rules), and **Pin to bottom** available; switching back to another style restores your previous position choice.
 
 Card height scales from **20% to 100%** of the screen via inline steppers or a numeric wheel (step 5%, hold 10%). Short entries shrink to fit by default; turn on **Fixed card height** to always keep the card at the configured maximum height. At **85% or taller**, FloatDict adds a top-right **Close** button (with a customizable icon) and reserves clearance for the top status bar so you are never trapped on devices without a Back key.
 
-The **Customize appearance** editor groups style, 4-way position, side-by-side **Minimal mode** and **Fixed card height** toggles, **Card transition animations**, card height, font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
+The **Customize appearance** editor groups style, 5-way position, side-by-side **Minimal mode** and **Fixed card height** toggles, **Card transition animations**, dynamic **Max card height (auto-fit)** (dashed ceiling wireframe when **Fixed card height** is off), font size (**12 to 44 pt**, 13 steps including **14** and **18 pt**), border thickness, border darkness, and Kindle bar heights inside a fixed-height modal with a live wireframe preview. In non-Kindle and Minimal modes, the Kindle bar steppers stay visible in gray so the frame never shifts height. A footer shortcut jumps directly to **Buttons & Icons**.
 
 <DocShot
-  title="Customize appearance editor with 4-way position, Fixed card height, and Card transition animations"
+  title="Customize appearance editor in KOReader"
   src="/FloatDict.koplugin/assets/screenshots/look.png"
-  alt="FloatDict Customize appearance editor showing Kobo Compact preview, 4-way position controls (Near word, Screen edge, Top, Bottom), Minimal mode, Fixed card height, Card transition animations, inline steppers, and disabled Kindle bar rows on KOReader."
+  alt="FloatDict Customize appearance editor showing Kobo Compact preview, 5-way position controls (Near word, Screen edge, Top, Center, Bottom), Minimal mode, Fixed card height off, Card transition animations, Max card height (auto-fit) 50%, inline steppers, and disabled Kindle bar rows on KOReader."
   width={1236}
   height={1648}
   variant="sage"
@@ -40,6 +40,45 @@ The **Customize appearance** editor groups style, 4-way position, side-by-side *
   width={1236}
   height={1648}
   variant="charcoal"
+/>
+
+## Floating Translate
+
+Enable or disable **Translate > Floating Translate** independently at any time; turning it off returns immediately to KOReader's native Translate window.
+
+- **Three engines with automatic fallback:** **Google Translate** (default, no API key), **DeepL** (Pro or `:fx` API key), and **Gemini** (`gemini-3.5-flash-lite` default, configurable model, API key via menu or `apikeys.lua`). Fallback runs **Gemini → DeepL (if configured) → Google Translate**, and **DeepL → Google Translate**.
+- **Quick target language:** pick **Target language** directly inside the **Translate** submenu (reuses KOReader's 249-language list and saves `translator_to_language`).
+- **Original text header & actions:** toggle **Show original text header**, copy translations straight to the clipboard with **Copy**, or open KOReader's full translator dialog with **Details**.
+- **Quick bridge:** switch directly to **Dictionary** or **Wikipedia** from the Translate bar while keeping your selection context.
+- **Dialog safety:** closes KOReader's `highlight_dialog` cleanly before showing the card, and guards boolean `ui_highlight` passed by KOReader `v2026.07.2` on multi-line selections.
+
+<DocShot
+  title="Floating Translate card in KOReader"
+  caption="Floating Translate card showing Google Translate · IT, original text header, and Copy / Details actions."
+  src="/FloatDict.koplugin/assets/screenshots/float-translate.webp"
+  alt="FloatDict Floating Translate card on KOReader displaying an Italian translation via Google Translate · IT with the original text header (was there...), highlighted passage, and Duotone bar icons including Wikipedia, X-Ray, Copy, Details, and pinned Close."
+  width={1236}
+  height={1648}
+  variant="charcoal"
+/>
+
+## Floating Wikipedia
+
+Enable or disable **Wikipedia > Floating Wikipedia** independently at any time; turning it off returns to KOReader's default Wikipedia window. Full articles always open natively.
+
+- **Shared 4-style card:** renders article intros using the same **Classic**, **Kobo**, **Kobo Compact**, and **Kindle** renderer as Dictionary and Translate cards.
+- **Adaptive lead images:** toggle **Show images** and pick **Small**, **Medium**, or **Large** under **Image size**. Medium and Large request hi-res thumbnails with automatic fallback to low-res, proportional contain fit, and `Trapper:wrap`-safe loading.
+- **Clean body & Full button:** strips trailing `(full article : N kB)` hints from display text, and toggles **Show Full button** to open the full native Wikipedia entry in one tap.
+- **`1/N` navigation & bridge:** browse multiple Wikipedia results with `1/N` counter, arrows (hold for first/last), and picker; jump directly between **Dictionary**, **Translate**, and **Wikipedia** from the card bar.
+
+<DocShot
+  title="Floating Wikipedia card in Medium image mode"
+  caption="Floating Wikipedia card in Medium image mode with adaptive thumbnail and Full button."
+  src="/FloatDict.koplugin/assets/screenshots/wikipedia-images-medium.webp"
+  alt="FloatDict Floating Wikipedia card on KOReader showing the London article (1/30) with a grayscale Medium thumbnail, scrollbar, and Duotone bar icons including Previous/Next result, Translate, Dictionary, X-Ray, Full, and pinned Close."
+  width={1236}
+  height={1648}
+  variant="sage"
 />
 
 ## Minimal mode
@@ -77,21 +116,24 @@ Dictionary order follows KOReader's dictionary presets, profiles, and per-book o
 
 ## Buttons & Icons
 
-The **Buttons & Icons** screen opens a unified visual editor for the dictionary bar (also reachable from the card gear button with a **Font** tab and live `lexicon` preview):
+The **Buttons & Icons** screen opens one unified **3-tab visual editor** (`Dictionary | Translate | Wikipedia`, also reachable from the card gear button with a **Font** tab and live `lexicon` preview):
 
+- **3-tab bar with smart inheritance:** configure **Dictionary**, **Translate**, and **Wikipedia** bars in one place. **Inherit from Dictionary** is ON by default for Translate and Wikipedia; turn it off to snapshot the current layout and customize each card independently.
 - **Button display:** segmented control for **Icons**, **Text**, or **Mixed** globally.
 - **Icon set:** segmented control for **Line** (Editorial Line), **Duotone** (Bold Duotone), or **Custom** folder (including hidden dotfiles paths) through KOReader's path chooser.
+- **Kindle tab icons inside the editor:** **Use icons for Kindle tabs** and **Dictionary tab icon** live right inside the editor with a synced text/icon preview strip; only bar heights remain under **Appearance**.
 - **Live SVG preview strip:** renders the active bar horizontally in solid black with overflow arrows; tap any slot to inspect it.
 - **Direct row controls:** toggle **Shown** with the checkbox on the left, reorder active rows with inline **↑ / ↓** arrows on the right (hold **↑** or **↓** to jump straight to the top or bottom; disabled arrows remain visible in mid-gray), and see hidden rows dimmed across icon, label, and chevron.
-- **Pin Close right:** footer checkbox (on by default) that locks **Close popup** flush right behind a separator in the preview strip and card bar, excluding it from `1..N` numbering and reorder arrows.
+- **Pin Close right (all 4 styles):** footer checkbox (on by default) that locks **Close popup** flush right behind visually centered dividers in Classic, Kobo, Kobo Compact, and Kindle. Deduplicates Close on cards `>= 85%` tall while inheriting any custom Close icon, and always renders `×` (`>= 44 dp`) even in Text mode.
+- **External plugin registry (`ext:*`):** shares buttons from X-Ray, AI Assistant, AI Dictionary, and Anki across Dictionary, Translate, and Wikipedia bars with grouped headings, collision-free `Action (Plugin)` labels across all 5 locales, and dormant `ext:*` preservation.
 - **Mini-inspector:** tap the icon or label area of any row to open **Use icon** (switches automatically to **Mixed** when needed), **Icon…** with multi-token filename search and page jump, **Text label…**, **Reset icon**, and **Move to position…**.
 
-FloatDict ships **50 English monochrome 40×40 SVG icons** (25 **Editorial Line** and 25 **Bold Duotone**, including **Close**, **Got It**, and **Forgot**). Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
+FloatDict ships **58 English monochrome 40×40 SVG icons** (29 **Editorial Line** and 29 **Bold Duotone**, adding **Full**, **Copy**, **Details**, **Close**, **Settings**, **Got It**, and **Forgot**). Saved legacy Spanish icon names migrate automatically on startup and stale bundled SVGs are cleaned safely on FAT32/vfat updates. Newly discovered buttons from other dictionary plugins start hidden and stay tagged with their source plugin name.
 
 <DocShot
   title="Dictionary bar buttons visual editor with Pin Close right"
   src="/FloatDict.koplugin/assets/screenshots/bar.png"
-  alt="FloatDict Dictionary bar buttons visual editor showing Duotone icons, pinned Close button on the right of the preview strip, 8 active rows, Other plugins, and Pin Close right on KOReader."
+  alt="FloatDict Dictionary bar buttons visual editor with Dictionary, Translate, and Wikipedia tabs, Duotone icons, pinned Close button on the right of the preview strip, 7 visible active rows, page 1 of 4, Other plugins, and Pin Close right on KOReader."
   width={1236}
   height={1648}
   variant="charcoal"
@@ -99,9 +141,10 @@ FloatDict ships **50 English monochrome 40×40 SVG icons** (25 **Editorial Line*
 
 ## Selection & Small menu
 
-- **Small menu:** compact text-only bar with up to five actions (including **Add Note**, **Close popup**, and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). It turns off automatically when card height is **60% or taller**.
-- **Compact Edit note dialog:** when adding or editing a note via FloatDict, a compact **Edit note** dialog uses **Smart Near-Word** positioning above the virtual keyboard so the selected word stays readable on screen.
+- **Small menu:** compact text-only bar with up to five actions (including **Add Note**, **Close popup**, and third-party buttons) managed in a paginated reorder modal (**Selected** with `↑`/`↓`/`×` and **Available buttons** checkboxes). Requires **Enable Floating Dictionary** ON (turning it OFF closes both the small menu and open cards), turns off automatically when card height is **60% or taller**, and hides itself whenever an open card covers **80% or more** of screen height or leaves no non-overlapping slot.
+- **Compact Edit note dialog:** when adding or editing a note via FloatDict, a compact **Edit note** dialog uses **Smart Near-Word** positioning above the virtual keyboard (centered when **Pin to center** is active) so the selected word stays readable on screen. Cancel deletes a newly created highlight immediately.
 - **Smart Highlight:** treats selections of two or more words as an instant highlight with no popup, leaving single words (including hyphenated words like `well-known`) unaffected. Off by default.
+- **Native Dispatcher action:** bind **Open FloatDict menu** (`floatdict_open_menu`, `general = true`) to QuickMenu, gestures, or physical keys in Reader and File Manager.
 
 ## Highlights and appearance
 

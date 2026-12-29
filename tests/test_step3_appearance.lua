@@ -428,4 +428,162 @@ end
 T.check(saw_good_face, "valid font renders live 'lexicon' sample using font file path")
 fpop:onClose()
 
+-- 4. Full preview matrix audit: 4 styles x 5 positions x 6 heights x fixed ON/OFF
+--    x minimal ON/OFF x border thickness (0/2/10) x darkness (0.0/1.0)
+--    x font size (12/20/44) x Kindle bar bounds (24/26, 40/46, 90/96).
+--    Checks screen bounds, zero text/bar/border overlap, Kindle rule placement,
+--    top clearance at >=85%, and exact height proportions (no 0.32..0.94 clamp).
+do
+    local matrix_ed = plugin:showPopupAppearanceEditor(fake_tm)
+    local px = matrix_ed.pad
+    local py = matrix_ed.pad + matrix_ed.header_h + 6
+    local pw = matrix_ed.inner_w
+    local ph = matrix_ed.preview_h
+    local preview_styles = {
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }
+    local preview_positions = {
+        C.POPUP_POSITION_NEAR_WORD,
+        C.POPUP_POSITION_SCREEN_EDGE,
+        C.POPUP_POSITION_TOP,
+        C.POPUP_POSITION_CENTER,
+        C.POPUP_POSITION_BOTTOM,
+    }
+    local preview_heights = { 0.20, 0.30, 0.50, 0.80, 0.85, 1.00 }
+    local orig_rect = fake_bb.paintRect
+    local orig_rrect = fake_bb.paintRoundedRect
+    local orig_border = fake_bb.paintBorder
+    local m_ok, m_total = 0, 0
+
+    for _, style_id in ipairs(preview_styles) do
+        local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
+        local exp_card_w = pw - 2 * (is_kindle and 0 or (style_id == C.POPUP_STYLE_CLASSIC and 16 or 10))
+        local heights_by_pos = {}
+        for _, pos_mode in ipairs(preview_positions) do
+            heights_by_pos[pos_mode] = {}
+            for _, ratio in ipairs(preview_heights) do
+                for _, fixed_h in ipairs({ false, true }) do
+                    for _, minimal in ipairs({ false, true }) do
+                        local border_list = (ratio == 0.20 or ratio == 1.00) and { 0, 2, 10 } or { 2 }
+                        local font_list = (ratio == 0.20 or ratio == 1.00) and { 12, 20, 44 } or { 20 }
+                        for _, bt in ipairs(border_list) do
+                            local dark = (bt == 10) and 0.0 or 1.0
+                            for _, fpt in ipairs(font_list) do
+                                m_total = m_total + 1
+                                plugin:setPopupStyle(style_id)
+                                plugin:setPopupPositionMode(pos_mode)
+                                plugin:setCardHeightRatio(ratio)
+                                plugin:setCardHeightFixed(fixed_h)
+                                plugin:setMinimalModeEnabled(minimal)
+                                plugin:setPopupBorderThickness(bt)
+                                plugin:setPopupBorderDarkness(dark)
+                                plugin:setPopupFontSize(fpt)
+                                plugin:setKindleTopBarHeight((fpt == 44) and 90 or ((fpt == 12) and 24 or 40))
+                                plugin:setKindleBottomBarHeight((fpt == 44) and 96 or ((fpt == 12) and 26 or 46))
+                                matrix_ed:rebuild()
+
+                                local rects, card_rect = {}, nil
+                                local white_val = bb_mod.COLOR_WHITE.color8
+                                local border_val = math.floor((1 - dark) * 255 + 0.5)
+                                local ox, oy = matrix_ed.ox, matrix_ed.oy
+                                fake_bb.texts = {}
+                                local function captureRect(x, y, w, h, c)
+                                    local r = { x = x - ox, y = y - oy, w = w, h = h, c = c and c.color8 }
+                                    table.insert(rects, r)
+                                    if r.w == exp_card_w and r.c == white_val
+                                        and r.y >= py and r.y + r.h <= py + ph then
+                                        card_rect = r
+                                    end
+                                end
+                                fake_bb.paintRect = function(_, x, y, w, h, c)
+                                    captureRect(x, y, w, h, c)
+                                end
+                                fake_bb.paintRoundedRect = function(_, x, y, w, h, c, _r)
+                                    captureRect(x, y, w, h, c)
+                                end
+                                fake_bb.paintBorder = function() end
+                                matrix_ed:paintTo(fake_bb, 0, 0)
+
+                                local ok_card = card_rect ~= nil
+                                    and card_rect.x >= px and card_rect.x + card_rect.w <= px + pw
+                                    and card_rect.y >= py and card_rect.y + card_rect.h <= py + ph
+                                local ok_top_clr = true
+                                if ok_card and pos_mode == C.POPUP_POSITION_TOP and ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO then
+                                    ok_top_clr = (card_rect.y >= py + 5)
+                                end
+                                local ok_overlap = true
+                                local top_bar_end, bot_bar_start
+                                local draw_t = math.max(0, math.min(8, bt))
+                                if is_kindle and not minimal and ok_card then
+                                    local lg_val = bb_mod.COLOR_GRAY_E.color8
+                                    for _, r in ipairs(rects) do
+                                        if r.w == exp_card_w and r.c == lg_val and r.y >= card_rect.y and r.y + r.h <= card_rect.y + card_rect.h then
+                                            if r.y <= card_rect.y + draw_t + 1 then
+                                                top_bar_end = r.y + r.h
+                                            else
+                                                bot_bar_start = r.y
+                                            end
+                                        end
+                                    end
+                                    -- Verify Kindle top/center border rules never overlap the bottom bar.
+                                    if draw_t > 0 and bot_bar_start then
+                                        for _, r in ipairs(rects) do
+                                            if r.w == exp_card_w and r.h == draw_t and r.c == border_val then
+                                                if r.y >= card_rect.y and r.y < bot_bar_start + (card_rect.y + card_rect.h - bot_bar_start) then
+                                                    local hits_bot_bar = (r.y < card_rect.y + card_rect.h - draw_t)
+                                                        and (r.y + r.h > bot_bar_start)
+                                                    if hits_bot_bar then
+                                                        ok_overlap = false
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                    for _, t in ipairs(fake_bb.texts) do
+                                        if t.text == "lexicon" or t.text == "n. words of a language" then
+                                            local ty = t.y - oy
+                                            if top_bar_end and ty < top_bar_end then ok_overlap = false end
+                                            if bot_bar_start and ty + 16 > bot_bar_start then ok_overlap = false end
+                                        end
+                                    end
+                                end
+                                if fixed_h and not minimal and bt == 2 and fpt == 20 and ok_card then
+                                    heights_by_pos[pos_mode][ratio] = card_rect.h
+                                end
+                                if ok_card and ok_top_clr and ok_overlap then
+                                    m_ok = m_ok + 1
+                                else
+                                    T.check(false, string.format(
+                                        "preview FAIL %s %s %.0f%% fix=%s min=%s bt=%d f=%d: card=%s top_clr=%s overlap=%s",
+                                        style_id, pos_mode, ratio * 100, tostring(fixed_h), tostring(minimal),
+                                        bt, fpt, tostring(ok_card), tostring(ok_top_clr), tostring(ok_overlap)))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            local hs = heights_by_pos[pos_mode]
+            if hs[0.50] and hs[0.80] and hs[0.85] and hs[1.00] then
+                T.check(hs[0.50] < hs[0.80] and hs[0.80] < hs[0.85] and hs[0.85] < hs[1.00],
+                    string.format("preview %s %s heights increase strictly (%.0f<%.0f<%.0f<%.0f)",
+                        style_id, pos_mode, hs[0.50], hs[0.80], hs[0.85], hs[1.00]))
+                local expected_100 = ph - 5 - (is_kindle and 0 or math.max(1, math.floor(ph * 0.012 + 0.5)))
+                T.check(hs[1.00] == expected_100,
+                    string.format("preview %s %s 100%% fills safe viewport (%d == %d)",
+                        style_id, pos_mode, hs[1.00], expected_100))
+            end
+        end
+    end
+
+    fake_bb.paintRect = orig_rect
+    fake_bb.paintRoundedRect = orig_rrect
+    fake_bb.paintBorder = orig_border
+    matrix_ed:onClose()
+    T.check(m_ok == m_total, string.format("PopupAppearanceEditor matrix passed %d/%d combinations", m_ok, m_total))
+end
+
 T.finish("test_step3_appearance")

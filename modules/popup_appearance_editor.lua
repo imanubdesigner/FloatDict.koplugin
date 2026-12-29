@@ -280,10 +280,29 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	local outer_r = S(8)
 
 	local side_inset = is_kindle and 0 or (is_kobo or is_kobo_compact) and S(10) or S(16)
-	local bottom_inset = (is_edge or is_center) and 0 or S(14)
 	local card_w = pw - 2 * side_inset
 	local card_r = (style_id == C.POPUP_STYLE_CLASSIC) and math.min(S(10), layout.card_radius or S(10)) or 0
 	local draw_thick = math.max(0, math.min(S(8), border_thick))
+	local is_tall_band = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
+	local top_border_h, bot_border_h, side_border_w
+	if layout.top_border_only then
+		side_border_w = 0
+		if is_center then
+			top_border_h = draw_thick
+			bot_border_h = draw_thick
+		elseif is_top and not is_tall_band then
+			top_border_h = 0
+			bot_border_h = draw_thick
+		else
+			top_border_h = draw_thick
+			bot_border_h = 0
+		end
+	else
+		side_border_w = draw_thick
+		top_border_h = draw_thick
+		bot_border_h = draw_thick
+	end
+	local pad_x = S(12) + side_border_w
 	local top_h = (is_kindle and not minimal) and math.max(S(18), math.min(S(30), math.floor(top_bar_h * 0.50))) or 0
 	local bot_h = (is_kindle and not minimal) and math.max(S(16), math.min(S(28), math.floor(bot_bar_h * 0.44))) or 0
 	local std_bar_h = (not minimal and not is_kindle and not is_kobo_compact) and S(16) or 0
@@ -302,28 +321,28 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 	end
 	local word_face = safeGetFace(font_file or "tfont", preview_word_pt, "cfont", font_idx)
 	local def_face = safeGetFace(font_file or "cfont", preview_def_pt, "cfont", font_idx)
-	local max_text_w = math.max(S(30), card_w - S((is_kobo_compact and not minimal) and 68 or 24))
+	local max_text_w = math.max(S(30), card_w - 2 * side_border_w - S((is_kobo_compact and not minimal) and 68 or 24))
 	local word_tw = self:textw(_("lexicon"), word_face, max_text_w, black)
-	local def_tw = self:textw(_("n. words of a language"), def_face, card_w - S(24), dark_gray)
+	local def_tw = self:textw(_("n. words of a language"), def_face, math.max(S(30), card_w - 2 * pad_x), dark_gray)
 
 	local wsz = word_tw:getSize()
 	local dsz = def_tw:getSize()
-	local content_min_h = wsz.h + dsz.h + S(16) + top_h + bot_h + std_bar_h + ((not minimal and not is_kindle) and S(6) or 0) + 2 * draw_thick
+	local content_min_h = wsz.h + dsz.h + S(16) + top_h + bot_h + std_bar_h + ((not minimal and not is_kindle) and S(6) or 0) + top_border_h + bot_border_h
 	local min_card_h = math.max(S(minimal and 50 or 72), content_min_h)
-	local prop_h = math.floor(ph * math.max(0.32, math.min(0.94, ratio)))
-	local max_card_h = ph - S(is_edge and 4 or 16)
+	local edge_px = is_kindle and 0 or math.max(1, math.floor(ph * 0.012 + 0.5))
+	local top_margin_px = is_tall_band and math.max(edge_px, S(5)) or edge_px
+	local bot_margin_px = edge_px
+	local max_card_h = math.max(1, ph - top_margin_px - bot_margin_px)
+	local prop_h = math.min(math.max(1, math.floor(ph * ratio) - bot_margin_px), max_card_h)
 	local card_h = math.max(math.min(max_card_h, min_card_h), math.min(max_card_h, prop_h))
 	local card_x = px + side_inset
 	local card_y
 	if is_top then
-		card_y = py
+		card_y = py + top_margin_px
 	elseif is_edge then
-		card_y = py + ph - card_h
+		card_y = py + ph - bot_margin_px - card_h
 	else
-		card_y = py + math.floor((ph - card_h) / 2)
-	end
-	if not is_edge and not is_center and card_y + card_h + bottom_inset > py + ph then
-		card_y = math.max(py + S(4), py + ph - card_h - bottom_inset)
+		card_y = py + top_margin_px + math.floor((max_card_h - card_h) / 2)
 	end
 
 	local max_box_h = card_h
@@ -349,44 +368,44 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		if show_max_outline then
 			paintDashedFrame(bb, cx, oy + max_box_y, card_w, max_box_h, thin, dark_gray, S(4), S(3))
 		end
-		-- Subtle drop shadow on floating cards (not full-bleed Kindle or edge-docked)
-		if not is_edge and not is_kindle then
+		-- Subtle drop shadow on floating cards (not full-bleed Kindle, edge-docked, or tall band)
+		if not is_edge and not is_kindle and not is_tall_band then
 			local sh_off = math.max(2, S(3))
 			paintRounded(bb, cx + sh_off, cy + sh_off, card_w, card_h, mid_gray, card_r)
 		end
 
 		paintRounded(bb, cx, cy, card_w, card_h, white, card_r)
 
-		local inner_top = cy + math.max(S(6), draw_thick + S(4))
-		local inner_bottom = cy + card_h - math.max(S(6), draw_thick + S(4))
+		local inner_top = cy + math.max(S(6), top_border_h + S(4))
+		local inner_bottom = cy + card_h - math.max(S(6), bot_border_h + S(4))
 
 		-- Kindle top tab bar: bold "Dictionary" underlined + mini icon slots on right
 		if top_h > 0 and kindle_dict_tw then
-			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), cx, cy + draw_thick, card_w, top_h, light_gray)
+			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), cx, cy + top_border_h, card_w, top_h, light_gray)
 			local dtsz = kindle_dict_tw:getSize()
 			local dt_x = cx + S(12)
-			local dt_y = cy + draw_thick + math.floor((top_h - dtsz.h) / 2) - S(1)
+			local dt_y = cy + top_border_h + math.floor((top_h - dtsz.h) / 2) - S(1)
 			kindle_dict_tw:paintTo(bb, dt_x, dt_y)
 			local ul_h = math.max(2, S(2))
-			paintFilledRect(bb, Blitbuffer.isColor8(black), dt_x, cy + draw_thick + top_h - ul_h, dtsz.w, ul_h, black)
+			paintFilledRect(bb, Blitbuffer.isColor8(black), dt_x, cy + top_border_h + top_h - ul_h, dtsz.w, ul_h, black)
 
 			local icon_w, icon_h, icon_gap = S(10), S(8), S(12)
 			local icons_end_x = cx + card_w - S(12)
 			local icons_start_limit = dt_x + dtsz.w + S(14)
-			local icon_y = cy + draw_thick + math.floor((top_h - icon_h) / 2)
+			local icon_y = cy + top_border_h + math.floor((top_h - icon_h) / 2)
 			for i = 0, 3 do
 				local ix = icons_end_x - icon_w - i * (icon_w + icon_gap)
 				if ix >= icons_start_limit then
 					paintRounded(bb, ix, icon_y, icon_w, icon_h, dark_gray, S(2))
 				end
 			end
-			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx, cy + draw_thick + top_h, card_w, thin, mid_gray)
-			inner_top = cy + draw_thick + top_h + S(5)
+			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx, cy + top_border_h + top_h, card_w, thin, mid_gray)
+			inner_top = cy + top_border_h + top_h + S(5)
 		end
 
 		-- Bottom bar region (Kindle: ">" left half and "<" right half; Classic/Kobo: action bar)
 		if bot_h > 0 and kindle_left_tw and kindle_right_tw then
-			local bar_y = cy + card_h - bot_h
+			local bar_y = cy + card_h - bot_border_h - bot_h
 			paintFilledRect(bb, Blitbuffer.isColor8(light_gray), cx, bar_y, card_w, bot_h, light_gray)
 			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx, bar_y, card_w, thin, mid_gray)
 			local half_w = math.floor(card_w / 2)
@@ -396,21 +415,22 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 			kindle_right_tw:paintTo(bb, cx + half_w + math.floor((card_w - half_w - rsz.w) / 2), bar_y + math.floor((bot_h - rsz.h) / 2))
 			inner_bottom = bar_y - S(4)
 		elseif std_bar_h > 0 then
-			local bar_y = cy + card_h - std_bar_h - draw_thick
-			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + draw_thick, bar_y, card_w - 2 * draw_thick, thin, mid_gray)
+			local bar_y = cy + card_h - std_bar_h - bot_border_h
+			local bar_inner_w = math.max(1, card_w - 2 * side_border_w)
+			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + side_border_w, bar_y, bar_inner_w, thin, mid_gray)
 			if style_id == C.POPUP_STYLE_CLASSIC then
 				local btn_count = 5
-				local step = math.floor((card_w - 2 * draw_thick) / btn_count)
+				local step = math.floor(bar_inner_w / btn_count)
 				for i = 1, btn_count - 1 do
-					paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + draw_thick + i * step, bar_y, thin, std_bar_h, mid_gray)
+					paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + side_border_w + i * step, bar_y, thin, std_bar_h, mid_gray)
 				end
 				for i = 0, btn_count - 1 do
-					local slot_cx = cx + draw_thick + i * step + math.floor((step - S(8)) / 2)
+					local slot_cx = cx + side_border_w + i * step + math.floor((step - S(8)) / 2)
 					paintRounded(bb, slot_cx, bar_y + math.floor((std_bar_h - S(6)) / 2), S(8), S(6), dark_gray, S(2))
 				end
 			else
 				for i = 0, 3 do
-					paintRounded(bb, cx + S(12) + i * S(20), bar_y + math.floor((std_bar_h - S(7)) / 2), S(10), S(7), dark_gray, S(2))
+					paintRounded(bb, cx + pad_x + i * S(20), bar_y + math.floor((std_bar_h - S(7)) / 2), S(10), S(7), dark_gray, S(2))
 				end
 			end
 			inner_bottom = bar_y - S(4)
@@ -419,35 +439,35 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 		-- Headword + inline header buttons for Kobo Compact
 		if is_kobo_compact and not minimal then
 			for i = 0, 2 do
-				paintRounded(bb, cx + card_w - S(18) - i * S(15), inner_top + math.floor((wsz.h - S(8)) / 2), S(10), S(8), dark_gray, S(2))
+				paintRounded(bb, cx + card_w - side_border_w - S(18) - i * S(15), inner_top + math.floor((wsz.h - S(8)) / 2), S(10), S(8), dark_gray, S(2))
 			end
 		end
-		if inner_top + wsz.h <= inner_bottom + S(6) then
-			word_tw:paintTo(bb, cx + S(12), inner_top)
+		if inner_top + wsz.h <= inner_bottom then
+			word_tw:paintTo(bb, cx + pad_x, inner_top)
 			inner_top = inner_top + wsz.h + S(3)
 		end
 
 		-- Divider under headword (Classic, Kobo, Kobo Compact)
 		if not minimal and not is_kindle and inner_top + thin < inner_bottom then
-			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + S(12), inner_top, card_w - S(24), thin, mid_gray)
+			paintFilledRect(bb, Blitbuffer.isColor8(mid_gray), cx + pad_x, inner_top, math.max(1, card_w - 2 * pad_x), thin, mid_gray)
 			inner_top = inner_top + S(4)
 		end
 
 		-- Real scaled definition line
-		if inner_top + dsz.h <= inner_bottom + S(2) then
-			def_tw:paintTo(bb, cx + S(12), inner_top)
+		if inner_top + dsz.h <= inner_bottom then
+			def_tw:paintTo(bb, cx + pad_x, inner_top)
 		end
 
-		-- Card border (top_border_only for Kindle, bottom edge when pinned top,
-		-- both rules when centered, full frame otherwise)
+		-- Card border (top_border_only for Kindle: bottom edge when pinned top
+		-- below 85%, both rules when centered, top edge otherwise; full frame
+		-- for Classic/Kobo/Kobo Compact)
 		if draw_thick > 0 then
 			if layout.top_border_only then
-				if is_center then
-					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy, card_w, draw_thick, border_color)
-					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy + card_h - draw_thick, card_w, draw_thick, border_color)
-				else
-					local rule_y = is_top and (cy + card_h - draw_thick) or cy
-					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, rule_y, card_w, draw_thick, border_color)
+				if top_border_h > 0 then
+					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy, card_w, top_border_h, border_color)
+				end
+				if bot_border_h > 0 then
+					paintFilledRect(bb, Blitbuffer.isColor8(border_color), cx, cy + card_h - bot_border_h, card_w, bot_border_h, border_color)
 				end
 			else
 				paintFrame(bb, cx, cy, card_w, card_h, draw_thick, border_color, card_r)

@@ -76,9 +76,10 @@ const cardButtons = [
   <div class="container hero-spread">
     <div class="hero-page hero-page--reading">
       <div class="hero-intro">
+        <a class="hero-version" href="#core-capabilities">Floating Translate, Wikipedia &amp; 58 icons</a>
         <h1 id="hero-title">FloatDict, a <span class="heading-accent">floating dictionary</span> for KOReader</h1>
         <p class="hero-lead">
-          Tap a word on Kindle, Kobo, Android, or Linux to read StarDict definitions and run reading actions right over the page.
+          Tap a word on Kindle, Kobo, Android, or Linux to read StarDict definitions, translations, and Wikipedia summaries right over the page.
         </p>
         <div class="hero-actions">
           <a class="action-primary" href={releaseUrl}>Download plugin</a>
@@ -252,3 +253,31 @@ const cardButtons = [
     </div>
   </div>
 </section>
+
+<style>
+  .hero-version {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 11px;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    line-height: 1.25;
+    text-decoration: none;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .hero-version:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .hero-version:hover {
+      border-color: var(--color-accent);
+    }
+  }
+</style>

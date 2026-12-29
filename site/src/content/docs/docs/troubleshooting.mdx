@@ -11,12 +11,12 @@ Start with the symptom in the table, then check the detailed notes below it.
 | No card appears when selecting a word | **Enable Floating Dictionary** is off under **Floating Dictionary**, or the plugin did not load. |
 | **No dictionaries found** | No StarDict dictionary is installed or enabled in KOReader. Install one in KOReader's dictionary settings. |
 | Buttons, counter, and dictionary name disappeared | **Appearance > Minimal mode** is enabled. Turn it off to restore full card chrome. |
-| Small selection menu is disabled or missing | Enable **Selection & Small menu > Enable small menu**, and keep **Appearance > Card height** below **60%**. |
-| Wikipedia or Translate does nothing | There is no working connection, or the Wi-Fi prompt was declined. For Translate, also check KOReader's translator settings. |
-| Translate opens the wrong language | Set the target language in KOReader's translator settings. |
+| Small selection menu is disabled or missing | Keep **Enable Floating Dictionary** ON, enable **Selection & Small menu > Enable small menu**, and keep **Appearance > Card height** below **60%**. The bar also hides on open cards covering **80% or more** of screen height or when no non-overlapping slot exists. |
+| Wikipedia or Translate does nothing | There is no working connection, or the Wi-Fi prompt was declined. Confirm **Translate > Floating Translate** or **Wikipedia > Floating Wikipedia** is enabled (turning either off falls back to KOReader's native dialog). |
+| Translate uses the wrong language or engine | Pick **Translate > Target language** (reuses KOReader's 249-language list) and verify **Translate > Engine** and API keys (or `apikeys.lua`). Gemini falls back to DeepL (if configured), then Google Translate. |
 | FastDict lookup feels slow or odd | Turn off **Dictionary > Fast lookups (FastDict)** and repeat the lookup. Large cold indexes (>4 MiB) defer to `sdcv` while building their cache in the background. |
 | Custom icon folder does not appear | Open **Buttons & Icons > Icon set > Custom folder path** to browse through KOReader's path chooser, including hidden dotfiles paths. |
-| Third-party plugin button does not show | Open **Buttons & Icons > Dictionary bar buttons**, turn on **Show buttons from other plugins**, and enable the button from the **Hidden** section. |
+| Third-party plugin button does not show | Open **Buttons & Icons > Dictionary bar buttons**, turn on **Show buttons from other plugins**, and enable the button from the **Hidden** section (grouped by plugin). |
 | No Word Review card when opening a book | The default word source is **Only saved words**, so books without saved words stay quiet. Save a word first or switch **Word source**. |
 | Save destination is dimmed | The option requires KOReader's Vocabulary Builder. Enable it in KOReader first. |
 | A mastered word still appears in the list | Mastered words stay listed under **Mastered** in **Manage saved words**. They are skipped in review cards. |

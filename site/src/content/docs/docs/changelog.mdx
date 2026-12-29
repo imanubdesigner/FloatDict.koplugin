@@ -1,0 +1,74 @@
+---
+title: Changelog
+description: Release history for FloatDict, from v6.5.0 back to v6.2.0.
+---
+
+Full release archives and checksums live on [GitHub Releases](https://github.com/imanubdesigner/FloatDict.koplugin/releases).
+
+## v6.5.0
+
+Floating Translate, Floating Wikipedia with adaptive lead images, a unified 3-tab Button Bar Editor, **58 built-in SVG icons**, **5-way positioning** (including **Pin to center**), an **8 dp Near word safety gap**, Minimal mode, native `xray.koplugin` cards, a 6-language FastDict morphological stemmer, and lower memory and FAT32 overhead.
+
+### Added
+
+- **Floating Wikipedia with images:** Article intros inside the shared 4-style floating card with a dedicated **Wikipedia** submenu right after **Dictionary**, optional lead images (**Small**, **Medium**, **Large** with proportional contain fit and `Trapper:wrap`-safe loading), clean display body (strips trailing `(full article : N kB)` hints), `1/N` navigation, and a one-tap **Full** button to open the native full article.
+- **Floating Translate:** Single-word and multi-line translations inside the floating card with a dedicated **Translate** submenu, **Google Translate** (default, no API key), **DeepL** (Pro or `:fx`), and **Gemini** (`gemini-3.5-flash-lite` with `x-goog-api-key` and minimal thinking). Automatic fallback runs `Gemini -> DeepL (if configured) -> Google Translate` and `DeepL -> Google Translate`. Includes a quick **Target language** selector (reusing KOReader's 249-language list), optional **Show original text header**, **Copy** / **Details** actions, and an independent toggle back to KOReader's native dialog.
+- **Quick Dict, Translate, and Wikipedia bridge:** Switch directly between dictionary, translation, and Wikipedia cards from the bar while preserving context.
+- **Unified 3-tab `ButtonBarEditor` & smart inheritance:** One editor shared with the card gear menu featuring a **Dictionary | Translate | Wikipedia** selector, **Inherit from Dictionary** (default ON, snapshot on disable), unified context buttons (**Full**, **Copy**, **Details**), **Icons / Text / Mixed** and **Line / Duotone / Custom** controls, a live SVG preview strip, inline **Shown** toggles and `↑`/`↓` controls, hold `↑`/`↓` jump reorder, and **Use icons for Kindle tabs** plus **Dictionary tab icon** moved inside the editor.
+- **`Pin Close right` across all 4 styles:** Locks **Close popup** flush right behind visually centered dividers with safe spacing in both preview and card bar, deduplicates Close on cards `>= 85%` tall while inheriting any custom Close icon, and always renders `×` (`>= 44 dp`) even in Text mode.
+- **58 built-in 40×40 monochrome SVGs:** 29 Editorial Line and 29 Bold Duotone icons with English filenames (upgraded from 44 in v6.4.1 with **Got It**, **Forgot**, **Close**, **Settings**, **Full**, **Copy**, and **Details** pairs, plus the **Add Note** bar action). **Mixed** mode lets each button use its icon or text label independently.
+- **External plugin adapter registry (`ext:*`):** Standardized registry with X-Ray-before-AI priority, opt-in highlight-dialog harvest (AI Dictionary), collision-free AI Assistant vs AI Dictionary labels, `Action (Plugin)` formatting across all 5 locales, grouped Small menu headings, anti-orphan hidden headings in `ButtonBarEditor`, and dormant `ext:*` preservation across Dictionary, Translate, and Wikipedia bars.
+- **Visual `HighlightStylePicker`:** 3-column paginated grid with live `lexicon` previews, inline **Thickness** and **Darkness** steppers, global default (`★`) via **Set default** or long-press, and draft-safe **Use style** confirmation.
+- **Visual `PopupAppearanceEditor`, `Card transition animations`, & 5-way positioning:** Fixed-height modal with live wireframes for Classic, Kobo, Kobo Compact, and Kindle, **Near word**, **Screen edge**, **Pin to top**, **Pin to center (always)** (dual top/bottom rules on Kindle), and **Pin to bottom**, **Minimal mode** and **Fixed card height** toggles, dynamic **Max card height (auto-fit)** dashed ceiling, **Card transition animations** checkbox, inline steppers, Kindle bar heights (grayed out outside Kindle), and a **Buttons & Icons…** footer shortcut.
+- **`ReorderListPopup` & Card height `SpinWidget`:** In-place reordering for **Dictionary order** and **Small menu buttons**, and `SpinWidget` for **Card height** without a keyboard dialog.
+- **Compact `Edit note` dialog (Smart Near-Word):** Positions note editing near the word above the virtual keyboard (centered when **Pin to center** is active) and deletes newly created highlights on Cancel.
+- **In-process 6-language FastDict stemmer:** Pure-Lua on-miss stemmer for **IT, ES, PT, FR, DE, and EN** resolving inflected forms and enclitics without spawning `sdcv`.
+- **Native `xray.koplugin` integration:** Spoiler-safe **X-Ray** entries beside dictionaries, placed before or after results.
+- **Minimal mode:** Headword and definition only (PR #20 by @Pacatoz).
+- **Native Dispatcher action (`Open FloatDict menu`):** Registered as `floatdict_open_menu` (`general = true`) for QuickMenu, gestures, or keys in Reader and File Manager.
+- **Popup font sizes `14` and `18` pt:** 13 steps from `12` to `44 pt` (issue #24 by @WIZARD012358).
+- **Docs & presentation site:** Astro + Starlight site under `site/` with GitHub Pages deployment (excluded from release zips and OTA updates).
+
+### Fixed & Improved
+
+- **Near word 8 dp safety gap:** Preserves an **8 dp** gap above and below the selected word in **Near word** mode; when neither side fits the full card height, the HTML viewport shrinks to the roomier side so the card never overlaps the selection.
+- **Floating Translate & Wikipedia dialog lifecycle:** Closed KOReader's `highlight_dialog` cleanly before showing Floating Translate or Wikipedia, guarded boolean `ui_highlight` passed by KOReader `v2026.07.2` on multi-line Translate, fixed Wikipedia `image_load_bb_func(false)` in-place Blitbuffer handling inside `Trapper:wrap`, and cleared cascade state and highlights on close.
+- **`anki.koplugin` bridge fixes:** Populated `fake_popup.window_list` in instantiation order, restored `selection_snapshot` when `highlight.selected_text` is nil, and enabled error notifications for failed external actions.
+- **Small Menu guards:** Runtime display requires **Enable Floating Dictionary** ON (turning it OFF closes both menu and open cards), and `FloatingActionMenu` suppresses itself when an open card covers `>= 80%` of screen height or has no non-overlapping slot.
+- **StarDict CSS & HTML scaling:** Scaled absolute CSS units (`px`/`pt`/`rem`/etc.) to popup font size, switched `ScrollHtmlWidget` to `is_xhtml = false`, isolated per-dictionary CSS blocks, and cached `.css`/`res/` and HTML fixers by mtime.
+- **Legacy icon migration & FAT32/vfat-safe cleanup:** Migrated saved Spanish icon names automatically on startup, hid obsolete duplicates in the picker, and removed stale bundled SVGs safely on FAT32/vfat updates.
+- **Kindle Word to review sheet:** Full-bleed docking, canonical `< >` ordering, and aligned `×` button across 2-line headers.
+- **Touch rows, contrast, pagination & l10n:** Clamped `FloatingActionMenu` row height (44 scaled-px floor), improved Word Review multi-select contrast, paginated **Buttons**/**Font** tabs for 800 dp screens, drained `cascade_history` on `closeAllCards()`, fixed `FD` monogram DPI scaling, preserved `TouchMenu` parent stack on `ButtonBarEditor` close, and updated all 5 locales (`en`, `es`, `it`, `pt`, `pt-BR`).
+
+### Performance, Reliability & Tests
+
+- **Shared 4-style `CardRenderer` & in-place updates:** `preview.lua`, `floating_translate.lua`, and `floating_wikipedia.lua` share one card renderer; `resizeHtmlWidget()` re-layouts in place; animations copy only the animated region.
+- **Memory & I/O hardening:** `DictZip:close()` resets chunk caches, `FloatingDictionaryPopup:free(full)` frees thumbnails/`htmlbox_widget`/discarded header buttons, `keepActionMenuOnTop()` deduplicates window-stack entries, `onCloseWidget()` captures `dimen` before freeing, SVG disk cache is LRU-bounded, and Word Review saves use FAT/vfat backup-and-rollback.
+- **Test suite:** **30/30 test suites** passing in `tests/run.sh`, `luac5.1 -p` OK, `luacheck` 0 warnings / 0 errors across 35 files.
+
+Compare: [v6.4.1...v6.5.0](https://github.com/imanubdesigner/FloatDict.koplugin/compare/v6.4.1...v6.5.0)
+
+## v6.4.1
+
+- Added 10 monochrome 40×40 SVG icons (**X-Ray**, **AI Assistant**, **Anki**, **History**, **Add Note** in Line and Duotone, 44 icons total), 3 optional buttons (**Search dictionary**, **Lookup history**, **Vocabulary Builder**), and **About & Updates** with stable, beta, and branch installs.
+- Deferred cold FastDict lookups on large dictionaries (`> 4 MiB` `.idx` + `.syn`) to `sdcv` while building `.fdx` caches in a low-priority background subprocess.
+- Hardened UTF-8 truncation, HTML popup disposal, OTA updater atomic downloads, symlink blocking, and `Device:canRestart() == false` handling.
+
+## v6.4.0
+
+- Added Editorial Line and Bold Duotone icon families (34 icons), external/hidden folder picker with search and page jump, card height up to 100% with automatic Close button at `>= 85%`, Kindle tab icons and bar heights, direct dictionary picker, page-turn dictionary flow, **Find in definition**, **Search with preset**, and opt-in **Auto-save looked-up words**.
+- Unified icon sizing, rounded button dimensions, status bar clearance, optical alignment, and external plugin compatibility.
+
+## v6.3.0
+
+- Added **Kobo Compact** style, visual SVG icon picker, **Edit word**, **Previous word / Next word** via FastDict, cascade lookups from Word Review, and Italian translation (`l10n/it.po`).
+- Respected KOReader dictionary presets, profiles, and per-book order by default; defaulted Word Review source to **Only saved words**.
+
+## v6.2.5
+
+- First FloatDict release: seeded Word Review PRNG, excluded mastered words from review cards, scoped plugin modules to avoid collisions, redirected updater to FloatDict releases, and added `tests/test_wordreview.lua`.
+
+## v6.2.0
+
+- Added Kindle popup style, Other Plugins submenu, five-button small menu with third-party buttons, and connection checks before Wikipedia and Translate.
+- Removed Display Mode, Select Mode, and Extend Last Highlight.

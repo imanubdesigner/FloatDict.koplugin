@@ -12,7 +12,8 @@ FastDict is FloatDict's in-process StarDict engine, written in LuaJIT with FFI. 
 1. FastDict scans dictionary folders (and sibling `_ext` folders) for `.ifo` files.
 2. Exact lookups run binary search against `.idx` and `.syn` indexes.
 3. Definitions are read from `.dict.dz` through a random-access dictzip reader that inflates only the needed chunks, or directly from plain `.dict` files.
-4. Results keep `sdcv`-compatible filtering and ordering, so dictionary order and result counters match KOReader.
+4. On an exact miss, a built-in pure-Lua morphological stemmer checks inflected forms and enclitics in-process across **IT, ES, PT, FR, DE, and EN** before falling back to `sdcv`.
+5. Results keep `sdcv`-compatible filtering and ordering, so dictionary order and result counters match KOReader.
 
 Sidecar `.fdx` offset caches are stored in KOReader's cache folder to speed up repeated lookups.
 

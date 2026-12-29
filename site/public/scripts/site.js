@@ -66,9 +66,9 @@
   const actionNotes = {
     highlight: "Highlight applies your selected underline or pattern style.",
     search_book: "Fulltext search finds every other occurrence in the book.",
-    wikipedia: "Wikipedia looks up the term online when Wi-Fi is available.",
+    wikipedia: "Floating Wikipedia shows clean article intros with optional S/M/L lead images and a Full button.",
     vocabulary: "Save for review adds the word to this book's Word Review list.",
-    translate: "Translate opens KOReader's translator with the selected word.",
+    translate: "Floating Translate runs Google Translate, DeepL, or Gemini with automatic fallback.",
   };
 
   let entryIndex = 0;
@@ -217,9 +217,25 @@
       word: "near the word",
       group: "Appearance",
       meta: "Appearance > Popup position",
-      def: "Keep cards close to the selected word, dock dynamically to the screen edge, or pin them to the top or bottom. Card height scales from 20% to 100% with optional Fixed card height and a customizable Close button icon at 85% or taller.",
-      example: "Kindle disables Near word while keeping Screen edge, Pin to top, and Pin to bottom.",
+      def: "Choose from five modes: Near word (with an 8 dp safety gap above or below the selection), Screen edge, Pin to top, Pin to center (always), or Pin to bottom. Card height scales from 20% to 100% with optional Fixed card height and a customizable Close button icon at 85% or taller.",
+      example: "Kindle disables Near word and keeps Screen edge, Top, Center (dual rules), and Bottom.",
       href: `${docsBase}settings/`,
+    },
+    translate: {
+      word: "Floating Translate",
+      group: "Translate",
+      meta: "Translate > Floating Translate",
+      def: "Translates single words and multi-line selections in the floating card using Google Translate (default), DeepL, or Gemini (gemini-3.5-flash-lite). Gemini falls back to DeepL (if configured), then Google Translate; DeepL falls back to Google Translate. Switch Target language directly in the menu and use Copy or Details on the bar.",
+      example: "Turn off Floating Translate anytime to return to KOReader's native translator dialog.",
+      href: `${docsBase}features/#floating-translate`,
+    },
+    wikipedia: {
+      word: "Floating Wikipedia",
+      group: "Wikipedia",
+      meta: "Wikipedia > Floating Wikipedia",
+      def: "Displays Wikipedia article intros in all four shared popup styles with optional Small, Medium, or Large adaptive lead images, 1/N result navigation, and a quick Dict / Translate / Wikipedia bridge. Tap Full to open KOReader's complete native article.",
+      example: "Turn off Floating Wikipedia anytime to use KOReader's default Wikipedia window.",
+      href: `${docsBase}features/#floating-wikipedia`,
     },
     minimal: {
       word: "Minimal mode",
@@ -314,17 +330,17 @@
       word: "Mixed",
       group: "Buttons & Icons",
       meta: "Buttons & Icons > Dictionary bar buttons",
-      def: "Pick Icons, Text, or Mixed mode inline above a live SVG preview strip, toggle Shown directly per row, and tap any center row to open the inspector for Use icon, Icon, Text label, or Move to position.",
+      def: "One 3-tab editor covers Dictionary, Translate, and Wikipedia with Inherit from Dictionary ON by default. Pick Icons, Text, or Mixed mode above a live SVG preview strip, toggle Shown directly per row, keep ext:* plugin buttons grouped, and tap any center row for the mini-inspector.",
       example: "Inactive rows dim their icon, label, and chevron together on e-ink.",
       href: `${docsBase}settings/`,
     },
     icons: {
-      word: "50 built-in icons",
+      word: "58 built-in icons",
       group: "Buttons & Icons",
       meta: "Buttons & Icons > Icon set",
-      def: "Two monochrome 40x40 SVG families: Editorial Line and Bold Duotone (25 icons each, including Close, Got It, and Forgot), plus external or hidden folder browsing with multi-token search and page jump.",
+      def: "Two monochrome 40x40 SVG families: Editorial Line and Bold Duotone (29 icons each, including Full, Copy, Details, Close, Settings, Got It, and Forgot), plus external or hidden folder browsing with multi-token search and page jump.",
       example: "Toggle Editorial Line and Bold Duotone in the hero controls to switch these samples.",
-      href: `${docsBase}features/`,
+      href: `${docsBase}features/#buttons--icons`,
       showIcons: true,
     },
     smallmenu: {
@@ -332,7 +348,7 @@
       group: "Selection",
       meta: "Selection & Small menu",
       def: "Compact text-only bar with up to five actions (including Add Note, Close popup, and third-party plugin buttons). Smart Highlight turns 2+ word selections into instant highlights.",
-      example: "Automatically turns off when card height is 60% or taller to avoid overlap.",
+      example: "Requires Enable Floating Dictionary ON, card height under 60%, and hides when a card covers 80% or more of the screen.",
       href: `${docsBase}settings/`,
     },
     highlights: {

@@ -3,6 +3,7 @@
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import Hero from "../components/Hero.astro";
+import ReleaseShowcase from "../components/ReleaseShowcase.astro";
 import VisualEditors from "../components/VisualEditors.astro";
 import Dedication from "../components/Dedication.astro";
 import BookReader from "../components/BookReader.astro";
@@ -12,13 +13,14 @@ import Footer from "../components/Footer.astro";
 
 <Base
   title="FloatDict: floating dictionary plugin for KOReader"
-  description="A floating dictionary plugin for KOReader. Check StarDict definitions and run reading actions right on the page for Kindle, Kobo, Android, and Linux."
+  description="A floating dictionary plugin for KOReader. Check StarDict definitions, Floating Translate, and Wikipedia summaries right on the page for Kindle, Kobo, Android, and Linux."
   includeSoftwareSchema={true}
 >
   <a class="skip-link" href="#main">Skip to content</a>
   <Header />
   <main id="main">
     <Hero />
+    <ReleaseShowcase />
     <VisualEditors />
     <Dedication />
     <BookReader />

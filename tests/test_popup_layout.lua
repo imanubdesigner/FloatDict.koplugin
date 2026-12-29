@@ -1572,8 +1572,11 @@ do
     T.check(p_bot:onSwipeFollow(nil, { direction = "south" }) == true and closed_bot == 1,
         "POPUP_POSITION_BOTTOM dismisses on south swipe")
 
-    -- Near word mode always keeps a vertical safety gap (8dp) above and below
-    -- the selected word, even when a tall/50% card straddles the midpoint.
+    -- Near word mode preserves the 8dp safety gap whenever the full card fits
+    -- above OR below the word (picking the roomier fitting side). When neither
+    -- side fits the requested height (e.g. 50% near midpoint or 80-100% tall
+    -- cards), it keeps the user's requested height and anchors cleanly to the
+    -- top or bottom screen edge instead of crushing the card.
     local near_gap = math.floor(8 * SCALE)
     local p_near_above = Popup:new({
         style_id = C.POPUP_STYLE_KOBO_COMPACT,
@@ -1600,6 +1603,8 @@ do
         "near_word anchored below keeps full 8dp gap even with fractional box")
 
     local mid_y, mid_h = 825, 42
+    local kobo_edge = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_bottom_margin
+    local expected_50_h = math.floor(SCREEN_H * 0.50) - kobo_edge
     local p_near_mid = Popup:new({
         style_id = C.POPUP_STYLE_KOBO_COMPACT,
         card_height_ratio = 0.50,
@@ -1609,13 +1614,12 @@ do
         boxes = { { x = 600, y = mid_y, w = 180, h = mid_h } },
         popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
     })
-    local kobo_edge = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT).card_outer_bottom_margin
-    T.check(p_near_mid.card_y >= kobo_edge
-        and p_near_mid.height < math.floor(SCREEN_H * 0.50) - kobo_edge
-        and p_near_mid.card_y + p_near_mid.height <= mid_y - near_gap,
+    T.check(p_near_mid.height == expected_50_h
+        and p_near_mid.card_y == kobo_edge
+        and p_near_mid.anchor_top == true,
         string.format(
-            "near_word 50%% card near midpoint shrinks to keep 8dp gap above word (y=%d h=%d word=%d)",
-            p_near_mid.card_y, p_near_mid.height, mid_y))
+            "near_word 50%% card near midpoint keeps full height and anchors top (y=%d h=%d exp=%d)",
+            p_near_mid.card_y, p_near_mid.height, expected_50_h))
 
     local p_near_mid_below = Popup:new({
         style_id = C.POPUP_STYLE_KOBO_COMPACT,
@@ -1626,12 +1630,12 @@ do
         boxes = { { x = 600, y = 796, w = 180, h = 42 } },
         popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
     })
-    T.check(p_near_mid_below.card_y >= 796 + 42 + near_gap
-        and p_near_mid_below.height < math.floor(SCREEN_H * 0.50) - kobo_edge
-        and p_near_mid_below.card_y + p_near_mid_below.height <= SCREEN_H - kobo_edge,
+    T.check(p_near_mid_below.height == expected_50_h
+        and p_near_mid_below.card_y == SCREEN_H - kobo_edge - expected_50_h
+        and p_near_mid_below.anchor_top == false,
         string.format(
-            "near_word 50%% card below midpoint shrinks to keep 8dp gap below word (y=%d h=%d)",
-            p_near_mid_below.card_y, p_near_mid_below.height))
+            "near_word 50%% card below midpoint keeps full height and anchors bottom (y=%d h=%d exp=%d)",
+            p_near_mid_below.card_y, p_near_mid_below.height, expected_50_h))
 
     -- resizeHtmlWidget(..., allow_overflow=true) resizes multi-page HTML in place.
     local sb_stub = { height = 400, enable = false, dimen = { h = 400 } }
@@ -3234,6 +3238,267 @@ do
         and math.abs((d_l - prev_r) - (pin_l - d_r)) <= 1,
         string.format("Classic inset divider at 26dp is 30dp tall and centered (h=%s, L=%s, R=%s)",
             tostring(d_h), tostring(d_l and prev_r and (d_l - prev_r)), tostring(pin_l and d_r and (pin_l - d_r))))
+end
+
+-- 15. Near word tall-card regression matrix (40/50/80/85/100%) + full
+--     Customize appearance matrix across all 5 positions, 4 styles, 6 heights,
+--     fixed_height ON/OFF, minimal ON/OFF, border thickness/darkness, font size.
+do
+    local near_gap = math.floor(8 * SCALE)
+    local long_lines_15 = {}
+    for i = 1, 80 do
+        long_lines_15[i] = "<p>Sense " .. i .. ": a detailed multi-line dictionary entry with usage examples.</p>"
+    end
+    local long_html_15 = table.concat(long_lines_15)
+    local short_html_15 = "<p>Brief.</p>"
+
+    -- 15a. Explicit near_word matrix (edge words + midpoint words, fixed & auto-fit)
+    local word_cases = {
+        { name = "near_top",      box = { x = 200, y = 120,  w = 160, h = 40 }, anchor = false },
+        { name = "above_center",  box = { x = 200, y = 700,  w = 160, h = 42 }, anchor = false },
+        { name = "center",        box = { x = 200, y = 825,  w = 160, h = 42 }, anchor = true  },
+        { name = "below_center",  box = { x = 200, y = 920,  w = 160, h = 42 }, anchor = true  },
+        { name = "near_bottom",   box = { x = 200, y = 1480, w = 160, h = 40 }, anchor = true  },
+        { name = "fractional",    box = { x = 200, y = 240.4, w = 160, h = 40.3 }, anchor = false },
+        { name = "wrong_anchor",  box = { x = 200, y = 700,  w = 160, h = 42 }, anchor = true  },
+    }
+    local near_ratios = { 0.40, 0.50, 0.80, 0.85, 1.00 }
+    local near_styles = {
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+    }
+    local near_ok, near_total = 0, 0
+    for _, style_id in ipairs(near_styles) do
+        local layout = Styles.getPopupStyleLayout(style_id)
+        local edge = layout.card_outer_bottom_margin
+        for _, ratio in ipairs(near_ratios) do
+            local is_tall = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
+            local top_m = is_tall and math.max(edge, C.CARD_FULLSCREEN_TOP_CLEARANCE) or edge
+            local max_bottom = SCREEN_H - edge
+            local expected_h = math.min(math.floor(SCREEN_H * ratio) - edge, max_bottom - top_m)
+            for _, fixed_h in ipairs({ true, false }) do
+                local body = fixed_h and short_html_15 or long_html_15
+                for _, wc in ipairs(word_cases) do
+                    near_total = near_total + 1
+                    local closed = 0
+                    local p = Popup:new({
+                        style_id = style_id,
+                        border_thickness = 2,
+                        card_height_ratio = ratio,
+                        fixed_height = fixed_h,
+                        html_body = body,
+                        header_word = "conventional",
+                        button_icon_size = math.floor(24 * 0.8 * SCALE),
+                        button_row_height = math.floor(46 * 0.8 * SCALE),
+                        actions = { { spec = { icon = "appbar.search" }, callback = noop } },
+                        anchor_top = wc.anchor,
+                        boxes = { wc.box },
+                        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+                        close_preview_callback = function() closed = closed + 1; return true end,
+                    })
+                    local sel_y0 = math.floor(wc.box.y)
+                    local sel_y1 = math.ceil(wc.box.y + wc.box.h)
+                    local avail_above = sel_y0 - near_gap - top_m
+                    local avail_below = max_bottom - (sel_y1 + near_gap)
+                    local fits_top = expected_h <= avail_above
+                    local fits_bottom = expected_h <= avail_below
+                    local prefer_top = (avail_above > avail_below)
+                        or (avail_above == avail_below and wc.anchor)
+
+                    local ok_h = (p.height == expected_h) and (p.container:getSize().h == expected_h)
+                    local ok_pos
+                    if fits_top and fits_bottom then
+                        local exp_y = prefer_top and (sel_y0 - near_gap - expected_h) or (sel_y1 + near_gap)
+                        ok_pos = (p.card_y == exp_y) and (p.anchor_top == prefer_top)
+                    elseif fits_top then
+                        ok_pos = (p.card_y == sel_y0 - near_gap - expected_h) and (p.anchor_top == true)
+                    elseif fits_bottom then
+                        ok_pos = (p.card_y == sel_y1 + near_gap) and (p.anchor_top == false)
+                    else
+                        local exp_y = prefer_top and top_m or (max_bottom - expected_h)
+                        ok_pos = (p.card_y == exp_y) and (p.anchor_top == prefer_top)
+                    end
+                    local ok_bounds = (p.card_y >= top_m) and (p.card_y + p.height <= max_bottom)
+                    local swipe_dir = p.anchor_top and "north" or "south"
+                    local ok_swipe = p:onSwipeFollow(nil, { direction = swipe_dir }) == true and closed == 1
+                    if ok_h and ok_pos and ok_bounds and ok_swipe then
+                        near_ok = near_ok + 1
+                    else
+                        T.check(false, string.format(
+                            "near_word %s %.0f%% fix=%s %s: h=%d(exp %d) y=%d bounds=%s pos=%s swipe=%s",
+                            style_id, ratio * 100, tostring(fixed_h), wc.name,
+                            p.height, expected_h, p.card_y, tostring(ok_bounds), tostring(ok_pos), tostring(ok_swipe)))
+                    end
+                end
+            end
+        end
+    end
+    T.check(near_ok == near_total,
+        string.format("near_word tall-card matrix passed %d/%d cases", near_ok, near_total))
+
+    -- 15b. near_word with short content + auto-fit shrinks first, then hugs word with 8dp gap
+    local p_short_85 = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.85,
+        fixed_height = false,
+        html_body = short_html_15,
+        header_word = "conventional",
+        anchor_top = true,
+        boxes = { { x = 200, y = 120, w = 160, h = 40 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    T.check(p_short_85.height < math.floor(SCREEN_H * 0.50)
+        and p_short_85.card_y == 160 + near_gap
+        and p_short_85.anchor_top == false,
+        "near_word 85% auto-fit shrinks short entry and places it 8dp below word")
+
+    -- 15c. Zero-height box is ignored cleanly and falls back to screen edge
+    local p_zero_box = Popup:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        border_thickness = 2,
+        card_height_ratio = 0.40,
+        fixed_height = true,
+        html_body = short_html_15,
+        anchor_top = false,
+        boxes = { { x = 200, y = 500, w = 160, h = 0 } },
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local classic_edge_15 = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC).card_outer_bottom_margin
+    T.check(p_zero_box.card_y == SCREEN_H - classic_edge_15 - p_zero_box.height,
+        "near_word ignores zero-height box and falls back to edge")
+
+    -- 15d. Full Customize appearance matrix across all 5 positions, 4 styles,
+    --      6 heights (20/30/50/80/85/100%), fixed ON/OFF, minimal ON/OFF,
+    --      border thickness (0/2/10), border darkness (0.0/1.0), font size (12/20/44).
+    local all_positions = {
+        C.POPUP_POSITION_NEAR_WORD,
+        C.POPUP_POSITION_SCREEN_EDGE,
+        C.POPUP_POSITION_TOP,
+        C.POPUP_POSITION_CENTER,
+        C.POPUP_POSITION_BOTTOM,
+    }
+    local all_styles = {
+        C.POPUP_STYLE_CLASSIC,
+        C.POPUP_STYLE_KOBO,
+        C.POPUP_STYLE_KOBO_COMPACT,
+        C.POPUP_STYLE_KINDLE,
+    }
+    local all_heights = { 0.20, 0.30, 0.50, 0.80, 0.85, 1.00 }
+    local matrix_ok, matrix_total = 0, 0
+    for _, style_id in ipairs(all_styles) do
+        local layout = Styles.getPopupStyleLayout(style_id)
+        local edge = layout.card_outer_bottom_margin
+        local exp_w = SCREEN_W - 2 * layout.card_outer_side_margin
+        local is_kindle = (style_id == C.POPUP_STYLE_KINDLE)
+        for _, pos_mode in ipairs(all_positions) do
+            -- Match getPopupPositionMode(): Kindle never runs near_word.
+            if not (is_kindle and pos_mode == C.POPUP_POSITION_NEAR_WORD) then
+                for _, ratio in ipairs(all_heights) do
+                    local is_tall = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
+                    local top_m = is_tall and math.max(edge, C.CARD_FULLSCREEN_TOP_CLEARANCE) or edge
+                    local max_avail = SCREEN_H - top_m - edge
+                    local exp_max_h = math.min(math.floor(SCREEN_H * ratio) - edge, max_avail)
+                    for _, fixed_h in ipairs({ false, true }) do
+                        for _, minimal in ipairs({ false, true }) do
+                            local border_set = (ratio == 0.20 or ratio == 1.00) and { 0, 2, 10 } or { 2 }
+                            local font_set = (ratio == 0.20 or ratio == 1.00) and { 12, 20, 44 } or { 20 }
+                            for _, border in ipairs(border_set) do
+                                local dark = (border == 10) and 0.0 or 1.0
+                                local bcolor = math.floor((1 - dark) * 255 + 0.5)
+                                for _, font_pt in ipairs(font_set) do
+                                    matrix_total = matrix_total + 1
+                                    local opts = {
+                                        style_id = style_id,
+                                        border_thickness = border,
+                                        border_color = bcolor,
+                                        card_height_ratio = ratio,
+                                        fixed_height = fixed_h,
+                                        minimal = minimal,
+                                        doc_font_size = font_pt * SCALE,
+                                        button_icon_size = math.floor(24 * (font_pt / 20) * SCALE),
+                                        button_row_height = math.floor(46 * (font_pt / 20) * SCALE),
+                                        html_body = fixed_h and short_html_15 or long_html_15,
+                                        header_word = "conventional",
+                                        actions = {
+                                            { spec = { icon = "appbar.search" }, callback = noop },
+                                            { spec = { icon = "appbar.settings" }, callback = noop },
+                                        },
+                                        anchor_top = (pos_mode == C.POPUP_POSITION_TOP),
+                                        boxes = { { x = 200, y = 825, w = 160, h = 42 } },
+                                        popup_position_mode = pos_mode,
+                                    }
+                                    if is_kindle then
+                                        opts.kindle_top_bar_height = (font_pt == 44) and 90 or 40
+                                        opts.kindle_bottom_bar_height = (font_pt == 44) and 96 or 46
+                                        opts.kindle_tabs = {
+                                            { label = "Dictionary", active = true },
+                                            { label = "Highlight", active = false, callback = noop },
+                                        }
+                                    end
+                                    local p = Popup:new(opts)
+                                    local csz = p.container:getSize()
+                                    local ok_w = (csz.w == exp_w)
+                                    local ok_html = p.htmlwidget and p.htmlwidget.height >= 40 * SCALE
+                                    local ok_h = (p.height == csz.h)
+                                        and (p.height >= exp_max_h)
+                                        and (p.height <= max_avail or (font_pt == 44 and ratio == 0.20))
+                                    if fixed_h and ratio >= 0.30 then
+                                        ok_h = ok_h and (p.height == exp_max_h)
+                                    end
+                                    local ok_bounds = (p.height > max_avail)
+                                        or (p.card_y >= top_m and p.card_y + p.height <= SCREEN_H - edge)
+                                    local ok_close = minimal and (p._close_button == nil)
+                                        or ((not minimal) and ((p._close_button ~= nil) == is_tall))
+                                    local ok_pos = true
+                                    if pos_mode == C.POPUP_POSITION_TOP then
+                                        ok_pos = (p.card_y == top_m and p.anchor_top == true)
+                                    elseif pos_mode == C.POPUP_POSITION_BOTTOM then
+                                        ok_pos = (p.card_y == SCREEN_H - edge - p.height and p.anchor_top == false)
+                                    elseif pos_mode == C.POPUP_POSITION_CENTER then
+                                        local exp_cy = (top_m > edge)
+                                            and (top_m + math.max(0, math.floor((max_avail - p.height) / 2)))
+                                            or math.max(0, math.floor((SCREEN_H - p.height) / 2))
+                                        ok_pos = (p.center_on_screen == true and p.card_y == exp_cy)
+                                    end
+                                    local ok_kindle_rules = true
+                                    if is_kindle then
+                                        local rows = p.container[1]
+                                        local first_is_line = rows[1] and rows[1].dimen and rows[1].dimen.w == SCREEN_W
+                                        local last_is_line = rows[#rows] and rows[#rows].dimen and rows[#rows].dimen.w == SCREEN_W
+                                        local exp_thick = math.max(1, border)
+                                        if pos_mode == C.POPUP_POSITION_CENTER then
+                                            ok_kindle_rules = first_is_line and last_is_line
+                                                and rows[1].dimen.h == exp_thick and rows[#rows].dimen.h == exp_thick
+                                        elseif pos_mode == C.POPUP_POSITION_TOP and not is_tall then
+                                            ok_kindle_rules = (not first_is_line) and last_is_line
+                                                and rows[#rows].dimen.h == exp_thick
+                                        else
+                                            ok_kindle_rules = first_is_line and (not last_is_line)
+                                                and rows[1].dimen.h == exp_thick
+                                        end
+                                    end
+                                    if ok_w and ok_html and ok_h and ok_bounds and ok_close and ok_pos and ok_kindle_rules then
+                                        matrix_ok = matrix_ok + 1
+                                    else
+                                        T.check(false, string.format(
+                                            "matrix FAIL %s %s %.0f%% fix=%s min=%s b=%d f=%d: w=%s html=%s h=%d(exp %d) bounds=%s close=%s pos=%s krule=%s",
+                                            style_id, pos_mode, ratio * 100, tostring(fixed_h), tostring(minimal),
+                                            border, font_pt, tostring(ok_w), tostring(ok_html),
+                                            p.height, exp_max_h, tostring(ok_bounds), tostring(ok_close),
+                                            tostring(ok_pos), tostring(ok_kindle_rules)))
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    T.check(matrix_ok == matrix_total,
+        string.format("PopupWidget full appearance matrix passed %d/%d combinations", matrix_ok, matrix_total))
 end
 
 T.finish("test_popup_layout")
