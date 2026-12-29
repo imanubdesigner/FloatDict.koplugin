@@ -1070,7 +1070,8 @@ function FloatingDictionary:getAvailableCustomIcons(dir)
 	end
 
 	local default_dir = self:getDefaultCustomIconsDir()
-	local is_default_dir = default_dir ~= nil and dir == default_dir
+	local is_default_dir = default_dir ~= nil and resolveRealDir(dir) == default_dir
+	local exact_names = is_default_dir and {} or nil
 
 	for entry in iter, dir_obj do
 		if entry ~= "." and entry ~= ".." then
@@ -1079,9 +1080,27 @@ function FloatingDictionary:getAvailableCustomIcons(dir)
 			if not skip_about_logo and isSupportedIconFilename(entry) then
 				if lfs.attributes(dir .. "/" .. entry, "mode") == "file" then
 					table.insert(entries, { name = entry, key = lower })
+					if exact_names then
+						exact_names[entry] = true
+					end
 				end
 			end
 		end
+	end
+
+	if is_default_dir then
+		local filtered = {}
+		for i = 1, #entries do
+			local item = entries[i]
+			local alias = LEGACY_BUNDLE_ICON_ALIASES[item.name]
+			local is_duplicate_legacy = alias ~= nil
+				and alias ~= item.name
+				and exact_names[alias] == true
+			if not is_duplicate_legacy then
+				table.insert(filtered, item)
+			end
+		end
+		entries = filtered
 	end
 
 	table.sort(entries, function(a, b)
@@ -1286,6 +1305,42 @@ end
 -- inside floatingdictionary-images/) and absolute paths from user-chosen
 -- folders (including hidden /.*** directories). Deliberately does not delete
 -- dangling entries so restored files start working again.
+-- Eagerly migrates all legacy v6.4.0/v6.4.1 bundled icon names stored in
+-- SETTING_ACTION_CUSTOM_ICONS (including hidden and virtual action ids such
+-- as ACTION_CLOSE / ACTION_KINDLE_DICTIONARY) while leaving external user
+-- folder paths untouched. Flushes only when at least one entry changed.
+function FloatingDictionary:migrateLegacyBundledIcons()
+	local default_dir = self:getDefaultCustomIconsDir()
+	if not default_dir then
+		return false
+	end
+	local saved = G_reader_settings:readSetting(C.SETTING_ACTION_CUSTOM_ICONS)
+	if type(saved) ~= "table" then
+		return false
+	end
+	local changed = false
+	for action_id, entry in pairs(saved) do
+		if type(entry) == "string"
+			and entry ~= ""
+			and entry ~= C.DEFAULT_ICON_NONE_SENTINEL
+			and entry ~= C.DEFAULT_ICON_USE_BUNDLE_SENTINEL then
+			local migrated_path, new_name = resolveLegacyBundledIcon(entry, default_dir)
+			if migrated_path and new_name ~= entry then
+				saved[action_id] = new_name
+				changed = true
+			end
+		end
+	end
+	if changed then
+		G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+		if type(G_reader_settings.flush) == "function" then
+			G_reader_settings:flush()
+		end
+		self.plugin_icon_cache = {}
+	end
+	return changed
+end
+
 function FloatingDictionary:getActionCustomIcon(action_id)
 	local saved = self:getActionCustomIconsSetting()
 	local entry = saved[action_id]
@@ -1297,6 +1352,18 @@ function FloatingDictionary:getActionCustomIcon(action_id)
 	end
 
 	local default_dir = self:getDefaultCustomIconsDir()
+	-- Silently migrate legacy v6.4.0/v6.4.1 bundled icon names to their new
+	-- English filenames first (even if the obsolete SVG still exists on disk),
+	-- while leaving external user folder paths untouched.
+	local migrated_path, new_name = resolveLegacyBundledIcon(entry, default_dir)
+	if migrated_path then
+		if new_name ~= entry then
+			saved[action_id] = new_name
+			G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
+		end
+		return migrated_path
+	end
+
 	local fullpath
 	if isAbsolutePath(entry) then
 		fullpath = entry
@@ -1315,15 +1382,6 @@ function FloatingDictionary:getActionCustomIcon(action_id)
 		if U.fileExists(entry) then
 			return entry
 		end
-	end
-
-	-- Silently migrate legacy v6.4.0/v6.4.1 bundled icon names to their new
-	-- English filenames while leaving external user folder paths untouched.
-	local migrated_path, new_name = resolveLegacyBundledIcon(entry, default_dir)
-	if migrated_path then
-		saved[action_id] = new_name
-		G_reader_settings:saveSetting(C.SETTING_ACTION_CUSTOM_ICONS, saved)
-		return migrated_path
 	end
 	return nil
 end

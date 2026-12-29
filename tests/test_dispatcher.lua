@@ -94,7 +94,9 @@ local stub_locals = {
     ["l10n"] = {
         gettext = function(s) return s end,
     },
-    ["updater"] = {},
+    ["updater"] = {
+        setLegacyIconAliases = function() end,
+    },
     ["about"] = {},
     ["wordreview"] = {
         genMenu = function() return {} end,
@@ -137,6 +139,7 @@ local function makePlugin(opts)
     local p = FloatingDictionary:new({
         ui = opts.ui,
         isPreviewEnabled = function() return true end,
+        migrateLegacyBundledIcons = function() end,
         patchDictionary = function() end,
         patchFastDict = function() end,
         patchHighlightMenu = function() end,
