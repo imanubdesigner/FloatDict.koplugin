@@ -293,4 +293,119 @@ T.case("composeBranchUrl validates and encodes branch names", function()
     T.eq(url("bad branch"), nil)
 end)
 
+-- 8. Legacy bundled SVG cleanup in _unpack
+local function withStubLfs(files, fn)
+    local saved_lfs = package.loaded["libs/libkoreader-lfs"]
+    local saved_remove = os.remove
+    local removed = {}
+    package.loaded["libs/libkoreader-lfs"] = {
+        dir = function(d)
+            local list = files[d]
+            if not list then
+                error("cannot open " .. tostring(d))
+            end
+            local i = 0
+            return function()
+                i = i + 1
+                return list[i]
+            end
+        end,
+        attributes = function(path, field)
+            local dir, name = path:match("^(.*)/([^/]+)$")
+            local list = files[dir]
+            if list then
+                for _, entry in ipairs(list) do
+                    if entry == name then
+                        if field == "mode" then return "file" end
+                        return { mode = "file" }
+                    end
+                end
+            end
+            return nil
+        end,
+    }
+    os.remove = function(path)
+        removed[path] = true
+        return true
+    end
+    local ok, err = pcall(fn, removed)
+    os.remove = saved_remove
+    package.loaded["libs/libkoreader-lfs"] = saved_lfs
+    if not ok then error(err, 0) end
+end
+
+T.case("unpack cleans obsolete legacy icons safely (including FAT32 vs ext4 case-only)", function()
+    Updater.setLegacyIconAliases({
+        ["RESALTADOR.svg"] = "Highlight.svg",
+        ["TRADUCIR (Duotone).svg"] = "Translate (Duotone).svg",
+        ["LUPA.svg"] = "Search.svg",
+        ["LAPIZ.svg"] = "Edit.svg",
+        ["AI.svg"] = "AI.svg",
+        ["ANKI.svg"] = "Anki.svg",
+        ["WIKIPEDIA.svg"] = "Wikipedia.svg",
+    })
+
+    local icons_dir = "/dest/floatingdictionary-images"
+    -- FAT32 simulation: ANKI.svg is a single entry (no separate Anki.svg).
+    -- ext4 simulation: both WIKIPEDIA.svg and Wikipedia.svg coexist.
+    local disk_files = {
+        [icons_dir] = {
+            ".", "..",
+            "RESALTADOR.svg", "Highlight.svg",
+            "TRADUCIR (Duotone).svg", "Translate (Duotone).svg",
+            "LUPA.svg",
+            "LAPIZ.svg", "Edit.svg",
+            "AI.svg",
+            "ANKI.svg",
+            "WIKIPEDIA.svg", "Wikipedia.svg",
+            "MyCustom.svg",
+            "logo.svg",
+        },
+    }
+    local archive_entries = {
+        { path = "FloatDict.koplugin/main.lua", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/Highlight.svg", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/Translate (Duotone).svg", mode = "file" },
+        -- Search.svg intentionally omitted (simulates partial archive/missing replacement).
+        -- LAPIZ.svg intentionally included (simulates downgrade to v6.4.x).
+        { path = "FloatDict.koplugin/floatingdictionary-images/LAPIZ.svg", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/Edit.svg", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/AI.svg", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/Anki.svg", mode = "file" },
+        { path = "FloatDict.koplugin/floatingdictionary-images/Wikipedia.svg", mode = "file" },
+    }
+
+    withStubLfs(disk_files, function(removed)
+        withStubArchiver(archive_entries, function()
+            local ok, err = Updater._unpack("/tmp/fake.zip", "/dest")
+            T.eq(ok, true, err)
+        end)
+        T.eq(removed[icons_dir .. "/RESALTADOR.svg"], true, "removes obsolete RESALTADOR.svg")
+        T.eq(removed[icons_dir .. "/TRADUCIR (Duotone).svg"], true, "removes obsolete TRADUCIR (Duotone).svg")
+        T.eq(removed[icons_dir .. "/LUPA.svg"], nil, "keeps LUPA.svg when Search.svg was not extracted")
+        T.eq(removed[icons_dir .. "/LAPIZ.svg"], nil, "keeps LAPIZ.svg when archive itself contains LAPIZ.svg")
+        T.eq(removed[icons_dir .. "/AI.svg"], nil, "keeps identity alias AI.svg")
+        T.eq(removed[icons_dir .. "/ANKI.svg"], nil, "keeps single FAT32 entry ANKI.svg")
+        T.eq(removed[icons_dir .. "/WIKIPEDIA.svg"], true, "removes duplicate WIKIPEDIA.svg when Wikipedia.svg exists separately")
+        T.eq(removed[icons_dir .. "/Wikipedia.svg"], nil, "keeps Wikipedia.svg")
+        T.eq(removed[icons_dir .. "/MyCustom.svg"], nil, "keeps user custom file MyCustom.svg")
+        T.eq(removed[icons_dir .. "/logo.svg"], nil, "keeps logo.svg")
+    end)
+
+    -- Extraction failure must not delete any legacy icon.
+    withStubLfs(disk_files, function(removed)
+        withStubArchiver({
+            { path = "FloatDict.koplugin/main.lua", mode = "file" },
+            { path = "FloatDict.koplugin/floatingdictionary-images/Highlight.svg", mode = "file" },
+            { path = "FloatDict.koplugin/evil", mode = "symlink" },
+        }, function()
+            local ok = Updater._unpack("/tmp/fake.zip", "/dest")
+            T.eq(ok, nil)
+        end)
+        T.eq(next(removed), nil, "failed unpack removes zero legacy icons")
+    end)
+
+    Updater.setLegacyIconAliases(nil)
+end)
+
 T.finish("test_updater")

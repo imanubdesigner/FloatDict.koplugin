@@ -456,6 +456,58 @@ end
 -- Runtime file allowlist (must stay in sync with tools/release-zip.sh).
 -- Keeps GitHub zipball / branch installs lean on e-ink flash storage by
 -- skipping tests/, docs/, tools/, CI files, README.md, etc.
+local _legacy_icon_aliases = nil
+
+function M.setLegacyIconAliases(aliases)
+    if type(aliases) == "table" then
+        _legacy_icon_aliases = aliases
+    else
+        _legacy_icon_aliases = nil
+    end
+end
+
+-- Removes obsolete bundled SVG aliases from floatingdictionary-images/ after a
+-- successful update, only when the replacement English SVG was extracted from
+-- this archive and the legacy file was not. On case-insensitive filesystems
+-- (FAT32/vfat on Kindle/Kobo), case-only renames such as ANKI.svg -> Anki.svg
+-- share one directory entry, so only remove old_name when both exact names
+-- exist separately on disk.
+local function _cleanupLegacyBundleIcons(dest_dir, extracted_icons)
+    if type(_legacy_icon_aliases) ~= "table" or type(extracted_icons) ~= "table" or not next(extracted_icons) then
+        return
+    end
+    local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not (ok_lfs and lfs and lfs.dir and lfs.attributes) then
+        return
+    end
+    local icons_dir = dest_dir .. "/floatingdictionary-images"
+    local ok_dir, iter, dir_obj = pcall(lfs.dir, icons_dir)
+    if not ok_dir then
+        return
+    end
+    local existing = {}
+    for entry in iter, dir_obj do
+        if entry ~= "." and entry ~= ".." and lfs.attributes(icons_dir .. "/" .. entry, "mode") == "file" then
+            existing[entry] = true
+        end
+    end
+    for old_name, new_name in pairs(_legacy_icon_aliases) do
+        if type(old_name) == "string"
+            and type(new_name) == "string"
+            and new_name ~= old_name
+            and existing[old_name]
+            and not extracted_icons[old_name]
+            and extracted_icons[new_name] then
+            if old_name:lower() ~= new_name:lower() or existing[new_name] then
+                local rm_ok, rm_err = os.remove(icons_dir .. "/" .. old_name)
+                if not rm_ok then
+                    logger.warn("floatingdictionary updater: could not remove legacy icon", old_name, "-", rm_err)
+                end
+            end
+        end
+    end
+end
+
 local RUNTIME_ROOT_FILES = {
     ["LICENSE"]        = true,
     ["_meta.lua"]      = true,
@@ -541,6 +593,7 @@ local function _unpack(zip_path, dest_dir)
     arc, open_err = openArchive()
     if not arc then return nil, open_err end
     local extract_err
+    local extracted_icons = {}
     for entry in arc:iterate() do
         local p = entry.path
         if p and p ~= "" then
@@ -562,12 +615,17 @@ local function _unpack(zip_path, dest_dir)
                         extract_err = arc.err or "extract failed"
                         break
                     end
+                    local icon_name = rel:match("^floatingdictionary%-images/([^/]+%.svg)$")
+                    if icon_name then
+                        extracted_icons[icon_name] = true
+                    end
                 end
             end
         end
     end
     arc:close()
     if extract_err then return nil, extract_err end
+    _cleanupLegacyBundleIcons(dest_dir, extracted_icons)
     return true
 end
 

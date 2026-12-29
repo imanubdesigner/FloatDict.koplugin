@@ -1030,4 +1030,152 @@ do
     T.check(sm_note_count <= 1, "Add Note is not duplicated in small menu candidates")
 end
 
+-- Legacy icon coexistence on disk (after OTA/dev zip extract without cleanup),
+-- eager migrateLegacyBundledIcons() including hidden/virtual ids, and
+-- getAvailableCustomIcons() duplicate filtering (FAT32 vs ext4 + symlink).
+do
+    local tmp_root = "/tmp/floatdict_legacy_dedup_test"
+    local tmp_plugin = tmp_root .. "/FloatDict.koplugin"
+    local tmp_icons = tmp_plugin .. "/floatingdictionary-images"
+    local tmp_symlink_plugin = tmp_root .. "/symlink_plugin"
+    local tmp_ext = tmp_root .. "/ext_icons"
+    os.execute('rm -rf "' .. tmp_root .. '" && mkdir -p "' .. tmp_icons .. '" "' .. tmp_ext .. '"')
+    os.execute('ln -s "' .. tmp_plugin .. '" "' .. tmp_symlink_plugin .. '"')
+
+    local function touch(path, body)
+        local f = assert(io.open(path, "w"))
+        f:write(body or "<svg/>")
+        f:close()
+    end
+
+    touch(tmp_icons .. "/Highlight.svg", "<svg id='en'/>")
+    touch(tmp_icons .. "/RESALTADOR.svg", "<svg id='es'/>")
+    touch(tmp_icons .. "/Translate (Duotone).svg", "<svg fill='#cccccc'/>")
+    touch(tmp_icons .. "/TRADUCIR (Duotone).svg", "<svg fill='#ffffff'/>")
+    touch(tmp_icons .. "/Edit.svg", "<svg id='edit-en'/>")
+    touch(tmp_icons .. "/LAPIZ.svg", "<svg id='edit-es'/>")
+    touch(tmp_icons .. "/Close.svg", "<svg id='close-en'/>")
+    touch(tmp_icons .. "/Dictionary.svg", "<svg id='dict-en'/>")
+    touch(tmp_icons .. "/DICCIONARIO.svg", "<svg id='dict-es'/>")
+    touch(tmp_icons .. "/Bookmark.svg", "<svg id='bm-en'/>")
+    touch(tmp_icons .. "/MARCADOR.svg", "<svg id='bm-es'/>")
+    touch(tmp_icons .. "/AI.svg", "<svg id='ai'/>")
+    touch(tmp_icons .. "/ANKI.svg", "<svg id='anki-single'/>")
+    touch(tmp_icons .. "/MyCustom.svg", "<svg id='user'/>")
+    touch(tmp_icons .. "/logo.svg", "<svg id='logo'/>")
+
+    touch(tmp_ext .. "/RESALTADOR.svg", "<svg id='ext-es'/>")
+    touch(tmp_ext .. "/Highlight.svg", "<svg id='ext-en'/>")
+
+    local saved_path = plugin.path
+    local saved_icons = settings[C.SETTING_ACTION_CUSTOM_ICONS]
+    local saved_flush = G_reader_settings.flush
+    local lfs_stub = package.loaded["libs/libkoreader-lfs"]
+    local saved_lfs_dir = lfs_stub.dir
+    local util_stub = package.loaded["ffi/util"]
+    local saved_realpath = util_stub.realpath
+    lfs_stub.dir = function(d)
+        local list = {}
+        local p = io.popen('ls -1a "' .. d .. '" 2>/dev/null')
+        if p then
+            for line in p:lines() do
+                list[#list + 1] = line
+            end
+            p:close()
+        end
+        local i = 0
+        return function()
+            i = i + 1
+            return list[i]
+        end
+    end
+    util_stub.realpath = function(path)
+        local p = io.popen('readlink -f "' .. path .. '" 2>/dev/null')
+        if not p then return nil end
+        local out = p:read("*l")
+        p:close()
+        return out
+    end
+    local flush_count = 0
+    G_reader_settings.flush = function() flush_count = flush_count + 1 end
+    plugin.path = tmp_plugin
+
+    -- 1. getActionCustomIcon migrates immediately even while legacy SVG exists on disk
+    settings[C.SETTING_ACTION_CUSTOM_ICONS] = {
+        [C.ACTION_HIGHLIGHT] = "RESALTADOR.svg",
+        [C.ACTION_TRANSLATE] = "TRADUCIR (Duotone).svg",
+        [C.ACTION_WIKIPEDIA] = tmp_ext .. "/RESALTADOR.svg",
+    }
+    T.check(plugin:getActionCustomIcon(C.ACTION_HIGHLIGHT) == tmp_icons .. "/Highlight.svg",
+        "getActionCustomIcon prefers Highlight.svg even while RESALTADOR.svg exists")
+    T.check(settings[C.SETTING_ACTION_CUSTOM_ICONS][C.ACTION_HIGHLIGHT] == "Highlight.svg",
+        "getActionCustomIcon persists Highlight.svg")
+    T.check(plugin:getActionCustomIcon(C.ACTION_TRANSLATE) == tmp_icons .. "/Translate (Duotone).svg",
+        "getActionCustomIcon migrates TRADUCIR (Duotone).svg to fixed Translate (Duotone).svg")
+    T.check(plugin:getActionCustomIcon(C.ACTION_WIKIPEDIA) == tmp_ext .. "/RESALTADOR.svg",
+        "getActionCustomIcon leaves existing external RESALTADOR.svg untouched")
+
+    -- 2. migrateLegacyBundledIcons migrates visible, hidden, and virtual ids and flushes once
+    settings[C.SETTING_ACTION_CUSTOM_ICONS] = {
+        [C.ACTION_EDIT_WORD] = "LAPIZ.svg",
+        [C.ACTION_CLOSE] = tmp_icons .. "/MARCADOR.svg",
+        [C.ACTION_KINDLE_DICTIONARY] = "plugins/FloatDict.koplugin/floatingdictionary-images/DICCIONARIO.svg",
+        [C.ACTION_HIGHLIGHT] = C.DEFAULT_ICON_NONE_SENTINEL,
+        [C.ACTION_TRANSLATE] = C.DEFAULT_ICON_USE_BUNDLE_SENTINEL,
+        [C.ACTION_WIKIPEDIA] = tmp_ext .. "/RESALTADOR.svg",
+    }
+    flush_count = 0
+    T.check(plugin:migrateLegacyBundledIcons() == true, "migrateLegacyBundledIcons reports changes")
+    T.check(flush_count == 1, "migrateLegacyBundledIcons flushes once on change")
+    local migrated = settings[C.SETTING_ACTION_CUSTOM_ICONS]
+    T.check(migrated[C.ACTION_EDIT_WORD] == "Edit.svg", "hidden action migrated")
+    T.check(migrated[C.ACTION_CLOSE] == "Bookmark.svg", "virtual ACTION_CLOSE migrated")
+    T.check(migrated[C.ACTION_KINDLE_DICTIONARY] == "Dictionary.svg", "virtual ACTION_KINDLE_DICTIONARY migrated")
+    T.check(migrated[C.ACTION_HIGHLIGHT] == C.DEFAULT_ICON_NONE_SENTINEL, "none sentinel untouched")
+    T.check(migrated[C.ACTION_TRANSLATE] == C.DEFAULT_ICON_USE_BUNDLE_SENTINEL, "bundle sentinel untouched")
+    T.check(migrated[C.ACTION_WIKIPEDIA] == tmp_ext .. "/RESALTADOR.svg", "external path untouched")
+    T.check(plugin:migrateLegacyBundledIcons() == false, "second migrateLegacyBundledIcons is a no-op")
+    T.check(flush_count == 1, "migrateLegacyBundledIcons does not flush when unchanged")
+
+    -- 3. getAvailableCustomIcons hides only obsolete duplicates in default dir
+    local function toSet(list)
+        local s = {}
+        for _, v in ipairs(list) do s[v] = true end
+        return s
+    end
+    local listed = toSet(plugin:getAvailableCustomIcons(tmp_icons))
+    T.check(listed["Highlight.svg"] == true, "keeps Highlight.svg")
+    T.check(listed["RESALTADOR.svg"] == nil, "hides duplicate RESALTADOR.svg")
+    T.check(listed["Translate (Duotone).svg"] == true, "keeps Translate (Duotone).svg")
+    T.check(listed["TRADUCIR (Duotone).svg"] == nil, "hides duplicate TRADUCIR (Duotone).svg")
+    T.check(listed["AI.svg"] == true, "keeps identity AI.svg")
+    T.check(listed["ANKI.svg"] == true, "keeps single FAT32-style ANKI.svg when Anki.svg is absent")
+    T.check(listed["MyCustom.svg"] == true, "keeps user custom file MyCustom.svg in default dir")
+    T.check(listed["logo.svg"] == nil, "still excludes logo.svg")
+
+    -- Adding separate Anki.svg (case-sensitive fs) hides duplicate ANKI.svg
+    touch(tmp_icons .. "/Anki.svg", "<svg id='anki-en'/>")
+    local listed_cs = toSet(plugin:getAvailableCustomIcons(tmp_icons))
+    T.check(listed_cs["Anki.svg"] == true, "keeps Anki.svg")
+    T.check(listed_cs["ANKI.svg"] == nil, "hides ANKI.svg when Anki.svg exists separately")
+
+    -- Symlinked default dir still filters duplicates
+    local listed_sym = toSet(plugin:getAvailableCustomIcons(tmp_symlink_plugin .. "/floatingdictionary-images"))
+    T.check(listed_sym["RESALTADOR.svg"] == nil and listed_sym["Highlight.svg"] == true,
+        "symlinked default dir still hides legacy duplicates")
+
+    -- External custom folder never filters Spanish filenames
+    local listed_ext = toSet(plugin:getAvailableCustomIcons(tmp_ext))
+    T.check(listed_ext["RESALTADOR.svg"] == true and listed_ext["Highlight.svg"] == true,
+        "external custom folder preserves both RESALTADOR.svg and Highlight.svg")
+
+    plugin.path = saved_path
+    settings[C.SETTING_ACTION_CUSTOM_ICONS] = saved_icons
+    G_reader_settings.flush = saved_flush
+    lfs_stub.dir = saved_lfs_dir
+    util_stub.realpath = saved_realpath
+    plugin.plugin_icon_cache = {}
+    os.execute('rm -rf "' .. tmp_root .. '"')
+end
+
 T.finish("test_default_icons")

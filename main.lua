@@ -51,7 +51,9 @@ requireLocal("modules/fastdict").attach(FloatingDictionary)
 requireLocal("modules/dictionaries").attach(FloatingDictionary)
 requireLocal("modules/external_plugins").attach(FloatingDictionary)
 requireLocal("modules/appearance_settings").attach(FloatingDictionary)
-requireLocal("modules/button_settings").attach(FloatingDictionary)
+local ButtonSettings = requireLocal("modules/button_settings")
+ButtonSettings.attach(FloatingDictionary)
+Updater.setLegacyIconAliases(ButtonSettings.LEGACY_BUNDLE_ICON_ALIASES)
 requireLocal("modules/actions").attach(FloatingDictionary)
 requireLocal("modules/reader_patches").attach(FloatingDictionary)
 requireLocal("modules/preview").attach(FloatingDictionary)
@@ -69,6 +71,7 @@ function FloatingDictionary:init()
 	self.native_dict_popup_count = 0
 	self.selection_snapshot = nil
 	self.plugin_icon_cache = {}
+	self:migrateLegacyBundledIcons()
 	self.close_review_popup = nil
 	self._suspended = false
 	self.pending_word_review_task = nil
