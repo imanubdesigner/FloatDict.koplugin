@@ -83,6 +83,8 @@ local PopupAppearanceEditor = InputContainer:extend({
 	set_fixed_height = nil,
 	is_animations_enabled = nil,
 	set_animations_enabled = nil,
+	is_breadcrumbs_enabled = nil,
+	set_breadcrumbs_enabled = nil,
 	get_card_height = nil,
 	set_card_height = nil,
 	get_font_size = nil,
@@ -584,6 +586,7 @@ function PopupAppearanceEditor:build()
 	local minimal = self.is_minimal and self.is_minimal() or false
 	local fixed_height = self.is_fixed_height and self.is_fixed_height() or false
 	local animations = self.is_animations_enabled and self.is_animations_enabled() or false
+	local breadcrumbs = self.is_breadcrumbs_enabled == nil and true or (self.is_breadcrumbs_enabled() and true or false)
 	local ratio = self.get_card_height and self.get_card_height() or C.PANEL_MAX_HEIGHT_RATIO
 	local ratio_pct = math.floor(ratio * 100 + 0.5)
 	local font_pt = self.get_font_size and self.get_font_size() or C.POPUP_FONT_SIZE_DEFAULT
@@ -722,8 +725,9 @@ function PopupAppearanceEditor:build()
 	end
 	y = y + self.hint_h + S(4)
 
-	-- Minimal mode & Fixed card height toggles (side-by-side to keep card height constant),
-	-- followed by a full-width Card transition animations toggle
+	-- Minimal mode & Fixed card height toggles (row 1), followed by
+	-- Card transition animations & Cascade breadcrumbs (row 2), keeping
+	-- the fixed card height unchanged for 600x800 screens.
 	local tog_y = y
 	local check_sz = S(20)
 	local half_w = math.floor(self.inner_w / 2)
@@ -732,7 +736,8 @@ function PopupAppearanceEditor:build()
 	local min_tw = self:textw(_("Minimal mode"), self.f_body, half_w - check_sz - S(16), black)
 	local fix_tw = self:textw(_("Fixed card height"), self.f_body, right_w - check_sz - S(16), black)
 	local anim_y = tog_y + self.toggle_h
-	local anim_tw = self:textw(_("Card transition animations"), self.f_body, self.inner_w - check_sz - S(16), black)
+	local anim_tw = self:textw(_("Card transition animations"), self.f_body, half_w - check_sz - S(16), black)
+	local bc_tw = self:textw(_("Cascade breadcrumbs"), self.f_body, right_w - check_sz - S(16), black)
 	self:addHitBox(self.pad, tog_y, half_w, self.toggle_h, function()
 		if self.set_minimal then
 			self.set_minimal(not minimal)
@@ -745,9 +750,15 @@ function PopupAppearanceEditor:build()
 			self:rebuild()
 		end
 	end)
-	self:addHitBox(self.pad, anim_y, self.inner_w, self.toggle_h, function()
+	self:addHitBox(self.pad, anim_y, half_w, self.toggle_h, function()
 		if self.set_animations_enabled then
 			self.set_animations_enabled(not animations)
+			self:rebuild()
+		end
+	end)
+	self:addHitBox(right_x, anim_y, right_w, self.toggle_h, function()
+		if self.set_breadcrumbs_enabled then
+			self.set_breadcrumbs_enabled(not breadcrumbs)
 			self:rebuild()
 		end
 	end)
@@ -765,6 +776,10 @@ function PopupAppearanceEditor:build()
 		paintCheckbox(bb, ox + self.pad, anim_check_y, check_sz, animations, black, white, dark_gray)
 		local asz = anim_tw:getSize()
 		anim_tw:paintTo(bb, ox + self.pad + check_sz + S(10), oy + anim_y + math.floor((self.toggle_h - asz.h) / 2))
+
+		paintCheckbox(bb, ox + right_x, anim_check_y, check_sz, breadcrumbs, black, white, dark_gray)
+		local bsz = bc_tw:getSize()
+		bc_tw:paintTo(bb, ox + right_x + check_sz + S(10), oy + anim_y + math.floor((self.toggle_h - bsz.h) / 2))
 
 		paintFilledRect(bb, Blitbuffer.isColor8(light_gray), ox + self.pad, oy + anim_y + self.toggle_h - 1, self.inner_w, 1, light_gray)
 	end

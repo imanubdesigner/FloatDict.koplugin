@@ -1344,3 +1344,42 @@ msgstr "Cerca de la palabra no está disponible en el estilo Kindle"
 
 msgid "Near word: card height up to %1 %"
 msgstr "Cerca de la palabra: altura de tarjeta hasta %1 %"
+
+msgid "Show cascade breadcrumbs"
+msgstr "Mostrar ruta de palabras"
+
+msgid "Show the word trail when looking up words inside definitions. In Kobo Compact, fits inline in the header when space allows."
+msgstr "Muestra la ruta de palabras al buscar dentro de definiciones. En Kobo Compact se integra en el encabezado si hay espacio."
+
+msgid "Cascade breadcrumbs"
+msgstr "Ruta de palabras"
+
+msgid "Wikipedia card height"
+msgstr "Altura de tarjeta de Wikipedia"
+
+msgid "Wikipedia max card height"
+msgstr "Altura máxima de tarjeta de Wikipedia"
+
+msgid "Percentage of the screen height used by Wikipedia cards (%1-%2)."
+msgstr "Porcentaje de la altura de pantalla usado por las tarjetas de Wikipedia (%1-%2)."
+
+msgid "Maximum percentage of the screen height for Wikipedia cards (%1-%2). Short summaries shrink to fit below this limit."
+msgstr "Porcentaje máximo de la altura de pantalla para las tarjetas de Wikipedia (%1-%2). Los resúmenes breves se ajustan por debajo de este límite."
+
+msgid "Card height: Same as Dictionary"
+msgstr "Altura de tarjeta: Igual que Diccionario"
+
+msgid "Max card height: Same as Dictionary"
+msgstr "Altura máx. de tarjeta: Igual que Diccionario"
+
+msgid "Set a separate height limit for Wikipedia cards (useful for articles with images) instead of using the Dictionary card height."
+msgstr "Define un límite de altura separado para las tarjetas de Wikipedia (útil para artículos con imágenes) en lugar de usar la altura del Diccionario."
+
+msgid "Same as Dictionary"
+msgstr "Igual que Diccionario"
+
+msgid "Custom (%1 %)…"
+msgstr "Personalizada (%1 %)…"
+
+msgid "Custom…"
+msgstr "Personalizada…"

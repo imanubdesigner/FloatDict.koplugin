@@ -1344,3 +1344,42 @@ msgstr "Near word is not available in Kindle style"
 
 msgid "Near word: card height up to %1 %"
 msgstr "Near word: card height up to %1 %"
+
+msgid "Show cascade breadcrumbs"
+msgstr "Show cascade breadcrumbs"
+
+msgid "Show the word trail when looking up words inside definitions. In Kobo Compact, fits inline in the header when space allows."
+msgstr "Show the word trail when looking up words inside definitions. In Kobo Compact, fits inline in the header when space allows."
+
+msgid "Cascade breadcrumbs"
+msgstr "Cascade breadcrumbs"
+
+msgid "Wikipedia card height"
+msgstr "Wikipedia card height"
+
+msgid "Wikipedia max card height"
+msgstr "Wikipedia max card height"
+
+msgid "Percentage of the screen height used by Wikipedia cards (%1-%2)."
+msgstr "Percentage of the screen height used by Wikipedia cards (%1-%2)."
+
+msgid "Maximum percentage of the screen height for Wikipedia cards (%1-%2). Short summaries shrink to fit below this limit."
+msgstr "Maximum percentage of the screen height for Wikipedia cards (%1-%2). Short summaries shrink to fit below this limit."
+
+msgid "Card height: Same as Dictionary"
+msgstr "Card height: Same as Dictionary"
+
+msgid "Max card height: Same as Dictionary"
+msgstr "Max card height: Same as Dictionary"
+
+msgid "Set a separate height limit for Wikipedia cards (useful for articles with images) instead of using the Dictionary card height."
+msgstr "Set a separate height limit for Wikipedia cards (useful for articles with images) instead of using the Dictionary card height."
+
+msgid "Same as Dictionary"
+msgstr "Same as Dictionary"
+
+msgid "Custom (%1 %)…"
+msgstr "Custom (%1 %)…"
+
+msgid "Custom…"
+msgstr "Custom…"

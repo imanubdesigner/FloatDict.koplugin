@@ -428,9 +428,24 @@ function CardRenderer.createPopup(plugin, payload, opts)
 	if fixed_height == nil then
 		fixed_height = plugin:isCardHeightFixed()
 	end
+	local card_height_ratio = opts.card_height_ratio or plugin:getCardHeightRatio()
 	local popup_position_mode = opts.popup_position_mode
 	if popup_position_mode == nil and not opts.center_on_screen then
 		popup_position_mode = plugin:getPopupPositionMode()
+		-- Re-check position availability when a card supplies its own height
+		-- ratio (e.g. a taller Wikipedia card while Dictionary stays compact)
+		-- so the 50%/85% positioning rules stay consistent per card.
+		if opts.card_height_ratio then
+			local ok_as, AppearanceSettings = pcall(requireLocal, "modules/appearance_settings")
+			if ok_as and AppearanceSettings and type(AppearanceSettings.getPositionAvailability) == "function" then
+				local avail = AppearanceSettings.getPositionAvailability(
+					card_height_ratio, fixed_height, payload.style_id
+				)
+				if not avail[popup_position_mode] then
+					popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE
+				end
+			end
+		end
 	end
 	return FloatingDictionaryPopup:new({
 		html_body = payload.html_body,
@@ -447,7 +462,7 @@ function CardRenderer.createPopup(plugin, payload, opts)
 		header_font_face = payload.header_font_face,
 		header_font_is_bold = payload.header_font_is_bold,
 		header_meta_face = payload.header_meta_face,
-		card_height_ratio = opts.card_height_ratio or plugin:getCardHeightRatio(),
+		card_height_ratio = card_height_ratio,
 		fixed_height = fixed_height,
 		close_icon_file = opts.close_icon_file or plugin:getActionCustomIcon(C.ACTION_CLOSE),
 		pin_close_right = pin_close_right,

@@ -344,6 +344,14 @@ for _i, hb in ipairs(ed._hit_boxes) do
 end
 T.check(anim_hit ~= nil, "Card transition animations hit-box exists directly after Fixed card height")
 
+-- Cascade breadcrumbs checkbox (side-by-side with Card transition animations on row 2, zero extra height)
+local bc_x = ed.pad + math.floor(ed.inner_w / 2) + 20
+T.check(plugin:isBreadcrumbsEnabled() == true, "cascade breadcrumbs start enabled by default")
+tapBoxAt(ed, bc_x, anim_y)
+T.check(plugin:isBreadcrumbsEnabled() == false, "Cascade breadcrumbs checkbox disables breadcrumbs")
+tapBoxAt(ed, bc_x, anim_y)
+T.check(plugin:isBreadcrumbsEnabled() == true, "Cascade breadcrumbs checkbox re-enables breadcrumbs")
+
 -- Steppers: Card height, Font size, Border thickness, Border darkness
 local step_top = ed.pad + ed.header_h + 6 + ed.preview_h + 6 + ed.seg_h + 6 + ed.seg_h + ed.hint_h + 4 + 2 * ed.toggle_h + 4
 local inc_x = ed.pad + ed.inner_w - 20

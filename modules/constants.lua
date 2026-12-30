@@ -166,6 +166,10 @@ Constants.SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
 -- When true, keep the card fixed at the configured max height instead of
 -- shrinking dynamically to fit short definitions.
 Constants.SETTING_CARD_FIXED_HEIGHT = "floatingdictionary_card_fixed_height"
+-- When true (default), show the cascade word trail (e.g. "word -> word")
+-- on depth >= 2 lookups. In Kobo Compact it fits inline in the header when
+-- space allows, falling back to a separate top row when crowded.
+Constants.SETTING_SHOW_BREADCRUMBS = "floatingdictionary_show_breadcrumbs"
 -- Whether the dictionary popup hugs the selected word itself, anchors flush to
 -- the top/bottom screen edge dynamically, or stays pinned to the top, center,
 -- or bottom.
@@ -204,6 +208,8 @@ Constants.SETTING_FLOATING_WIKIPEDIA_ENABLED = "floatingdictionary_floating_wiki
 Constants.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON = "floatingdictionary_wikipedia_show_full_button"
 Constants.SETTING_WIKIPEDIA_SHOW_IMAGES = "floatingdictionary_wikipedia_show_images"
 Constants.SETTING_WIKIPEDIA_IMAGE_SIZE = "floatingdictionary_wikipedia_image_size"
+Constants.SETTING_WIKIPEDIA_CARD_HEIGHT_RATIO = "floatingdictionary_wikipedia_card_height_ratio"
+Constants.WIKIPEDIA_CARD_HEIGHT_DEFAULT_CUSTOM = 0.75
 Constants.WIKIPEDIA_IMAGE_SIZE_SMALL = "small"
 Constants.WIKIPEDIA_IMAGE_SIZE_MEDIUM = "medium"
 Constants.WIKIPEDIA_IMAGE_SIZE_LARGE = "large"
