@@ -700,7 +700,7 @@ function ButtonBarEditor:buildKindleTextPreviewStrip(y, inline_visible, pinned_c
 	}
 	for _i, action in ipairs(inline_visible) do
 		if isKindleTabAction(action) then
-			local tw = self:textw(self:getActionTabLabel(action), self.f_small, max_tab_w, dark_gray)
+			local tw = self:textw(self:getActionTabLabel(action), self.f_small, max_tab_w, black)
 			all_tabs[#all_tabs + 1] = {
 				action_id = action.id,
 				tw = tw,

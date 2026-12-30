@@ -47,6 +47,7 @@ local EXTERNAL_ADAPTERS = {
 		short_label = "AI",
 		footer_label = "AI",
 		keep_highlight_on_open = true,
+		highlight_dialog_prefixes = { "koassistant_" },
 		tokens = { "koassistant" },
 	},
 	{
@@ -256,46 +257,85 @@ local function resolveExternalLabels(adapter, key, label)
 		local combined = (tostring(key or "") .. " " .. tostring(label or "")):lower()
 		local is_assistant = (adapter.id == "assistant" or adapter.id == "aiassistant")
 		local is_dict_ai = (adapter.id == "dictionaryai")
+		local is_koassistant = (adapter.id == "koassistant")
+		local is_wiki = combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true)
+		local is_dict = combined:find("dictionary", 1, true) or combined:find("dict", 1, true)
+			or combined:find("diccion", 1, true) or combined:find("dizion", 1, true)
+		local is_trans = combined:find("translate", 1, true) or combined:find("traduc", 1, true)
+			or combined:find("traduç", 1, true)
+		local is_explain = combined:find("explain", 1, true) or combined:find("explic", 1, true)
+			or combined:find("spieg", 1, true)
+		local is_simplify = combined:find("simplify", 1, true) or combined:find("simplif", 1, true)
+			or combined:find("semplif", 1, true)
+		local is_def = combined:find("defin", 1, true)
+		local is_chat = combined:find("chat", 1, true)
+		local is_note = is_koassistant and (combined:find("note", 1, true) or combined:find("nota", 1, true))
 		if is_assistant then
-			if combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+			if is_wiki then
 				return "Wiki (AI)", "Ast-W"
-			elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+			elseif is_dict then
 				return "Dict (AI)", "Ast-D"
-			elseif combined:find("translate", 1, true) then
+			elseif is_trans then
 				return "Trans (AI)", "Ast-T"
-			elseif combined:find("explain", 1, true) then
+			elseif is_explain then
 				return "Explain (AI)", "Ast-E"
-			elseif combined:find("simplify", 1, true) then
+			elseif is_simplify then
 				return "Simplify (AI)", "Ast-S"
 			end
 			return "AI", "Ast"
 		elseif is_dict_ai then
-			if combined:find("explain", 1, true) then
+			if is_explain then
 				return "AI Explain", "AID-E"
-			elseif combined:find("simplify", 1, true) then
+			elseif is_simplify then
 				return "AI Simplify", "AID-S"
-			elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+			elseif is_dict then
 				return "AI Dict", "AID-D"
-			elseif combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+			elseif is_wiki then
 				return "AI Wiki", "AID-W"
-			elseif combined:find("translate", 1, true) then
+			elseif is_trans then
 				return "AI Trans", "AID-T"
 			end
 			return "AI Dict", "AID"
 		end
-		if combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+		if is_wiki then
 			return "AI Wiki", "AI-W"
-		elseif combined:find("explain", 1, true) then
+		elseif is_note then
+			return "AI Note", "AI-N"
+		elseif is_explain then
 			return "AI Explain", "AI-E"
-		elseif combined:find("simplify", 1, true) then
+		elseif is_simplify then
 			return "AI Simplify", "AI-S"
-		elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true) then
+		elseif is_dict then
 			return "AI Dict", "AI-D"
-		elseif combined:find("translate", 1, true) then
+		elseif is_def then
+			return "AI Def", "AI-Def"
+		elseif is_trans then
 			return "AI Trans", "AI-T"
+		elseif is_chat then
+			return "AI Chat", "AI-C"
 		end
 	end
 	return adapter.short_label or label, adapter.footer_label
+end
+
+local function resolveSemanticKoassistantIcon(combined)
+	if combined:find("wikipedia", 1, true) or combined:find("wiki", 1, true) then
+		return "Wikipedia"
+	elseif combined:find("translate", 1, true) or combined:find("traduc", 1, true)
+		or combined:find("traduç", 1, true) then
+		return "Translator"
+	elseif combined:find("note", 1, true) or combined:find("nota", 1, true) then
+		return "Note"
+	elseif combined:find("dictionary", 1, true) or combined:find("dict", 1, true)
+		or combined:find("diccion", 1, true) or combined:find("dizion", 1, true) then
+		return "Dictionary"
+	elseif combined:find("defin", 1, true) then
+		return "Details"
+	elseif combined:find("search", 1, true) or combined:find("busca", 1, true)
+		or combined:find("cerca", 1, true) then
+		return "Search"
+	end
+	return "AI"
 end
 
 local function isHighlightDialogCandidate(idx, fn_button, seen_plugin_dirs)
@@ -303,10 +343,11 @@ local function isHighlightDialogCandidate(idx, fn_button, seen_plugin_dirs)
 		return false, nil
 	end
 	local lower_idx = idx:lower()
+	local stripped_idx = lower_idx:gsub("^%d+_", "")
 	for _, adapter in ipairs(EXTERNAL_ADAPTERS) do
 		if adapter.highlight_dialog_prefixes then
 			for _, prefix in ipairs(adapter.highlight_dialog_prefixes) do
-				if lower_idx:sub(1, #prefix) == prefix then
+				if lower_idx:sub(1, #prefix) == prefix or stripped_idx:sub(1, #prefix) == prefix then
 					return true, resolvePluginDir({ callback = fn_button })
 				end
 			end
@@ -360,9 +401,17 @@ function M.getIconBasename(action_id, label, action)
 	if type(action_id) ~= "string" or action_id:sub(1, 4) ~= "ext:" then
 		return nil
 	end
+	local key = action_id:sub(5)
 	local plugin_dir = action and action._plugin_dir or nil
-	local adapter = resolveIconAdapter(action_id:sub(5), label, plugin_dir)
-	return adapter and adapter.icon_basename or nil
+	local adapter = resolveIconAdapter(key, label, plugin_dir)
+	if not adapter then
+		return nil
+	end
+	if adapter.id == "koassistant" then
+		local combined = (tostring(key) .. " " .. tostring(label or "")):lower()
+		return resolveSemanticKoassistantIcon(combined)
+	end
+	return adapter.icon_basename
 end
 
 function M.shouldKeepHighlightOnOpen(spec)
@@ -916,6 +965,15 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 	local discovered = {}
 	local seen_ids = {}
 	local seen_plugin_dirs = {}
+	local seen_plugin_labels = {}
+	local function markPluginLabel(plugin_dir, source_plugin, lbl)
+		local owner = (type(plugin_dir) == "string" and plugin_dir ~= "" and plugin_dir)
+			or (type(source_plugin) == "string" and source_plugin ~= "" and source_plugin)
+			or nil
+		if owner and type(lbl) == "string" and lbl ~= "" then
+			seen_plugin_labels[owner:lower() .. "\0" .. lbl:lower()] = true
+		end
+	end
 
 	-- 1. Harvest buttons registered via the modern addToDictButtons API
 	-- (e.g. X-Ray on newer KOReader versions). Iterated in a stable
@@ -978,6 +1036,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 			local plugin_dir = resolvePluginDir(spec)
 			local adapter = resolveIconAdapter(spec.id, spec.menu_text or btn_text, plugin_dir)
 			local dir_adapter = matchAdapter(plugin_dir)
+			local source_plugin = resolveExternalPluginName(spec, spec.id, plugin_dir)
 			table.insert(discovered, {
 				id = spec.id,
 				menu_text = spec.menu_text,
@@ -985,7 +1044,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 				icon = spec.icon,
 				disabled = not enabled,
 				_plugin_dir = plugin_dir,
-				source_plugin = resolveExternalPluginName(spec, spec.id, plugin_dir),
+				source_plugin = source_plugin,
 				keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
 					or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
 					or false,
@@ -1002,6 +1061,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 			if plugin_dir then
 				seen_plugin_dirs[plugin_dir:lower()] = true
 			end
+			markPluginLabel(plugin_dir, source_plugin, spec.menu_text or btn_text)
 		end
 	end
 
@@ -1048,6 +1108,7 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 						if plugin_dir then
 							seen_plugin_dirs[plugin_dir:lower()] = true
 						end
+						markPluginLabel(plugin_dir, copy.source_plugin, spec.menu_text or spec.text)
 					end
 				end
 			end
@@ -1094,35 +1155,44 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 					local plugin_dir = resolvePluginDir(spec) or resolvePluginDir({ callback = fn_button })
 					local adapter = resolveIconAdapter(idx, btn_text, plugin_dir)
 					local dir_adapter = matchAdapter(plugin_dir)
-					local orig_cb = spec.callback
-					local orig_hold = spec.hold_callback
-					table.insert(discovered, {
-						id = idx,
-						menu_text = btn_text,
-						text = btn_text,
-						icon = spec.icon,
-						disabled = not enabled,
-						_plugin_dir = plugin_dir,
-						source_plugin = resolveExternalPluginName(spec, idx, plugin_dir),
-						keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
-							or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
-							or false,
-						callback = function()
-							if active_hl and not active_hl.selected_text
-								and type(plugin_owner.restoreSelection) == "function" then
-								plugin_owner:restoreSelection(dict_self)
-							end
-							return orig_cb()
-						end,
-						hold_callback = type(orig_hold) == "function" and function()
-							if active_hl and not active_hl.selected_text
-								and type(plugin_owner.restoreSelection) == "function" then
-								plugin_owner:restoreSelection(dict_self)
-							end
-							return orig_hold()
-						end or nil,
-					})
-					seen_ids[idx] = true
+					local source_plugin = resolveExternalPluginName(spec, idx, plugin_dir)
+					local owner = (type(plugin_dir) == "string" and plugin_dir ~= "" and plugin_dir)
+						or (type(source_plugin) == "string" and source_plugin ~= "" and source_plugin)
+						or nil
+					local is_dup_label = owner and type(btn_text) == "string" and btn_text ~= ""
+						and seen_plugin_labels[owner:lower() .. "\0" .. btn_text:lower()] == true
+					if not is_dup_label then
+						local orig_cb = spec.callback
+						local orig_hold = spec.hold_callback
+						table.insert(discovered, {
+							id = idx,
+							menu_text = btn_text,
+							text = btn_text,
+							icon = spec.icon,
+							disabled = not enabled,
+							_plugin_dir = plugin_dir,
+							source_plugin = source_plugin,
+							keep_highlight_on_open = (adapter and adapter.keep_highlight_on_open == true)
+								or (dir_adapter and dir_adapter.keep_highlight_on_open == true)
+								or false,
+							callback = function()
+								if active_hl and not active_hl.selected_text
+									and type(plugin_owner.restoreSelection) == "function" then
+									plugin_owner:restoreSelection(dict_self)
+								end
+								return orig_cb()
+							end,
+							hold_callback = type(orig_hold) == "function" and function()
+								if active_hl and not active_hl.selected_text
+									and type(plugin_owner.restoreSelection) == "function" then
+									plugin_owner:restoreSelection(dict_self)
+								end
+								return orig_hold()
+							end or nil,
+						})
+						seen_ids[idx] = true
+						markPluginLabel(plugin_dir, source_plugin, btn_text)
+					end
 				end
 			end
 		end

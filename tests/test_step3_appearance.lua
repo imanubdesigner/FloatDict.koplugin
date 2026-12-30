@@ -412,24 +412,53 @@ do
         return captured
     end
 
+    local function captureOuterFrameRadius(editor)
+        local captured = nil
+        local orig_border = fake_bb.paintBorder
+        fake_bb.paintBorder = function(_, _, _, w, h, _, _, r)
+            if w == editor.W and h == editor.H then
+                captured = r
+            end
+        end
+        editor:paintTo(fake_bb, 0, 0)
+        fake_bb.paintBorder = orig_border
+        return captured
+    end
+
     T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_DEFAULT, "Popup corners defaults to style default")
     plugin:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
     ed:rebuild()
-    T.check(captureCardFrameRadius(ed) == 0, "Kobo Compact preview has square corners on Style default")
+    T.check(captureCardFrameRadius(ed) == 0 and captureOuterFrameRadius(ed) == 0,
+        "Kobo Compact preview and outer appearance modal have square corners on Style default")
 
-    -- Tap "Rounded" segment
+    -- Tap "Rounded" segment: outer corners grow 0 -> CARD_RADIUS so rebuild dirties "all"
+    local dirty_targets = {}
+    local orig_sd = package.loaded["ui/uimanager"].setDirty
+    package.loaded["ui/uimanager"].setDirty = function(_, target, ...)
+        dirty_targets[#dirty_targets + 1] = target
+        return orig_sd(_, target, ...)
+    end
     tapBoxAt(ed, ctrl_x + cell_w + 10, corners_y + 10)
     T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_ROUNDED, "Corners segmented selects Rounded")
     local r_kobo_rounded = captureCardFrameRadius(ed)
-    T.check(r_kobo_rounded and r_kobo_rounded > 0, "Kobo Compact preview renders rounded corners when Rounded is selected")
+    T.check(r_kobo_rounded and r_kobo_rounded > 0 and captureOuterFrameRadius(ed) == C.CARD_RADIUS,
+        "Kobo Compact preview and outer appearance modal render rounded corners when Rounded is selected")
+    T.check(dirty_targets[#dirty_targets] == "all",
+        "growing outer modal corners from square to rounded calls UIManager:setDirty('all', ...) to clear corner ghosts")
 
-    -- Switch to Classic and tap "Square"
+    -- Switch to Classic and tap "Square" (shrinking radius keeps scoped setDirty(ed, ...))
     plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
     ed:rebuild()
-    T.check(captureCardFrameRadius(ed) > 0, "Classic preview renders rounded corners when Rounded is selected")
+    T.check(captureCardFrameRadius(ed) > 0 and captureOuterFrameRadius(ed) == C.CARD_RADIUS,
+        "Classic preview and outer modal render rounded corners when Rounded is selected")
+    dirty_targets = {}
     tapBoxAt(ed, ctrl_x + 2 * cell_w + 10, corners_y + 10)
     T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_SQUARE, "Corners segmented selects Square")
-    T.check(captureCardFrameRadius(ed) == 0, "Classic preview renders square corners when Square is selected")
+    T.check(captureCardFrameRadius(ed) == 0 and captureOuterFrameRadius(ed) == 0,
+        "Classic preview and outer modal render square corners when Square is selected")
+    T.check(dirty_targets[#dirty_targets] == ed,
+        "shrinking outer modal corners to square keeps scoped UIManager:setDirty(self, ...)")
+    package.loaded["ui/uimanager"].setDirty = orig_sd
 
     -- Tap "Style" (default) restores Classic rounded
     tapBoxAt(ed, ctrl_x + 10, corners_y + 10)

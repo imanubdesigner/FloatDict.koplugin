@@ -392,19 +392,48 @@ end
 -- guaranteeing it keeps receiving taps meant for it instead of silently
 -- ending up buried under a dictionary card shown/rebuilt afterwards.
 function FloatingDictionary:keepActionMenuOnTop()
-	if not self.action_menu_popup then
+	local menu = self.action_menu_popup
+	if not menu then
 		return
+	end
+	local menu_dimen = menu.card and menu.card.dimen
+	local dict_popup = self.current_popup
+	if menu_dimen and menu_dimen.h and menu_dimen.h > 0 and dict_popup then
+		local dict_dimen = dict_popup.container and dict_popup.container.dimen
+		local dict_top, dict_bottom
+		if dict_dimen and dict_dimen.h and dict_dimen.h > 0
+			and (dict_dimen.y ~= 0 or dict_popup.card_y == 0) then
+			dict_top = dict_dimen.y
+			dict_bottom = dict_dimen.y + dict_dimen.h
+		elseif dict_popup.card_y and dict_popup.height then
+			dict_top = dict_popup.card_y
+			dict_bottom = dict_popup.card_y + dict_popup.height
+		elseif dict_dimen and dict_dimen.h and dict_dimen.h > 0 then
+			dict_top = dict_dimen.y
+			dict_bottom = dict_dimen.y + dict_dimen.h
+		end
+		if dict_top and dict_bottom then
+			local menu_top = menu_dimen.y or 0
+			local menu_bottom = menu_top + menu_dimen.h
+			local screen_h = Screen:getHeight()
+			local too_tall = screen_h and screen_h > 0
+				and (dict_bottom - dict_top) >= math.floor(screen_h * C.SMALL_MENU_OVERLAP_SUPPRESS_RATIO)
+			if too_tall or (menu_top < dict_bottom and menu_bottom > dict_top) then
+				self:closeActionMenu(true)
+				return
+			end
+		end
 	end
 	pcall(function()
 		local stack = UIManager._window_stack
 		if type(stack) == "table" then
 			for i = #stack, 1, -1 do
-				if stack[i] and stack[i].widget == self.action_menu_popup then
+				if stack[i] and stack[i].widget == menu then
 					table.remove(stack, i)
 				end
 			end
 		end
-		UIManager:show(self.action_menu_popup)
+		UIManager:show(menu)
 	end)
 end
 
@@ -689,6 +718,11 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 	}
 
 	if is_cascade_step then
+		-- The Small Menu belongs to the root book selection; dismiss it when
+		-- cascading into a word inside the card so it never floats over the
+		-- cascaded card.
+		self:closeActionMenu(true)
+
 		-- Continuing an existing cascade: this new card stacks *on top of*
 		-- the one currently shown, which stays open underneath it (renderCascadeFrame
 		-- pushes rather than replaces). Don't touch popup_stack here.
@@ -746,15 +780,17 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 	-- colon-defined method includes an implicit leading `self`), so we call
 	-- with the matching shape instead of guessing and risking a double fire.
 	local nparams
+	local isvararg = false
 	local info_ok, info = pcall(debug.getinfo, dict_self.onLookupWord, "u")
 	if info_ok and info then
 		nparams = info.nparams
+		isvararg = info.isvararg == true
 	end
-	logger.warn("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams, "highlight=", highlight)
+	logger.dbg("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams, "isvararg=", isvararg)
 
 	self.pending_cascade_step = true
 	local ok, err
-	if nparams and nparams >= 6 then
+	if isvararg or (nparams and nparams >= 6) then
 		ok, err = pcall(function()
 			dict_self:onLookupWord(text, false, nil, highlight, nil)
 		end)
@@ -763,8 +799,8 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 			dict_self:onLookupWord(text, nil, highlight, nil)
 		end)
 	end
-	logger.warn("FloatingDictionary: onLookupWord call ok=", ok, "err=", err)
 	if not ok then
+		logger.warn("FloatingDictionary: onLookupWord call failed:", err)
 		self.pending_cascade_step = false
 	end
 

@@ -146,6 +146,7 @@ local function makePlugin(opts)
         patchFastDict = function() end,
         patchHighlightMenu = function() end,
         patchHoldRelease = function() end,
+        patchVocabBuilder = function() end,
         patchTranslator = function() end,
         patchWikipedia = function() end,
     })

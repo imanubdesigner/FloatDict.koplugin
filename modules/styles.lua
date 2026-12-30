@@ -178,6 +178,14 @@ local POPUP_STYLE_LAYOUT = {
 		breadcrumb_bottom_margin = Screen:scaleBySize(2),
 		breadcrumb_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
 		body_separator_color = Blitbuffer.COLOR_LIGHT_GRAY,
+		-- Tab row contrast tokens: active tab is bold pure black + thick
+		-- underline; inactive tabs use regular-weight pure black text and
+		-- crisp non-dimmed icons so both labels and thin SVGs stay razor-sharp
+		-- on Kindle e-ink; only disabled tabs are dimmed to gray.
+		tab_active_color = Blitbuffer.COLOR_BLACK,
+		tab_inactive_color = Blitbuffer.COLOR_BLACK,
+		tab_disabled_color = Blitbuffer.COLOR_GRAY,
+		tab_inactive_icon_dim = false,
 		-- Footer buttons kept exactly as configured by the user (icons,
 		-- order, external-plugin buttons, ...); the reference image's own
 		-- footer is a fixed tab bar with no equivalent in this plugin's

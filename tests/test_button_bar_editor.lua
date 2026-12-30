@@ -1266,13 +1266,14 @@ do
     store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = nil
     store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = nil
 
-    -- Dictionary tab excludes context-only actions (Full, Copy, Details)
+    -- Dictionary tab excludes context-only actions (Full, Language, Copy, Details)
     local dict_ids = {}
     for _i, a in ipairs(plugin:getContextOrderedActions("dictionary")) do dict_ids[a.id] = true end
     T.check(not dict_ids[C.ACTION_WIKI_FULL]
+        and not dict_ids[C.ACTION_WIKI_LANG]
         and not dict_ids[C.ACTION_TRANSLATE_COPY]
         and not dict_ids[C.ACTION_TRANSLATE_DETAILS],
-        "Dictionary tab stays clean without context-only Full/Copy/Details")
+        "Dictionary tab stays clean without context-only Full/Language/Copy/Details")
 
     -- Default inherit ON for Translate and Wikipedia
     T.check(plugin:isContextInheritEnabled("translate") == true, "Translate inherits from Dictionary by default")
@@ -1295,13 +1296,15 @@ do
     local tr_counts = {}
     for _i, a in ipairs(plugin:getContextOrderedActions("translate")) do tr_counts[a.id] = (tr_counts[a.id] or 0) + 1 end
     T.check(tr_counts[C.ACTION_TRANSLATE_COPY] == 1 and tr_counts[C.ACTION_TRANSLATE_DETAILS] == 1
-        and not tr_counts[C.ACTION_TRANSLATE] and not tr_counts[C.ACTION_WIKI_FULL],
-        "Translate lists Copy & Details once and excludes Translate/Full")
+        and not tr_counts[C.ACTION_TRANSLATE] and not tr_counts[C.ACTION_WIKI_FULL]
+        and not tr_counts[C.ACTION_WIKI_LANG],
+        "Translate lists Copy & Details once and excludes Translate/Full/Wiki Language")
     local wk_counts = {}
     for _i, a in ipairs(plugin:getContextOrderedActions("wikipedia")) do wk_counts[a.id] = (wk_counts[a.id] or 0) + 1 end
-    T.check(wk_counts[C.ACTION_WIKI_FULL] == 1 and not wk_counts[C.ACTION_WIKIPEDIA]
+    T.check(wk_counts[C.ACTION_WIKI_FULL] == 1 and wk_counts[C.ACTION_WIKI_LANG] == 1
+        and not wk_counts[C.ACTION_WIKIPEDIA]
         and not wk_counts[C.ACTION_TRANSLATE_COPY],
-        "Wikipedia lists Full once and excludes Wikipedia/Copy")
+        "Wikipedia lists Full & Language once and excludes Wikipedia/Copy")
 
     -- Switching context tabs inside ButtonBarEditor renders selector + Inherit from Dictionary
     local ed = plugin:showButtonBarEditor(nil)

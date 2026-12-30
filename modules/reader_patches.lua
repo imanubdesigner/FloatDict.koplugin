@@ -409,6 +409,36 @@ function FloatingDictionary:createSmartHighlight(hl_self)
 	return true
 end
 
+-- Prevents KOReader's Vocabulary Builder ("Auto add new words") from storing
+-- multi-word phrase selections when Smart Highlight is off and KOReader routes
+-- a hold-release selection through ReaderDictionary. Single-word lookups and
+-- explicit manual saves (is_manual == true) stay untouched.
+function FloatingDictionary:patchVocabBuilder()
+	local vb = self.ui and (self.ui.vocabbuilder or self.ui.vocabulary_builder)
+	if not vb or vb._floatingdictionary_vocab_patched then
+		return
+	end
+	local original_onWordLookedUp = vb.onWordLookedUp
+	if type(original_onWordLookedUp) ~= "function" then
+		return
+	end
+
+	self.patched_vocabbuilder = vb
+	self.original_vocab_onWordLookedUp = original_onWordLookedUp
+
+	local plugin = self
+	vb.onWordLookedUp = function(vb_self, word, book_title, is_manual, ...)
+		if plugin:isPreviewEnabled()
+			and not is_manual
+			and type(word) == "string"
+			and U.isPhraseSelection(word) then
+			return
+		end
+		return original_onWordLookedUp(vb_self, word, book_title, is_manual, ...)
+	end
+	vb._floatingdictionary_vocab_patched = true
+end
+
 function FloatingDictionary:beginNativeDictionaryPopup(dict_close_callback)
 	self.native_dict_popup_count = (self.native_dict_popup_count or 0) + 1
 	self.native_dict_popup_active = true

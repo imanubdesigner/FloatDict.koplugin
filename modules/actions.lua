@@ -1650,6 +1650,14 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		return self:showEditWordDialog(dict_self, "", true)
 	elseif action_id == C.ACTION_CLOSE_POPUP then
 		return self:popCard()
+	elseif action_id == C.ACTION_VOCABULARY then
+		-- Keep the dictionary card open (consistent with Classic/Kobo footer
+		-- and Small Menu) so closing the card later clears the highlight
+		-- cleanly instead of leaving the word stuck highlighted on the page.
+		-- Close the Small Menu so it does not float behind any Vocabulary
+		-- Builder confirmation dialog (e.g. "Vocabulary exists").
+		self:closeActionMenu()
+		return self:addSelectionToWordReview(search_text, definition_text)
 	end
 
 	-- The card that triggered this was already closed by onActionButton;
@@ -1684,21 +1692,21 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 			return self:addNoteForSelection(dict_self, dict_close_callback)
 		elseif action_id == C.ACTION_WIKIPEDIA then
 			return self:lookupWikipedia(dict_self, search_text, dict_close_callback)
-		elseif action_id == C.ACTION_VOCABULARY then
-			-- "Save for review": records the word in Word Review and, as part
-			-- of the same save, mirrors it into Vocabulary Builder when
-			-- available, using definition_text (the current dictionary
-			-- result's own definition, already HTML-stripped by the caller)
-			-- when one was passed in (see addSelectionToWordReview). Keep the
-			-- selection/highlight state around: unlike Highlight/Search,
-			-- saving doesn't consume the selection.
-			local result = self:addSelectionToWordReview(search_text, definition_text)
-			return result
 		elseif action_id == C.ACTION_LOOKUP_HISTORY then
 			return self:showLookupHistory(dict_self, restore_context)
 		elseif action_id == C.ACTION_OPEN_VOCAB then
+			self.selection_snapshot = nil
+			self:scheduleClearOriginalHighlight(dict_self)
+			if dict_close_callback then
+				pcall(dict_close_callback)
+			end
 			return self:openVocabBuilder()
 		elseif action_id == C.ACTION_SETTINGS then
+			self.selection_snapshot = nil
+			self:scheduleClearOriginalHighlight(dict_self)
+			if dict_close_callback then
+				pcall(dict_close_callback)
+			end
 			return self:onFloatDictOpenMenu()
 		elseif action_id == C.ACTION_TRANSLATE then
 			-- Keep the selection/highlight state around, same reasoning as

@@ -891,4 +891,97 @@ do
     G_defaults = orig_defaults
 end
 
+-- ============================================================================
+-- 6. uanitasuanitatum fixes: runAction highlight lifecycle & vararg onLookupWord
+-- ============================================================================
+do
+    local p = makePlugin()
+    local closed_all = 0
+    local closed_menu = 0
+    local saved_word = nil
+    local cleared_hl = 0
+    local close_cb_calls = 0
+    local opened_vocab = 0
+    local opened_settings = 0
+
+    p.closeAllCards = function() closed_all = closed_all + 1 end
+    p.closeActionMenu = function() closed_menu = closed_menu + 1 end
+    p.addSelectionToWordReview = function(_, w) saved_word = w; return true end
+    p.scheduleClearOriginalHighlight = function() cleared_hl = cleared_hl + 1 end
+    p.openVocabBuilder = function() opened_vocab = opened_vocab + 1; return true end
+    p.onFloatDictOpenMenu = function() opened_settings = opened_settings + 1; return true end
+
+    local dict_stub = { highlight = { clear = function() return true end } }
+    local close_cb = function() close_cb_calls = close_cb_calls + 1 end
+
+    -- ACTION_VOCABULARY keeps the card open and closes Small Menu so it never floats behind "Vocabulary exists"
+    p:runAction(C.ACTION_VOCABULARY, dict_stub, "ephemeral", close_cb, "short-lived")
+    T.check(saved_word == "ephemeral" and closed_all == 0 and closed_menu == 1,
+        "runAction(ACTION_VOCABULARY) keeps dictionary card open and closes Small Menu")
+
+    -- ACTION_OPEN_VOCAB closes card and clears original highlight
+    p:runAction(C.ACTION_OPEN_VOCAB, dict_stub, "ephemeral", close_cb)
+    T.check(closed_all == 1 and cleared_hl == 1 and close_cb_calls == 1 and opened_vocab == 1,
+        "runAction(ACTION_OPEN_VOCAB) clears original highlight and invokes dict_close_callback")
+
+    -- ACTION_SETTINGS closes card and clears original highlight
+    p:runAction(C.ACTION_SETTINGS, dict_stub, "ephemeral", close_cb)
+    T.check(closed_all == 2 and cleared_hl == 2 and close_cb_calls == 2 and opened_settings == 1,
+        "runAction(ACTION_SETTINGS) clears original highlight and invokes dict_close_callback")
+
+    -- keepActionMenuOnTop closes Small Menu if rebuilt/swiped dictionary card now overlaps it
+    local p_ov = makePlugin()
+    local ov_closed = 0
+    p_ov.closeActionMenu = function(self_p)
+        ov_closed = ov_closed + 1
+        self_p.action_menu_popup = nil
+    end
+    p_ov.action_menu_popup = { card = { dimen = { x = 100, y = 300, w = 140, h = 150 } } }
+    p_ov.current_popup = { card_y = 400, height = 350 } -- overlaps y=400..450
+    p_ov:keepActionMenuOnTop()
+    T.check(ov_closed == 1 and p_ov.action_menu_popup == nil,
+        "keepActionMenuOnTop closes Small Menu when rebuilt dictionary card overlaps it")
+
+    -- Non-overlapping Small Menu stays open and moves to top
+    p_ov.action_menu_popup = { card = { dimen = { x = 100, y = 100, w = 140, h = 150 } } }
+    p_ov.current_popup = { card_y = 400, height = 350 } -- no overlap (100..250 vs 400..750)
+    p_ov:keepActionMenuOnTop()
+    T.check(ov_closed == 1 and p_ov.action_menu_popup ~= nil,
+        "keepActionMenuOnTop preserves Small Menu when dictionary card does not overlap it")
+
+    -- Cascade step dismisses root Small Menu so it never overlaps the cascaded card
+    local p_cas = makePlugin()
+    p_cas.showPreview = nil
+    local cas_closed = 0
+    p_cas.closeActionMenu = function(self_p)
+        cas_closed = cas_closed + 1
+        self_p.action_menu_popup = nil
+    end
+    p_cas.renderCascadeFrame = function() return true end
+    p_cas.cascade_history = { { word = "root", results = { { word = "root", definition = "r" } } } }
+    p_cas.popup_stack = {}
+    p_cas.action_menu_popup = { id = "root_small_menu" }
+    p_cas.pending_cascade_step = true
+    p_cas:showPreview({}, "child", { { word = "child", definition = "c" } }, nil, nil, nil)
+    T.check(cas_closed == 1 and p_cas.action_menu_popup == nil,
+        "showPreview dismisses root Small Menu when entering a cascade step")
+
+    -- lookupSelectedWord handles vararg-wrapped onLookupWord (e.g. xray.koplugin wrapper)
+    local captured_args = nil
+    local hl_stub = { _is_highlight = true }
+    p.ui = { highlight = hl_stub }
+    local wrapped_dict = {
+        onLookupWord = function(_self, ...)
+            captured_args = { n = select("#", ...), ... }
+        end,
+    }
+    p:lookupSelectedWord(wrapped_dict, "character")
+    T.check(captured_args ~= nil
+        and captured_args[1] == "character"
+        and captured_args[2] == false
+        and captured_args[3] == nil
+        and captured_args[4] == hl_stub,
+        "lookupSelectedWord uses 6-arg signature for vararg-wrapped onLookupWord (highlight stays arg 4, not boxes)")
+end
+
 T.finish("test_user_reports_650")

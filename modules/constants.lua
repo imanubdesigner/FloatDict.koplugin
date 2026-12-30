@@ -307,6 +307,7 @@ Constants.KINDLE_BOTTOM_BAR_HEIGHT_MAX = 96
 Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
 Constants.ACTION_CLOSE = "close_button"
 Constants.ACTION_WIKI_FULL = "wiki_full"
+Constants.ACTION_WIKI_LANG = "wiki_lang"
 Constants.ACTION_TRANSLATE_COPY = "tr_copy"
 Constants.ACTION_TRANSLATE_DETAILS = "tr_details"
 
@@ -347,6 +348,7 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
 	{ id = Constants.ACTION_BILINGUAL, label = _("Bilingual"), short_label = _("Bilingual"), kind = "bilingual", default_hidden = true },
 	{ id = Constants.ACTION_WIKI_FULL, label = _("Full"), short_label = _("Full"), kind = "context_button", card_context = "wikipedia" },
+	{ id = Constants.ACTION_WIKI_LANG, label = _("Language"), short_label = _("Language"), kind = "context_button", card_context = "wikipedia" },
 	{ id = Constants.ACTION_TRANSLATE_COPY, label = _("Copy"), short_label = _("Copy"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_TRANSLATE_DETAILS, label = _("Details"), short_label = _("Details"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_EDIT_WORD, label = _("Edit word"), short_label = _("Edit"), default_hidden = true },
@@ -405,6 +407,7 @@ Constants.WIKIPEDIA_ALLOWED_ACTIONS = {
 	[Constants.ACTION_OPEN_VOCAB] = true,
 	[Constants.ACTION_SETTINGS] = true,
 	[Constants.ACTION_WIKI_FULL] = true,
+	[Constants.ACTION_WIKI_LANG] = true,
 	[Constants.ACTION_NAV_NEXT] = true,
 	[Constants.ACTION_CLOSE_POPUP] = true,
 }
@@ -424,6 +427,7 @@ Constants.TRANSLATE_DEFAULT_BUTTONS = {
 Constants.WIKIPEDIA_DEFAULT_BUTTONS = {
 	Constants.ACTION_NAV_PREV,
 	Constants.ACTION_WIKI_FULL,
+	Constants.ACTION_WIKI_LANG,
 	Constants.ACTION_SEARCH_DICT,
 	Constants.ACTION_TRANSLATE,
 	Constants.ACTION_VOCABULARY,
@@ -466,6 +470,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_WORD_NEXT] = "Arrow Down",
 	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = "Note",
 	[Constants.ACTION_WIKI_FULL] = "Full",
+	[Constants.ACTION_WIKI_LANG] = "Language",
 	[Constants.ACTION_TRANSLATE_COPY] = "Copy",
 	[Constants.ACTION_TRANSLATE_DETAILS] = "Details",
 }

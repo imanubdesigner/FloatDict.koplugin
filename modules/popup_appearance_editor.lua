@@ -618,6 +618,7 @@ function PopupAppearanceEditor:build()
 	local border_pct = math.floor(border_dark * 100 + 0.5)
 	local border_color = self.get_border_color and self.get_border_color() or black
 	local corner_mode = self.get_corners and self.get_corners() or C.POPUP_CORNERS_DEFAULT
+	self._card_radius = Styles.resolveCardRadius(style_id, corner_mode)
 	local top_bar_h = self.get_kindle_top_height and self.get_kindle_top_height() or C.KINDLE_TOP_BAR_HEIGHT_DEFAULT
 	local bot_bar_h = self.get_kindle_bottom_height and self.get_kindle_bottom_height() or C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT
 
@@ -1040,8 +1041,13 @@ function PopupAppearanceEditor:build()
 end
 
 function PopupAppearanceEditor:rebuild()
+	local prev_radius = self._card_radius
 	self:build()
-	UIManager:setDirty(self, function()
+	-- When outer corners grow from square (0) to rounded (>0), repaint the
+	-- underlying layer inside self.card.dimen so no square corner remnants
+	-- stay behind the rounded arc on e-ink.
+	local radius_grew = (self._card_radius or 0) > (prev_radius or 0)
+	UIManager:setDirty(radius_grew and "all" or self, function()
 		return "ui", self.card.dimen, true
 	end)
 end
@@ -1049,11 +1055,12 @@ end
 function PopupAppearanceEditor:paintTo(bb, x, y)
 	local ox = (x or 0) + self.ox
 	local oy = (y or 0) + self.oy
-	paintRounded(bb, ox, oy, self.W, self.H, Blitbuffer.COLOR_WHITE, C.CARD_RADIUS)
+	local card_r = self._card_radius ~= nil and self._card_radius or C.CARD_RADIUS
+	paintRounded(bb, ox, oy, self.W, self.H, Blitbuffer.COLOR_WHITE, card_r)
 	for _idx, draw_fn in ipairs(self._draw_items) do
 		draw_fn(bb, ox, oy)
 	end
-	paintFrame(bb, ox, oy, self.W, self.H, math.max(1, Size.border and Size.border.thin or 1), Blitbuffer.COLOR_BLACK, C.CARD_RADIUS)
+	paintFrame(bb, ox, oy, self.W, self.H, math.max(1, Size.border and Size.border.thin or 1), Blitbuffer.COLOR_BLACK, card_r)
 end
 
 function PopupAppearanceEditor:hitTest(ges)

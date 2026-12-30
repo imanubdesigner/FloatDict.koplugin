@@ -630,4 +630,97 @@ do
         "disabled AI_Dictionary button skips callback and closes only small menu")
 end
 
+-- 7. KOAssistant semantic per-action icons, multilingual labels, and highlight-dialog discovery/dedup
+do
+    local native = {
+        koassistant_dict = {
+            id = "koassistant_dict",
+            menu_text = "Diccionario (KOA)",
+            text = "Diccionario (KOA)",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+        koassistant_quick_def = {
+            id = "koassistant_quick_def",
+            menu_text = "Definición Rápida",
+            text = "Definición Rápida",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+        koassistant_wiki = {
+            id = "koassistant_wiki",
+            menu_text = "Wiki IA",
+            text = "Wiki IA",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+        koassistant_chat = {
+            id = "koassistant_chat",
+            menu_text = "Chat (KOA)",
+            text = "Chat (KOA)",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+        koassistant_note = {
+            id = "koassistant_note",
+            menu_text = "+Nota",
+            text = "+Nota",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+        koassistant_translate = {
+            id = "koassistant_translate",
+            menu_text = "Traducir (KOA)",
+            text = "Traducir (KOA)",
+            _plugin_dir = "koassistant",
+            callback = function() end,
+        },
+    }
+    local p = makePlugin(native)
+    -- Also register highlight-dialog buttons: one duplicate label (should be skipped)
+    -- and one highlight-dialog-only numeric-prefixed action (should be discovered).
+    p.ui.highlight._highlight_buttons = {
+        ["08_koassistant_dict_dup"] = function()
+            return { text = "Diccionario (KOA)", enabled = true, callback = function() end }
+        end,
+        ["09_koassistant_explain"] = function()
+            return { text = "Explicar (KOA)", enabled = true, callback = function() end }
+        end,
+    }
+
+    local actions = p:getExternalActions()
+    T.check(#actions == 7,
+        "KOAssistant harvests 6 dict buttons + 1 unique highlight-dialog action without duplicating same label (got " .. #actions .. ")")
+
+    local by_id = p._ext_actions_by_id
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_dict") == "Dictionary"
+        and by_id["ext:koassistant_dict"].short_label == "AI Dict"
+        and p:getActionButtonLabel(by_id["ext:koassistant_dict"]) == "AI-D",
+        "KOAssistant Spanish Dictionary maps to Dictionary icon and AI Dict / AI-D")
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_quick_def") == "Details"
+        and by_id["ext:koassistant_quick_def"].short_label == "AI Def"
+        and p:getActionButtonLabel(by_id["ext:koassistant_quick_def"]) == "AI-Def",
+        "KOAssistant Quick Definition maps to Details icon and AI Def / AI-Def")
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_wiki") == "Wikipedia"
+        and by_id["ext:koassistant_wiki"].short_label == "AI Wiki"
+        and p:getActionButtonLabel(by_id["ext:koassistant_wiki"]) == "AI-W",
+        "KOAssistant Wiki IA maps to Wikipedia icon and AI Wiki / AI-W")
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_chat") == "AI"
+        and by_id["ext:koassistant_chat"].short_label == "AI Chat"
+        and p:getActionButtonLabel(by_id["ext:koassistant_chat"]) == "AI-C",
+        "KOAssistant Chat keeps AI icon and AI Chat / AI-C")
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_note") == "Note"
+        and by_id["ext:koassistant_note"].short_label == "AI Note"
+        and p:getActionButtonLabel(by_id["ext:koassistant_note"]) == "AI-N",
+        "KOAssistant +Nota maps to Note icon and AI Note / AI-N")
+    T.check(p:getDefaultBundleIconBasename("ext:koassistant_translate") == "Translator"
+        and by_id["ext:koassistant_translate"].short_label == "AI Trans"
+        and p:getActionButtonLabel(by_id["ext:koassistant_translate"]) == "AI-T",
+        "KOAssistant Traducir maps to Translator icon and AI Trans / AI-T")
+    T.check(by_id["ext:09_koassistant_explain"] ~= nil
+        and by_id["ext:09_koassistant_explain"].short_label == "AI Explain"
+        and by_id["ext:08_koassistant_dict_dup"] == nil,
+        "numeric-prefixed koassistant highlight-dialog button is discovered while duplicate label is skipped")
+end
+
 T.finish("test_external_plugins")
