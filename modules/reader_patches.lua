@@ -47,6 +47,14 @@ local function getLongHoldThresholdSeconds()
 	return 3
 end
 
+local function isCallable(fn)
+	if type(fn) == "function" then
+		return true
+	end
+	local mt = type(fn) == "table" and getmetatable(fn)
+	return type(mt) == "table" and type(mt.__call) == "function"
+end
+
 local function hasDefinition(results)
 	for _, result in ipairs(results or {}) do
 		if not result.no_result then
@@ -413,18 +421,23 @@ end
 -- multi-word phrase selections when Smart Highlight is off and KOReader routes
 -- a hold-release selection through ReaderDictionary. Single-word lookups and
 -- explicit manual saves (is_manual == true) stay untouched.
+--
+-- KOReader's PluginLoader wraps every plugin's on* event handlers in a
+-- callable HandlerSandbox table (metatable __call), so type(vb.onWordLookedUp)
+-- is "table" on real devices rather than "function". Always check callability.
 function FloatingDictionary:patchVocabBuilder()
 	local vb = self.ui and (self.ui.vocabbuilder or self.ui.vocabulary_builder)
 	if not vb or vb._floatingdictionary_vocab_patched then
 		return
 	end
 	local original_onWordLookedUp = vb.onWordLookedUp
-	if type(original_onWordLookedUp) ~= "function" then
+	if not isCallable(original_onWordLookedUp) then
 		return
 	end
 
 	self.patched_vocabbuilder = vb
 	self.original_vocab_onWordLookedUp = original_onWordLookedUp
+	self.original_vocab_onWordLookedUp_was_own = rawget(vb, "onWordLookedUp") ~= nil
 
 	local plugin = self
 	vb.onWordLookedUp = function(vb_self, word, book_title, is_manual, ...)
