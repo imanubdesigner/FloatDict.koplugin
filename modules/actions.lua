@@ -381,10 +381,22 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	end
 
 	if action_id == C.ACTION_VOCABULARY then
-		-- Save only shows a brief toast; keep the dictionary card open so
-		-- the user can continue reading the definition.
+		-- Save only shows a brief toast; keep the dictionary card open when one
+		-- is showing so closing it later clears the highlight cleanly. When the
+		-- small menu was opened standalone (no dictionary card open), clear the
+		-- highlight right after saving while keeping the selection live during save.
 		self:closeActionMenu()
-		return self:addSelectionToWordReview(review_word or word, review_definition)
+		local has_card = (self.current_popup ~= nil)
+			or (self.popup_stack ~= nil and #self.popup_stack > 0)
+		local result = self:addSelectionToWordReview(review_word or word, review_definition)
+		if not has_card then
+			self.selection_snapshot = nil
+			self:scheduleClearOriginalHighlight(dict_self)
+			if dict_close_callback then
+				pcall(dict_close_callback)
+			end
+		end
+		return result
 	elseif action_id == C.ACTION_EDIT_WORD then
 		self:closeActionMenu(true)
 		return self:showEditWordDialog(dict_self, word)
@@ -400,6 +412,10 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	-- session: close both the small menu and any open dictionary cards
 	-- immediately (skip_anim = true) without invoking dict_close_callbacks,
 	-- keeping selection_snapshot/sboxes intact for Highlight/Add Note.
+	local restore_context
+	if action_id == C.ACTION_LOOKUP_HISTORY and type(self.captureCascadeContext) == "function" then
+		restore_context = self:captureCascadeContext()
+	end
 	self:closeAllCards(false, true)
 
 	if action_id == C.ACTION_HIGHLIGHT then
@@ -409,10 +425,27 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	elseif action_id == C.SMALL_MENU_ACTION_ADD_NOTE then
 		return self:addNoteForSelection(dict_self, dict_close_callback)
 	elseif action_id == C.ACTION_LOOKUP_HISTORY then
-		return self:showLookupHistory(dict_self)
+		if not restore_context then
+			self.selection_snapshot = nil
+			self:scheduleClearOriginalHighlight(dict_self)
+			if dict_close_callback then
+				pcall(dict_close_callback)
+			end
+		end
+		return self:showLookupHistory(dict_self, restore_context)
 	elseif action_id == C.ACTION_OPEN_VOCAB then
+		self.selection_snapshot = nil
+		self:scheduleClearOriginalHighlight(dict_self)
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
 		return self:openVocabBuilder()
 	elseif action_id == C.ACTION_SETTINGS then
+		self.selection_snapshot = nil
+		self:scheduleClearOriginalHighlight(dict_self)
+		if dict_close_callback then
+			pcall(dict_close_callback)
+		end
 		return self:onFloatDictOpenMenu()
 	elseif action_id == C.ACTION_SEARCH_BOOK then
 		self.selection_snapshot = nil

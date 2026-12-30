@@ -1132,6 +1132,26 @@ do
     captured_popups[1].next_callback()
     T.check(#clear_calls == 0 and hl_clears == 0 and close_plugin.selection_snapshot ~= nil,
         "Wikipedia Prev/Next preserves selection and does not clear highlight")
+
+    -- 5. Session-ending actions (Vocab, Settings, Search, standalone History) clear highlight (#0036)
+    close_plugin.openVocabBuilder = function() return true end
+    close_plugin.onFloatDictOpenMenu = function() return true end
+    close_plugin.showSearchDialog = function() return true end
+    close_plugin.showLookupHistory = function() return true end
+    for _, action_id in ipairs({ C.ACTION_OPEN_VOCAB, C.ACTION_SETTINGS, C.ACTION_SEARCH_BOOK, C.ACTION_LOOKUP_HISTORY }) do
+        resetState()
+        close_plugin.getContextVisibleActions = function() return { { id = action_id } } end
+        close_plugin:showFloatingWikipedia(nil, "bollitore", multi, nil, nil)
+        local btn
+        for _, a in ipairs(captured_popups[1].actions or {}) do
+            if a.id == action_id then btn = a end
+        end
+        T.check(btn ~= nil, "Wikipedia exposes " .. action_id .. " for highlight cleanup test")
+        btn.callback()
+        T.check(#clear_calls == 1 and hl_clears == 1 and close_plugin.selection_snapshot == nil,
+            "Wikipedia " .. action_id .. " clears highlight via CardRenderer.clearSession")
+    end
+    close_plugin.getContextVisibleActions = nil
 end
 
 -- Opening Floating Wikipedia closes any lingering ReaderHighlight selection dialog

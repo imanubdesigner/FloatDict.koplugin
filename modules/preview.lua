@@ -1312,9 +1312,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				local icon_spec = kindle_tab_icons and self:getActionIconSpec(action.id) or nil
 				if not action.kind then
 					local tab_action_id = action.id
+					local tab_disabled = (tab_action_id == C.ACTION_VOCABULARY and result._is_xray) or nil
 					local tab_callback = function()
+						local definition_text = (tab_action_id == C.ACTION_VOCABULARY and not result._bilingual_empty_primary)
+							and U.htmlToPlainText(result.definition, 500) or nil
 						return self:runAction(
-							tab_action_id, dict_self, search_text, dict_close_callback)
+							tab_action_id, dict_self, search_text, dict_close_callback, definition_text)
 					end
 					if tab_action_id == C.ACTION_CLOSE_POPUP and pin_close_right then
 						local close_spec, is_custom = getPinnedCloseIconInfo(self)
@@ -1332,6 +1335,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 							label = tab_label,
 							icon_file = icon_spec and icon_spec.icon_file or nil,
 							icon = icon_spec and icon_spec.icon or nil,
+							disabled = tab_disabled,
 							callback = tab_callback,
 						})
 					end
@@ -1545,10 +1549,13 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 					-- this card until NetworkMgr:runWhenOnline confirms the
 					-- lookup can actually happen (see runAction).
 					needs_network = (action.id == C.ACTION_WIKIPEDIA or action.id == C.ACTION_TRANSLATE) or nil,
-					-- Edit word opens an InputDialog on top of the card; keep
-					-- the card open so cancelling leaves the session intact.
-					-- Close popup delegates closing + highlight cleanup to popCard().
-					keep_open = (action.id == C.ACTION_EDIT_WORD or action.id == C.ACTION_SEARCH_DICT or action.id == C.ACTION_CLOSE_POPUP) or nil,
+					-- Edit word / Search dictionary open an InputDialog on top of the
+					-- card; Save keeps the card open so closing it later clears the
+					-- highlight cleanly; Close popup delegates cleanup to popCard().
+					keep_open = (action.id == C.ACTION_EDIT_WORD
+						or action.id == C.ACTION_SEARCH_DICT
+						or action.id == C.ACTION_VOCABULARY
+						or action.id == C.ACTION_CLOSE_POPUP) or nil,
 					callback = function()
 						-- Only "Save for review" actually uses this; computed
 						-- lazily here (not for every action) since it's the

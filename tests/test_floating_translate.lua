@@ -1072,6 +1072,34 @@ do
     T.check(#clear_events == 1 and bridge_closed == 1,
         "Closing native Details Translator clears highlight and runs bridge_close_callback")
 
+    -- 7. Open Vocab, Settings, Search, and standalone History clear highlight session (#0036)
+    for _, action_id in ipairs({ C.ACTION_OPEN_VOCAB, C.ACTION_SETTINGS, C.ACTION_SEARCH_BOOK, C.ACTION_LOOKUP_HISTORY }) do
+        clear_events = {}
+        captured_popups = {}
+        reg_plugin.openVocabBuilder = function() return true end
+        reg_plugin.onFloatDictOpenMenu = function() return true end
+        reg_plugin.showSearchDialog = function() return true end
+        reg_plugin.showLookupHistory = function() return true end
+        reg_plugin.getContextVisibleActions = function() return { { id = action_id } } end
+        reg_plugin:showFloatingTranslationCard({
+            source_text = "hello",
+            translated_text = "ciao",
+            engine_label = "Google Translate",
+            source_lang = "en",
+            target_lang = "it",
+            ui_highlight = active_hl,
+        })
+        local btn
+        for _, a in ipairs(captured_popups[1].actions or {}) do
+            if a.id == action_id then btn = a end
+        end
+        T.check(btn ~= nil, "Floating Translate exposes " .. action_id .. " for highlight cleanup test")
+        btn.callback()
+        T.check(#clear_events == 1 and clear_events[1].hl == active_hl,
+            "Floating Translate " .. action_id .. " clears highlight via CardRenderer.clearSession")
+    end
+    reg_plugin.getContextVisibleActions = nil
+
     Translator._floatingdictionary_orig_showTranslation = orig_show
     ui_mod.scheduleIn = orig_sched
     ui_mod._window_stack = orig_stack

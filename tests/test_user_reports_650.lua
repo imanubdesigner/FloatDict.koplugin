@@ -984,4 +984,204 @@ do
         "lookupSelectedWord uses 6-arg signature for vararg-wrapped onLookupWord (highlight stays arg 4, not boxes)")
 end
 
+-- ============================================================================
+-- 7. End-to-end Save / Small Menu highlight cleanup (#0036)
+-- ============================================================================
+do
+    local CardRenderer = requireLocal("modules/card_renderer")
+    local orig_createPopup = CardRenderer.createPopup
+
+    -- 7a. Classic / Kobo / Kobo Compact: tapping Save through onActionButton keeps
+    -- the dictionary card open, leaves popup_stack intact, and dismissing the card
+    -- afterwards clears the highlight cleanly.
+    for _, style_id in ipairs({ C.POPUP_STYLE_CLASSIC, C.POPUP_STYLE_KOBO, C.POPUP_STYLE_KOBO_COMPACT }) do
+        local p = makePlugin()
+        p.showPreview = nil -- use real Preview:showPreview
+        local created_popup
+        local cleared_hl = 0
+        local saved_word, saved_def = nil, nil
+        local close_cb_calls = 0
+
+        p.getPopupStyle = function() return style_id end
+        p.isMinimalModeEnabled = function() return false end
+        p.getVisibleActions = function()
+            return {
+                { id = C.ACTION_VOCABULARY, label = "Save for review", short_label = "Save" },
+                { id = C.ACTION_CLOSE_POPUP, label = "Close", short_label = "Close" },
+            }
+        end
+        p.getActionIconSpec = function(_, id) return { text = id } end
+        p.getActionCustomLabel = function() return nil end
+        p.getFontFamilyOverride = function() return nil end
+        p.getPopupFontSize = function() return 20 end
+        p.addSelectionToWordReview = function(_, w, def)
+            saved_word, saved_def = w, def
+            return true
+        end
+        p.scheduleClearOriginalHighlight = function() cleared_hl = cleared_hl + 1 end
+
+        CardRenderer.createPopup = function(_, _payload, opts)
+            created_popup = Popup:extend({}):new({
+                actions = opts.actions,
+                close_preview_callback = opts.close_preview_callback,
+            })
+            return created_popup
+        end
+
+        closed_widgets = {}
+        local dict_stub = { highlight = { clear = function() return true end } }
+        p:showPreview(dict_stub, "ephemeral", { { word = "ephemeral", dict = "Dict", definition = "<p>short-lived</p>" } }, nil, nil, function()
+            close_cb_calls = close_cb_calls + 1
+        end)
+
+        local save_idx
+        for idx, act in ipairs(created_popup.actions or {}) do
+            if act.id == C.ACTION_VOCABULARY then save_idx = idx end
+        end
+        T.check(save_idx ~= nil and created_popup.actions[save_idx].keep_open == true,
+            style_id .. ": ACTION_VOCABULARY sets keep_open=true in dictionary card action_specs")
+
+        local closes_before_save = #closed_widgets
+        created_popup:onActionButton(save_idx)
+        T.check(saved_word == "ephemeral"
+            and saved_def == "short-lived"
+            and created_popup._closed_by_action ~= true
+            and #closed_widgets == closes_before_save
+            and #p.popup_stack == 1
+            and cleared_hl == 0,
+            style_id .. ": onActionButton(Save) keeps card open and popup_stack intact")
+
+        -- Closing the card afterwards clears the highlight and runs dict_close_callback
+        created_popup:onClose()
+        T.check(cleared_hl == 1 and close_cb_calls == 1 and #p.popup_stack == 0 and #p.cascade_history == 0,
+            style_id .. ": dismissing card after Save clears highlight and empties stack")
+    end
+
+    -- 7b. Kindle tabs: ACTION_VOCABULARY is disabled on X-Ray entries and passes definition_text on real entries
+    do
+        local p = makePlugin()
+        p.showPreview = nil
+        local captured_opts
+        local saved_word, saved_def = nil, nil
+
+        p.getPopupStyle = function() return C.POPUP_STYLE_KINDLE end
+        p.isKindleTabIconsEnabled = function() return false end
+        p.isMinimalModeEnabled = function() return false end
+        p.getVisibleActions = function()
+            return {
+                { id = C.ACTION_VOCABULARY, label = "Save for review", short_label = "Save" },
+            }
+        end
+        p.getActionIconSpec = function(_, id) return { text = id } end
+        p.getActionCustomLabel = function() return nil end
+        p.getFontFamilyOverride = function() return nil end
+        p.getPopupFontSize = function() return 20 end
+        p.addSelectionToWordReview = function(_, w, def)
+            saved_word, saved_def = w, def
+            return true
+        end
+
+        CardRenderer.createPopup = function(_, _payload, opts)
+            captured_opts = opts
+            return { actions = opts.actions, kindle_tabs = opts.kindle_tabs }
+        end
+
+        p:showPreview({}, "Bilbo", { { word = "Bilbo", dict = "X-Ray", definition = "Hobbit", _is_xray = true } }, nil, nil, nil)
+        local xray_save_tab
+        for _, tab in ipairs(captured_opts.kindle_tabs or {}) do
+            if tab.id == C.ACTION_VOCABULARY then xray_save_tab = tab end
+        end
+        T.check(xray_save_tab ~= nil and xray_save_tab.disabled == true,
+            "Kindle Save tab is disabled on X-Ray entries (matches Classic/Kobo)")
+
+        p:showPreview({}, "ephemeral", { { word = "ephemeral", dict = "Dict", definition = "<p>short-lived</p>" } }, nil, nil, nil)
+        local dict_save_tab
+        for _, tab in ipairs(captured_opts.kindle_tabs or {}) do
+            if tab.id == C.ACTION_VOCABULARY then dict_save_tab = tab end
+        end
+        T.check(dict_save_tab ~= nil and not dict_save_tab.disabled,
+            "Kindle Save tab is enabled on real dictionary entries")
+        dict_save_tab.callback()
+        T.check(saved_word == "ephemeral" and saved_def == "short-lived",
+            "Kindle Save tab invokes runAction with definition_text")
+    end
+
+    CardRenderer.createPopup = orig_createPopup
+
+    -- 7c. Small Menu highlight lifecycle: Save with/without card, Open Vocab, Settings, Lookup History
+    do
+        local p = makePlugin()
+        local cleared_hl = 0
+        local close_cb_calls = 0
+        local opened_vocab = 0
+        local opened_settings = 0
+        local history_calls = {}
+        local save_saw_snapshot = nil
+
+        p.closeAllCards = function(self_p)
+            self_p.current_popup = nil
+            self_p.popup_stack = {}
+            self_p.cascade_history = {}
+        end
+        p.closeActionMenu = noop
+        p.addSelectionToWordReview = function(self_p)
+            save_saw_snapshot = self_p.selection_snapshot ~= nil
+            return true
+        end
+        p.scheduleClearOriginalHighlight = function() cleared_hl = cleared_hl + 1 end
+        p.openVocabBuilder = function() opened_vocab = opened_vocab + 1; return true end
+        p.onFloatDictOpenMenu = function() opened_settings = opened_settings + 1; return true end
+        p.showLookupHistory = function(_, _, restore_ctx)
+            table.insert(history_calls, restore_ctx or false)
+            return true
+        end
+
+        local dict_stub = { highlight = { clear = function() return true end } }
+        local close_cb = function() close_cb_calls = close_cb_calls + 1 end
+
+        -- Save with open dictionary card: keeps highlight alive until card closes
+        p.current_popup = { id = "card" }
+        p.popup_stack = { p.current_popup }
+        p.selection_snapshot = { selected_text = { text = "word" } }
+        p:runSmallMenuAction(C.ACTION_VOCABULARY, dict_stub, "word", "word", close_cb, "def")
+        T.check(save_saw_snapshot == true and cleared_hl == 0 and close_cb_calls == 0 and p.selection_snapshot ~= nil,
+            "runSmallMenuAction(ACTION_VOCABULARY) keeps highlight while dictionary card is open")
+
+        -- Save standalone (no dictionary card): saves while selection is live, then clears highlight
+        p.current_popup = nil
+        p.popup_stack = {}
+        p.selection_snapshot = { selected_text = { text = "two words" } }
+        save_saw_snapshot = nil
+        p:runSmallMenuAction(C.ACTION_VOCABULARY, dict_stub, "two words", "two words", close_cb, nil)
+        T.check(save_saw_snapshot == true and cleared_hl == 1 and close_cb_calls == 1 and p.selection_snapshot == nil,
+            "runSmallMenuAction(ACTION_VOCABULARY) standalone clears highlight after saving")
+
+        -- Open Vocab Builder from Small Menu clears highlight and invokes dict_close_callback
+        p.selection_snapshot = { selected_text = { text = "word" } }
+        p:runSmallMenuAction(C.ACTION_OPEN_VOCAB, dict_stub, "word", "word", close_cb, nil)
+        T.check(opened_vocab == 1 and cleared_hl == 2 and close_cb_calls == 2 and p.selection_snapshot == nil,
+            "runSmallMenuAction(ACTION_OPEN_VOCAB) clears highlight and invokes dict_close_callback")
+
+        -- Settings from Small Menu clears highlight and invokes dict_close_callback
+        p.selection_snapshot = { selected_text = { text = "word" } }
+        p:runSmallMenuAction(C.ACTION_SETTINGS, dict_stub, "word", "word", close_cb, nil)
+        T.check(opened_settings == 1 and cleared_hl == 3 and close_cb_calls == 3 and p.selection_snapshot == nil,
+            "runSmallMenuAction(ACTION_SETTINGS) clears highlight and invokes dict_close_callback")
+
+        -- Lookup History from Small Menu with cascade restores context (does not clear prematurely)
+        p.cascade_history = { { word = "word", results = { { word = "word", definition = "d" } } } }
+        p.selection_snapshot = { selected_text = { text = "word" } }
+        p:runSmallMenuAction(C.ACTION_LOOKUP_HISTORY, dict_stub, "word", "word", close_cb, nil)
+        T.check(#history_calls == 1 and type(history_calls[1]) == "table" and cleared_hl == 3,
+            "runSmallMenuAction(ACTION_LOOKUP_HISTORY) with open card passes restore_context")
+
+        -- Lookup History from standalone Small Menu (no card) clears highlight
+        p.cascade_history = {}
+        p.selection_snapshot = { selected_text = { text = "word" } }
+        p:runSmallMenuAction(C.ACTION_LOOKUP_HISTORY, dict_stub, "word", "word", close_cb, nil)
+        T.check(#history_calls == 2 and history_calls[2] == false and cleared_hl == 4 and close_cb_calls == 4,
+            "runSmallMenuAction(ACTION_LOOKUP_HISTORY) standalone clears highlight")
+    end
+end
+
 T.finish("test_user_reports_650")
