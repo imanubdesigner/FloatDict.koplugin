@@ -171,6 +171,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
 	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
 	open_results_menu_callback = nil, -- function() called when user taps dictionary counter/name/tab to pick a result directly
+	toggle_bilingual_callback = nil, -- function(show_bilingual) called when user taps floatdict://bilingual or floatdict://primary
 	custom_title = nil, -- string; when set, replaces the breadcrumb strip with a
 	                    -- plain left-aligned title (used by the word-review
 	                    -- popup instead of the cascade breadcrumb/navigation).
@@ -2340,6 +2341,7 @@ end
 
 function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body)
 	local open_results = self.open_results_menu_callback
+	local toggle_bilingual = self.toggle_bilingual_callback
 	return ScrollHtmlWidget:new({
 		html_body = html_body or self.html_body,
 		is_xhtml = false,
@@ -2352,10 +2354,12 @@ function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body
 		text_scroll_span = Screen:scaleBySize(8),
 		dialog = self.dialog,
 		highlight_text_selection = true,
-		html_link_tapped_callback = open_results and function(link)
+		html_link_tapped_callback = (open_results or toggle_bilingual) and function(link)
 			local uri = type(link) == "table" and link.uri or link
-			if uri == "floatdict://dicts" then
+			if uri == "floatdict://dicts" and open_results then
 				open_results()
+			elseif (uri == "floatdict://bilingual" or uri == "floatdict://primary") and toggle_bilingual then
+				toggle_bilingual(uri == "floatdict://bilingual")
 			end
 		end or nil,
 	})

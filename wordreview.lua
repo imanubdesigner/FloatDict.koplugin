@@ -405,22 +405,75 @@ local function buildHighlightedParagraph(text, target_word, width, face, italic_
 	return VerticalGroup:new(line_groups)
 end
 
+-- Block-level HTML tags map to a newline (table cells to a space) before
+-- remaining inline tags are stripped, so StarDict/FreeDict/WikDict/Wiktionary
+-- entries never run adjacent blocks together into one unreadable word.
+local HTML_TAG_SEPARATORS = {
+	br = "\n",
+	hr = "\n",
+	p = "\n",
+	div = "\n",
+	li = "\n",
+	ul = "\n",
+	ol = "\n",
+	dl = "\n",
+	dt = "\n",
+	dd = "\n",
+	tr = "\n",
+	table = "\n",
+	blockquote = "\n",
+	pre = "\n",
+	section = "\n",
+	article = "\n",
+	header = "\n",
+	footer = "\n",
+	h1 = "\n",
+	h2 = "\n",
+	h3 = "\n",
+	h4 = "\n",
+	h5 = "\n",
+	h6 = "\n",
+	td = " ",
+	th = " ",
+}
+
 -- Best-effort plain-text flattening of the sdcv-style dictionary results
 -- returned by ReaderDictionary:startSdcv (see showFlashcardsScreen's
--- seeDefinition below) -- strips the light HTML markup those definitions
--- normally carry so it can be dropped straight into a plain TextBoxWidget,
--- the same widget already used for the context paragraph.
+-- seeDefinition below) -- converts block/break tags to newlines (and table
+-- cells to spaces) before stripping remaining HTML markup, then collapses
+-- redundant whitespace/newlines so definitions read cleanly in a compact
+-- e-ink TextBoxWidget.
 local function stripHtml(text)
-	if not text then return "" end
-	text = text:gsub("<[^>]*>", "")
+	if type(text) ~= "string" or text == "" then return "" end
+	text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+	text = text:gsub("<[sS][tT][yY][lL][eE][%s>].-</[sS][tT][yY][lL][eE]%s*>", "")
+	text = text:gsub("<[sS][cC][rR][iI][pP][tT][%s>].-</[sS][cC][rR][iI][pP][tT]%s*>", "")
+	text = text:gsub("<([^>]*)>", function(inner)
+		local tag = inner:match("^/?([%a][%w%-]*)") or inner:match("^%s*/%s*([%a][%w%-]*)")
+		if tag then
+			return HTML_TAG_SEPARATORS[tag:lower()] or ""
+		end
+		if inner:match("^%s*[!?]") then
+			return ""
+		end
+		return "<" .. inner .. ">"
+	end)
 	text = text:gsub("&nbsp;", " ")
-	text = text:gsub("&amp;", "&")
+	text = text:gsub("&#160;", " ")
+	text = text:gsub("\194\160", " ")
 	text = text:gsub("&lt;", "<")
 	text = text:gsub("&gt;", ">")
 	text = text:gsub("&quot;", "\"")
 	text = text:gsub("&#39;", "'")
+	text = text:gsub("&apos;", "'")
+	text = text:gsub("&amp;", "&")
+	text = text:gsub("[ \t]+", " ")
+	text = text:gsub(" *\n *", "\n")
+	text = text:gsub("\n+", "\n")
 	return text:gsub("^%s+", ""):gsub("%s+$", "")
 end
+
+WordReview.stripHtml = stripHtml
 
 -- Full-bleed, single-purpose screen container shared by both the word list
 -- and the flashcards view: white background, no title bar of its own (each
@@ -1324,22 +1377,40 @@ function WordReview:pickFallbackWord(plugin)
 		return nil
 	end
 
+	local is_bilingual_fn = type(plugin.isDictionaryBilingual) == "function"
+	local function splitPrimaryFirst(dict_list)
+		if type(dict_list) ~= "table" or #dict_list == 0 or not is_bilingual_fn then
+			return dict_list or {}, {}
+		end
+		local primary, bilingual = {}, {}
+		for _, name in ipairs(dict_list) do
+			if plugin:isDictionaryBilingual(name) then
+				table.insert(bilingual, name)
+			else
+				table.insert(primary, name)
+			end
+		end
+		return primary, bilingual
+	end
+
 	-- When the open book has pinned dictionaries, prefer sampling random
-	-- headwords from those pinned dictionaries so they match the book's
-	-- language, falling back to all active dictionaries only if none of the
-	-- pinned dictionaries has a readable uncompressed .idx (and Word Review
-	-- is not restricted to pinned-only mode).
+	-- headwords from those pinned dictionaries (monolingual/primary first,
+	-- bilingual fallback) so they match the book's language, falling back to
+	-- all active dictionaries only if none of the pinned dictionaries has a
+	-- readable uncompressed .idx (and Word Review is not restricted to
+	-- pinned-only mode).
 	local pinned = type(plugin.getPinnedDictionaries) == "function"
 		and plugin:getPinnedDictionaries()
 		or {}
-	if #pinned > 0 then
-		local picked = sampleFromDicts(pinned)
+	local pinned_primary, pinned_bilingual = splitPrimaryFirst(pinned)
+	if #pinned_primary > 0 then
+		local picked = sampleFromDicts(pinned_primary)
 		if picked then
 			return picked
 		end
-		if self:isPinnedOnlyActive(plugin) then
-			return nil
-		end
+	end
+	if #pinned > 0 and self:isPinnedOnlyActive(plugin) then
+		return sampleFromDicts(pinned_bilingual)
 	end
 
 	local active = type(plugin.getWordReviewDictionaryNames) == "function"
@@ -1347,7 +1418,20 @@ function WordReview:pickFallbackWord(plugin)
 		or (plugin.getActiveDictionaryNames
 			and plugin:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = true })
 			or plugin:getDictionaryOrderSetting())
-	return sampleFromDicts(active)
+	local active_primary, active_bilingual = splitPrimaryFirst(active)
+	if #active_primary > 0 then
+		local picked = sampleFromDicts(active_primary)
+		if picked then
+			return picked
+		end
+	end
+	if #pinned_bilingual > 0 then
+		local picked = sampleFromDicts(pinned_bilingual)
+		if picked then
+			return picked
+		end
+	end
+	return sampleFromDicts(active_bilingual)
 end
 
 -- Top-level entry point: returns { word = "...", from_fallback = bool,
@@ -2504,6 +2588,14 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local definition_mode = false
 	local definition_entries = nil
 	local dict_index = 1
+	-- Grouped into one table to stay comfortably under LuaJIT's 60-upvalue limit.
+	local bi = {
+		primary = nil,
+		bilingual = nil,
+		view = false,
+		can_toggle = false,
+		empty_primary = false,
+	}
 
 	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
 	local content_w = screen_w - 2 * SIDE_MARGIN
@@ -2553,6 +2645,11 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local function resetCardView()
 		definition_mode = false
 		definition_entries = nil
+		bi.primary = nil
+		bi.bilingual = nil
+		bi.view = false
+		bi.can_toggle = false
+		bi.empty_primary = false
 		dict_index = 1
 	end
 
@@ -2615,6 +2712,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 				ordered_list = results
 			end
 			local is_pinned_fn = type(plugin.isDictionaryPinned) == "function"
+			local is_bilingual_fn = type(plugin.isDictionaryBilingual) == "function"
 			for _, r in ipairs(ordered_list) do
 				if r and not r.no_result and not r._is_xray and r.definition and r.definition ~= "" then
 					local text = stripHtml(r.definition)
@@ -2624,12 +2722,98 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 							dict = dname,
 							text = text,
 							pinned = (is_pinned_fn and dname ~= "" and plugin:isDictionaryPinned(dname)) and true or false,
+							bilingual = (is_bilingual_fn and dname ~= "" and plugin:isDictionaryBilingual(dname)) and true or false,
 						})
 					end
 				end
 			end
 		end
 		return entries
+	end
+
+	local function hasPrimaryInReviewPool(pinned_only)
+		local is_bilingual_fn = type(plugin.isDictionaryBilingual) == "function"
+		if not is_bilingual_fn then
+			return true
+		end
+		local rd = plugin.ui and plugin.ui.dictionary
+		local pool
+		if type(plugin.getWordReviewDictionaryNames) == "function" then
+			pool = plugin:getWordReviewDictionaryNames(rd, pinned_only and true or false)
+		elseif type(plugin.getActiveDictionaryNames) == "function" then
+			pool = plugin:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = not pinned_only })
+		end
+		if type(pool) ~= "table" or #pool == 0 then
+			return true
+		end
+		for _, name in ipairs(pool) do
+			if not plugin:isDictionaryBilingual(name) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function applyDefinitionPartition(all_entries, pinned_only, preserve_dict)
+		local primary, bilingual = {}, {}
+		for _, entry in ipairs(all_entries or {}) do
+			if entry.bilingual then
+				table.insert(bilingual, entry)
+			else
+				table.insert(primary, entry)
+			end
+		end
+		bi.primary = primary
+		bi.bilingual = bilingual
+		bi.empty_primary = false
+		if #bilingual == 0 then
+			bi.view = false
+			bi.can_toggle = false
+			definition_entries = primary
+		elseif #primary > 0 then
+			bi.can_toggle = true
+			definition_entries = bi.view and bilingual or primary
+		else
+			local had_primary = hasPrimaryInReviewPool(pinned_only)
+			local auto_fallback = type(plugin.isBilingualFallbackEnabled) ~= "function"
+				or plugin:isBilingualFallbackEnabled()
+			if bi.view or auto_fallback or not had_primary then
+				bi.view = true
+				bi.can_toggle = false
+				definition_entries = bilingual
+			else
+				bi.view = false
+				bi.can_toggle = true
+				bi.empty_primary = true
+				definition_entries = {}
+			end
+		end
+		dict_index = 1
+		if preserve_dict and definition_entries and #definition_entries > 0 then
+			for i, entry in ipairs(definition_entries) do
+				if entry.dict == preserve_dict then
+					dict_index = i
+					break
+				end
+			end
+		end
+	end
+
+	bi.toggle = function()
+		if not bi.can_toggle then
+			return
+		end
+		bi.view = not bi.view
+		bi.empty_primary = false
+		if bi.view then
+			definition_entries = bi.bilingual or {}
+			bi.can_toggle = #(bi.primary or {}) > 0
+		else
+			definition_entries = bi.primary or {}
+			bi.can_toggle = #(bi.bilingual or {}) > 0
+		end
+		dict_index = 1
+		rebuild()
 	end
 
 	-- Flips between the context card and the definition card, any number of
@@ -2649,8 +2833,8 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		local pinned_only = self:isPinnedOnlyActive(plugin)
 		local entries = loadDefinitions(row.word, pinned_only)
 		if #entries > 0 or pinned_only then
-			definition_entries = entries
-			dict_index = 1
+			bi.view = false
+			applyDefinitionPartition(entries, pinned_only, nil)
 			definition_mode = true
 			rebuild()
 		elseif plugin.notify then
@@ -2666,17 +2850,10 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			and definition_entries[dict_index].dict
 			or nil
 		self:setPinnedOnlyEnabled(not self:isPinnedOnlyEnabled())
-		local entries = loadDefinitions(rows[index].word, self:isPinnedOnlyActive(plugin))
-		definition_entries = entries
-		dict_index = 1
-		if active_dict and #entries > 0 then
-			for i, entry in ipairs(entries) do
-				if entry.dict == active_dict then
-					dict_index = i
-					break
-				end
-			end
-		end
+		local pinned_only = self:isPinnedOnlyActive(plugin)
+		local entries = loadDefinitions(rows[index].word, pinned_only)
+		bi.view = false
+		applyDefinitionPartition(entries, pinned_only, active_dict)
 		rebuild()
 	end
 
@@ -2747,28 +2924,31 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		end
 		local card_header = edgeRow(see_def_btn, header_right, card_inner_w, Screen:scaleBySize(28))
 
-		-- Definition metadata + quick scope toggle ("All" <-> "★ Pinned")
-		-- shown only in definition_mode. The scope chip appears only when the
-		-- open book has >= 1 pinned dictionary; its outer hit area stays >=44dp
-		-- tall for reliable e-ink tapping while keeping the visual chip sleek.
+		-- Definition metadata + quick action chips ("[→ ★ Pinned]/[→ All]" on
+		-- the left, "[→ Bilingual (N)]/[→ Monolingual (N)]" on the right) shown
+		-- only in definition_mode. Both chips display the *future action*
+		-- prefixed with "→" and share one uniform high-contrast e-ink chip style
+		-- (crisp hairline border, white fill, black ink, >=44dp tall hit target),
+		-- while current state stays visible via dict_label (★ / Bilingual:) and
+		-- the header counter (1/N).
 		local def_meta_row
 		if definition_mode then
 			local has_pins = hasBookPins()
 			local pinned_only_active = has_pins and self:isPinnedOnlyEnabled()
-			local scope_btn
+			local right_chips = {}
 			local scope_w = 0
 			local meta_row_h = Screen:scaleBySize(28)
-			if has_pins then
+
+			local function makeMetaChip(label, on_tap)
 				meta_row_h = Screen:scaleBySize(44)
-				local chip_label = pinned_only_active and ("\xE2\x98\x85 " .. _("Pinned")) or _("All")
 				local chip_tw = TextWidget:new({
-					text = chip_label,
+					text = label,
 					face = Font:getFace("cfont", UI_FONT_SIZE - 4),
-					bold = pinned_only_active,
-					fgcolor = pinned_only_active and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
+					bold = false,
+					fgcolor = Blitbuffer.COLOR_BLACK,
 				})
 				local chip_frame = FrameContainer:new({
-					background = pinned_only_active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
+					background = Blitbuffer.COLOR_WHITE,
 					bordersize = HAIRLINE,
 					color = Blitbuffer.COLOR_BLACK,
 					radius = 0,
@@ -2784,14 +2964,54 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 					dimen = Geom:new({ w = hit_w, h = meta_row_h }),
 					chip_frame,
 				})
-				scope_btn = wrapTappable(hit_container, toggleDefinitionScope)
-				scope_w = hit_w + Screen:scaleBySize(8)
+				return wrapTappable(hit_container, on_tap), hit_w
+			end
+
+			local chip_gap = Screen:scaleBySize(6)
+			if has_pins then
+				local chip_label = pinned_only_active
+					and ("→ " .. _("All"))
+					or ("→ ★ " .. _("Pinned"))
+				local pin_btn, pin_w = makeMetaChip(chip_label, toggleDefinitionScope)
+				table.insert(right_chips, pin_btn)
+				scope_w = scope_w + pin_w
+			end
+			if bi.can_toggle then
+				local bi_label
+				if bi.view then
+					local primary_n = #(bi.primary or {})
+					bi_label = primary_n > 0
+						and ("→ " .. T(_("Monolingual (%1)"), primary_n))
+						or ("→ " .. _("Monolingual"))
+				else
+					bi_label = "→ " .. T(_("Bilingual (%1)"), #(bi.bilingual or {}))
+				end
+				local bi_btn, bi_w = makeMetaChip(bi_label, bi.toggle)
+				if #right_chips > 0 then
+					table.insert(right_chips, HorizontalSpan:new({ width = chip_gap }))
+					scope_w = scope_w + chip_gap
+				end
+				table.insert(right_chips, bi_btn)
+				scope_w = scope_w + bi_w
+			end
+			if scope_w > 0 then
+				scope_w = scope_w + Screen:scaleBySize(8)
+			end
+
+			local scope_btn = nil
+			if #right_chips == 1 then
+				scope_btn = right_chips[1]
+			elseif #right_chips > 1 then
+				scope_btn = HorizontalGroup:new(right_chips)
 			end
 
 			local cur_entry = definition_entries and definition_entries[dict_index]
 			local dict_label = ""
 			if cur_entry and cur_entry.dict and cur_entry.dict ~= "" then
-				dict_label = cur_entry.pinned and ("\xE2\x98\x85 " .. cur_entry.dict) or cur_entry.dict
+				local base_dict = cur_entry.bilingual
+					and T(_("Bilingual: %1"), cur_entry.dict)
+					or cur_entry.dict
+				dict_label = cur_entry.pinned and ("\xE2\x98\x85 " .. base_dict) or base_dict
 			end
 			local dict_face = Font:getFace("cfont", UI_FONT_SIZE - 4)
 			local dict_max_w = math.max(Screen:scaleBySize(40), card_inner_w - scope_w)
@@ -2850,9 +3070,11 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 					body_widget = def_widget
 				end
 			else
-				local empty_msg = self:isPinnedOnlyActive(plugin)
-					and _("No definition in pinned dictionaries.")
-					or _("No definition found.")
+				local empty_msg = bi.empty_primary
+					and _("No monolingual definition found.")
+					or (self:isPinnedOnlyActive(plugin)
+						and _("No definition in pinned dictionaries.")
+						or _("No definition found."))
 				body_widget = TextBoxWidget:new({
 					text = empty_msg,
 					face = Font:getFace("cfont", 16),

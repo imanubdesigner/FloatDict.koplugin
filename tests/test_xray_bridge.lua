@@ -284,12 +284,12 @@ do
         "Appearance groups Card height + Fixed card height followed by separator before Popup font size")
 
     local dict_menu = plugin:genDictionaryMenu()
-    T.check(#dict_menu == 3 and dict_menu[2].separator == true,
-        "Dictionary menu has Dictionary order, FastDict (with separator), and X-Ray integration")
+    T.check(#dict_menu == 4 and dict_menu[3].separator == true,
+        "Dictionary menu has Dictionary order, Bilingual dictionaries, FastDict (with separator), and X-Ray integration")
     plugin:setXRayIntegrationEnabled(true)
-    T.check(dict_menu[3].text_func() == "X-Ray integration: on",
+    T.check(dict_menu[4].text_func() == "X-Ray integration: on",
         "Dictionary menu shows X-Ray integration: on when available and enabled")
-    local xr_sub = dict_menu[3].sub_item_table_func()
+    local xr_sub = dict_menu[4].sub_item_table_func()
     T.check(#xr_sub == 2 and xr_sub[1].text == "Show X-Ray entries"
         and xr_sub[1].enabled_func() == true and xr_sub[2].enabled_func() == true,
         "X-Ray submenu enables Show X-Ray entries and X-Ray position when active & enabled")
@@ -299,9 +299,9 @@ do
 
     -- Graceful unavailable state when xray.koplugin missing
     plugin.ui.xray = nil
-    T.check(dict_menu[3].text_func() == "X-Ray integration: unavailable",
+    T.check(dict_menu[4].text_func() == "X-Ray integration: unavailable",
         "Dictionary menu shows X-Ray integration: unavailable when plugin absent")
-    local xr_unavail = dict_menu[3].sub_item_table_func()
+    local xr_unavail = dict_menu[4].sub_item_table_func()
     T.check(xr_unavail[1].enabled_func() == false and xr_unavail[2].enabled_func() == false
         and xr_unavail[1].help_text ~= nil and xr_unavail[1].help_text:find("xray.koplugin", 1, true) ~= nil,
         "X-Ray submenu disables controls gracefully with clear help_text when plugin absent")

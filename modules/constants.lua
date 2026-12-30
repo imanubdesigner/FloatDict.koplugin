@@ -155,6 +155,13 @@ Constants.SETTING_PINNED_DICTS_ONLY = "floatingdictionary_pinned_dicts_only"
 -- when true and the current book has pinned dictionaries, limit Word Review
 -- definitions to pinned dictionaries instead of searching all active dicts.
 Constants.SETTING_WORDREVIEW_PINNED_ONLY = "floatingdictionary_wordreview_pinned_only"
+-- Global set of dictionaries explicitly marked by the user as bilingual /
+-- translation dictionaries (`{ [bookname] = true }`). Marked dictionaries are
+-- hidden behind a 1-tap toggle while reading so monolingual definitions appear
+-- first; when SETTING_BILINGUAL_FALLBACK is true (default), bilingual hits are
+-- shown automatically whenever monolingual dictionaries find nothing.
+Constants.SETTING_BILINGUAL_DICTS = "floatingdictionary_bilingual_dicts"
+Constants.SETTING_BILINGUAL_FALLBACK = "floatingdictionary_bilingual_fallback"
 Constants.SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 Constants.SETTING_PIN_CLOSE_RIGHT = "floatingdictionary_pin_close_right"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into
@@ -301,6 +308,7 @@ Constants.ACTION_SEARCH_BOOK = "search_book"
 Constants.ACTION_WIKIPEDIA = "wikipedia"
 Constants.ACTION_VOCABULARY = "vocabulary"
 Constants.ACTION_TRANSLATE = "translate"
+Constants.ACTION_BILINGUAL = "bilingual"
 Constants.ACTION_EDIT_WORD = "edit_word"
 Constants.ACTION_SEARCH_DICT = "search_dict"
 Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
@@ -324,6 +332,7 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_WIKIPEDIA, label = _("Wikipedia"), short_label = _("Wiki") },
 	{ id = Constants.ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
 	{ id = Constants.ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
+	{ id = Constants.ACTION_BILINGUAL, label = _("Bilingual"), short_label = _("Bilingual"), kind = "bilingual", default_hidden = true },
 	{ id = Constants.ACTION_WIKI_FULL, label = _("Full"), short_label = _("Full"), kind = "context_button", card_context = "wikipedia" },
 	{ id = Constants.ACTION_TRANSLATE_COPY, label = _("Copy"), short_label = _("Copy"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_TRANSLATE_DETAILS, label = _("Details"), short_label = _("Details"), kind = "context_button", card_context = "translate" },
@@ -431,6 +440,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_WIKIPEDIA] = "Wikipedia",
 	[Constants.ACTION_VOCABULARY] = "Bookmark",
 	[Constants.ACTION_TRANSLATE] = "Translate",
+	[Constants.ACTION_BILINGUAL] = "Bilingual",
 	[Constants.ACTION_EDIT_WORD] = "Edit",
 	[Constants.ACTION_SEARCH_DICT] = "Dictionary",
 	[Constants.ACTION_LOOKUP_HISTORY] = "History",

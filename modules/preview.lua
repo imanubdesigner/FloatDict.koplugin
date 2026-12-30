@@ -204,12 +204,91 @@ local function buildPreviewResults(results, translation_first, rank_map, xray_po
 	return preview_results
 end
 
+-- Splits an already-ordered preview_results list into primary (monolingual +
+-- synthetic X-Ray / no_result) and bilingual entries while preserving relative
+-- order inside each bucket. Fast-paths untouched when bilingual_map is empty.
+local function partitionBilingualResults(ordered_entries, bilingual_map)
+	if type(ordered_entries) ~= "table" or type(bilingual_map) ~= "table" or next(bilingual_map) == nil then
+		return ordered_entries or {}, {}
+	end
+	local primary = {}
+	local bilingual = {}
+	for _, entry in ipairs(ordered_entries) do
+		local res = entry and entry.result
+		if res and not res._is_xray and not res.no_result and type(res.dict) == "string" and bilingual_map[res.dict] then
+			table.insert(bilingual, entry)
+		else
+			table.insert(primary, entry)
+		end
+	end
+	return primary, bilingual
+end
+
+local function getBilingualMapSafe(plugin)
+	if plugin and type(plugin.getBilingualDictionariesMap) == "function" then
+		local map = plugin:getBilingualDictionariesMap()
+		if type(map) == "table" and next(map) ~= nil then
+			return map
+		end
+	end
+	return nil
+end
+
+local function isBilingualFallbackSafe(plugin)
+	if plugin and type(plugin.isBilingualFallbackEnabled) == "function" then
+		return plugin:isBilingualFallbackEnabled()
+	end
+	return true
+end
+
+local function hasQueriedPrimaryDictionaries(plugin, dict_self, bilingual_map, opts)
+	if type(bilingual_map) ~= "table" or next(bilingual_map) == nil then
+		return true
+	end
+	local pool
+	if type(opts) == "table" and opts.word_review and type(plugin.getWordReviewDictionaryNames) == "function" then
+		pool = plugin:getWordReviewDictionaryNames(dict_self, opts.pinned_only and true or false)
+	elseif plugin and type(plugin.getActiveDictionaryNames) == "function" then
+		pool = plugin:getActiveDictionaryNames(dict_self, opts)
+	end
+	if type(pool) ~= "table" or #pool == 0 then
+		return true
+	end
+	for _, name in ipairs(pool) do
+		if type(name) == "string" and name ~= "" and not bilingual_map[name] then
+			return true
+		end
+	end
+	return false
+end
+
+local function makeEmptyMonolingualEntry(word, bilingual_results)
+	local count = type(bilingual_results) == "table" and #bilingual_results or 0
+	local body = "<p>" .. U.htmlEscape(_("No monolingual definition found.")) .. "</p>"
+	if count > 0 then
+		body = body
+			.. '<p><a class="floatingdictionary-bilingual-toggle" href="floatdict://bilingual">'
+			.. U.htmlEscape(T(_("Show bilingual (%1)"), count))
+			.. "</a></p>"
+	end
+	return {
+		result = {
+			word = word,
+			dict = _("Monolingual"),
+			definition = body,
+			_bilingual_empty_primary = true,
+		},
+		source_index = (bilingual_results and bilingual_results[1] and bilingual_results[1].source_index) or 1,
+	}
+end
+
 local function getPinnedCloseIconInfo(self)
 	return CardRenderer.getPinnedCloseIconInfo(self)
 end
 
 local M = {
 	buildPreviewResults = buildPreviewResults,
+	partitionBilingualResults = partitionBilingualResults,
 }
 
 function M.attach(FloatingDictionary)
@@ -385,8 +464,9 @@ end
 
 -- Preview construction -------------------------------------------------------
 
-function FloatingDictionary:buildPreviewPayload(word, result, result_index, result_count)
+function FloatingDictionary:buildPreviewPayload(word, result, result_index, result_count, bilingual_opts)
 	result = result or {}
+	bilingual_opts = bilingual_opts or {}
 
 	-- Match the popup's typeface to whatever font the currently open book
 	-- is using, instead of a fixed UI font (same approach as xray_ui.lua) --
@@ -424,13 +504,16 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		end
 	end
 
-	local has_multi_results = (not result.no_result and result_count and result_count > 1) and true or false
-	local is_real_dict = (not result.no_result and not result._is_xray
+	local is_placeholder = (result._bilingual_empty_primary or result._review_empty_pinned) and true or false
+	local has_multi_results = (not result.no_result and not is_placeholder and result_count and result_count > 1) and true or false
+	local is_real_dict = (not result.no_result and not result._is_xray and not is_placeholder
 		and type(result.dict) == "string" and result.dict ~= "") and true or false
 	local is_pinned = (is_real_dict and type(self.isDictionaryPinned) == "function"
 		and self:isDictionaryPinned(result.dict)) and true or false
 	local can_open_dict_menu = (not result.no_result
-		and (has_multi_results or (not result._is_xray and (result_count or 1) >= 1))) and true or false
+		and (has_multi_results
+			or bilingual_opts.has_bilingual_menu
+			or (not result._is_xray and not is_placeholder and (result_count or 1) >= 1))) and true or false
 	local counter_text = (not minimal and has_multi_results)
 		and string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
 		or nil
@@ -489,6 +572,9 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		pron_text = pron_text,
 		meta_text = dict_name,
 		pinned = is_pinned,
+		bilingual_badge = bilingual_opts.bilingual_badge,
+		bilingual_link_href = bilingual_opts.bilingual_link_href,
+		bilingual_link_text = bilingual_opts.bilingual_link_text,
 		body_html = definition_html,
 		css = css,
 		html_resource_directory = result.dictionary_resource_directory,
@@ -527,7 +613,21 @@ function FloatingDictionary:getResolvedLookupWord(word, results, opts)
 	)
 
 	if ok and preview_results then
-		for _, entry in ipairs(preview_results) do
+		local bilingual_map = (not (type(opts) == "table" and opts.ignore_bilingual))
+			and getBilingualMapSafe(self)
+			or nil
+		local ordered_candidates = preview_results
+		if bilingual_map then
+			local primary_entries, bilingual_entries = partitionBilingualResults(preview_results, bilingual_map)
+			ordered_candidates = {}
+			for _, entry in ipairs(primary_entries) do
+				table.insert(ordered_candidates, entry)
+			end
+			for _, entry in ipairs(bilingual_entries) do
+				table.insert(ordered_candidates, entry)
+			end
+		end
+		for _, entry in ipairs(ordered_candidates) do
 			local res = entry and entry.result
 			if res and not res._is_xray and res.word and tostring(res.word) ~= "" then
 				return self:getSearchText(res.word, res)
@@ -699,13 +799,19 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 	local word, results, boxes, link, dict_close_callback =
 		top.word, top.results, top.boxes, top.link, top.dict_close_callback
 
+	local primary_results = {}
+	local bilingual_results = {}
+	local is_bilingual_view = false
+	local is_bilingual_fallback = false
+	local can_toggle_bilingual = false
+
 	local function rebuildPreviewResults()
 		local preset_active = dict_self and dict_self._floatingdictionary_preset_lookup_active
 		local pinned_only = (not preset_active)
 			and type(self.isPinnedDictionariesOnlyEnabled) == "function"
 			and self:isPinnedDictionariesOnlyEnabled()
 			or false
-		return buildPreviewResults(
+		local all_ordered = buildPreviewResults(
 			results,
 			false,
 			self:getDictionaryRankMap(),
@@ -713,6 +819,63 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			(not preset_active) and type(self.getPinnedDictionaries) == "function" and self:getPinnedDictionaries() or nil,
 			pinned_only
 		)
+		local bilingual_map = (not preset_active) and getBilingualMapSafe(self) or nil
+		if not bilingual_map then
+			primary_results = all_ordered
+			bilingual_results = {}
+			is_bilingual_view = false
+			is_bilingual_fallback = false
+			can_toggle_bilingual = false
+			return all_ordered
+		end
+
+		primary_results, bilingual_results = partitionBilingualResults(all_ordered, bilingual_map)
+		if #bilingual_results == 0 then
+			top.showing_bilingual = false
+			is_bilingual_view = false
+			is_bilingual_fallback = false
+			can_toggle_bilingual = false
+			return primary_results
+		end
+
+		-- Minimal mode hides buttons and metadata, so keep bilingual entries
+		-- reachable via swipe right after all monolingual entries.
+		if type(self.isMinimalModeEnabled) == "function" and self:isMinimalModeEnabled() then
+			local combined = {}
+			for _, entry in ipairs(primary_results) do
+				table.insert(combined, entry)
+			end
+			for _, entry in ipairs(bilingual_results) do
+				table.insert(combined, entry)
+			end
+			is_bilingual_view = (#primary_results == 0)
+			is_bilingual_fallback = false
+			can_toggle_bilingual = false
+			return combined
+		end
+
+		if #primary_results > 0 then
+			is_bilingual_view = (top.showing_bilingual == true)
+			is_bilingual_fallback = false
+			can_toggle_bilingual = true
+			return is_bilingual_view and bilingual_results or primary_results
+		end
+
+		-- No monolingual hits: either auto-fallback (or no primary dicts were
+		-- queried at all), or show a compact placeholder card with 1-tap reveal.
+		local had_primary = hasQueriedPrimaryDictionaries(self, dict_self, bilingual_map)
+		local auto_fallback = isBilingualFallbackSafe(self)
+		if top.showing_bilingual == true or auto_fallback or not had_primary then
+			is_bilingual_view = true
+			is_bilingual_fallback = (had_primary and not top.showing_bilingual)
+			can_toggle_bilingual = false
+			return bilingual_results
+		end
+
+		is_bilingual_view = false
+		is_bilingual_fallback = false
+		can_toggle_bilingual = true
+		return { makeEmptyMonolingualEntry(word, bilingual_results) }
 	end
 
 	local preview_results = rebuildPreviewResults()
@@ -845,6 +1008,10 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		results = merged_results
 		top.word = target_word
 		top.results = merged_results
+		local bilingual_map = getBilingualMapSafe(self)
+		if bilingual_map then
+			top.showing_bilingual = (bilingual_map[target_dict] == true) and true or false
+		end
 		preview_results = rebuildPreviewResults()
 		preview_count = #preview_results
 		if breadcrumb_labels then
@@ -860,12 +1027,47 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		return showResult(target_index)
 	end
 
+	local function toggleBilingualView(want_bilingual)
+		if want_bilingual then
+			if #bilingual_results == 0 then
+				return true
+			end
+			top.showing_bilingual = true
+		else
+			if #primary_results == 0 then
+				return true
+			end
+			top.showing_bilingual = false
+		end
+		preview_results = rebuildPreviewResults()
+		preview_count = #preview_results
+		return showResult(1)
+	end
+
 	showResult = function(index, scroll_to_bottom)
 		current_index = U.normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
 		local search_text = self:getSearchText(word, result)
-		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
+		local bilingual_link_href, bilingual_link_text
+		if can_toggle_bilingual then
+			if is_bilingual_view then
+				bilingual_link_href = "floatdict://primary"
+				bilingual_link_text = T(_("Monolingual (%1)"), #primary_results)
+			else
+				bilingual_link_href = "floatdict://bilingual"
+				bilingual_link_text = T(_("Bilingual (%1)"), #bilingual_results)
+			end
+		end
+		local bilingual_badge = is_bilingual_view
+			and (is_bilingual_fallback or #primary_results > 0 or top.showing_bilingual == true)
+			and true or false
+		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count, {
+			bilingual_badge = bilingual_badge,
+			bilingual_link_href = bilingual_link_href,
+			bilingual_link_text = bilingual_link_text,
+			has_bilingual_menu = can_toggle_bilingual,
+		})
 
 		-- Kindle style only: the fixed "Dictionary | <buttons>" tab row from the
 		-- reference screenshot -- see FloatingDictionaryPopup.kindle_tabs and
@@ -888,7 +1090,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		end
 
 		local can_open_results_menu = (preview_count > 1)
-			or (preview_count == 1 and not result.no_result and not result._is_xray)
+			or can_toggle_bilingual
+			or (preview_count == 1 and not result.no_result and not result._is_xray and not result._bilingual_empty_primary)
 
 		local function showDictionaryResultsMenu()
 			if preview_count < 1 then
@@ -905,34 +1108,56 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			local is_pinned_fn = type(self.isDictionaryPinned) == "function"
 			for idx, entry in ipairs(preview_results) do
 				local entry_res = entry.result or {}
-				local bold = (idx == current_index)
-				local entry_dict = entry_res.dict or _("Dictionary")
-				local entry_pinned = is_pinned_fn and not entry_res._is_xray and not entry_res.no_result
-					and type(entry_res.dict) == "string" and entry_res.dict ~= ""
-					and self:isDictionaryPinned(entry_res.dict)
-				local entry_dict_label = entry_pinned and ("\xE2\x98\x85 " .. entry_dict) or entry_dict
-				local function jumpToEntry()
-					if button_dialog then
-						UIManager:close(button_dialog)
+				if not entry_res._bilingual_empty_primary then
+					local bold = (idx == current_index)
+					local entry_dict = entry_res.dict or _("Dictionary")
+					local entry_pinned = is_pinned_fn and not entry_res._is_xray and not entry_res.no_result
+						and type(entry_res.dict) == "string" and entry_res.dict ~= ""
+						and self:isDictionaryPinned(entry_res.dict)
+					local entry_dict_label = entry_pinned and ("\xE2\x98\x85 " .. entry_dict) or entry_dict
+					local function jumpToEntry()
+						if button_dialog then
+							UIManager:close(button_dialog)
+						end
+						showResult(idx)
 					end
-					showResult(idx)
+					table.insert(rows, {
+						{
+							text = entry_res.word or word or "",
+							font_size = 18,
+							font_bold = bold,
+							align = "left",
+							padding_v = Screen:scaleBySize(10),
+							callback = jumpToEntry,
+						},
+						{
+							text = entry_dict_label,
+							font_size = 18,
+							font_bold = bold,
+							width = right_width,
+							padding_v = Screen:scaleBySize(10),
+							callback = jumpToEntry,
+						},
+					})
 				end
+			end
+
+			if can_toggle_bilingual then
+				local switch_label = is_bilingual_view
+					and T(_("Show monolingual (%1)"), #primary_results)
+					or T(_("Show bilingual (%1)"), #bilingual_results)
 				table.insert(rows, {
 					{
-						text = entry_res.word or word or "",
+						text = switch_label,
 						font_size = 18,
-						font_bold = bold,
-						align = "left",
+						font_bold = true,
 						padding_v = Screen:scaleBySize(10),
-						callback = jumpToEntry,
-					},
-					{
-						text = entry_dict_label,
-						font_size = 18,
-						font_bold = bold,
-						width = right_width,
-						padding_v = Screen:scaleBySize(10),
-						callback = jumpToEntry,
+						callback = function()
+							if button_dialog then
+								UIManager:close(button_dialog)
+							end
+							toggleBilingualView(not is_bilingual_view)
+						end,
 					},
 				})
 			end
@@ -940,6 +1165,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			local can_pin_current = (self.ui and self.ui.doc_settings) ~= nil
 				and not result.no_result
 				and not result._is_xray
+				and not result._bilingual_empty_primary
 				and type(result.dict) == "string" and result.dict ~= ""
 				and type(self.togglePinnedDictionary) == "function"
 			if can_pin_current then
@@ -1037,7 +1263,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			-- reordered here: Dictionary first, then that order as-is.
 			-- When Pin Close right is ON, ACTION_CLOSE_POPUP is extracted into
 			-- kindle_pinned_close so it stays flush right as an "×" icon.
-			for _, action in ipairs(self:getVisibleActions()) do
+			for _idx, action in ipairs(self:getVisibleActions()) do
 				-- The user's own Button Text wins over the default name.
 				local tab_label = self:getActionCustomLabel(action.id) or action.label
 				local icon_spec = kindle_tab_icons and self:getActionIconSpec(action.id) or nil
@@ -1066,6 +1292,19 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 							callback = tab_callback,
 						})
 					end
+				elseif action.kind == "bilingual" then
+					local bi_label = self:getActionCustomLabel(action.id)
+						or (is_bilingual_view and _("Monolingual") or _("Bilingual"))
+					table.insert(kindle_tabs, {
+						id = action.id,
+						label = bi_label,
+						icon_file = icon_spec and icon_spec.icon_file or nil,
+						icon = icon_spec and icon_spec.icon or nil,
+						disabled = not can_toggle_bilingual,
+						callback = can_toggle_bilingual and function()
+							return toggleBilingualView(not is_bilingual_view)
+						end or nil,
+					})
 				elseif action.kind == "external_button" then
 					local candidate = getExternalCandidate(action)
 					if candidate then
@@ -1140,15 +1379,29 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 
 		local action_specs = {}
 		for _, action in ipairs(visible_actions) do
-			-- Kindle: text buttons AND external-plugin buttons already show
-			-- on the tab row next to "Dictionary"; they are never duplicated
-			-- down here. Only the prev/next arrows stay on the footer.
-			if kindle_tabs_shown and (not action.kind or action.kind == "external_button") then
+			-- Kindle: text buttons, bilingual toggle, AND external-plugin
+			-- buttons already show on the tab row next to "Dictionary"; they
+			-- are never duplicated down here. Only the prev/next arrows stay
+			-- on the footer.
+			if kindle_tabs_shown and (not action.kind or action.kind == "external_button" or action.kind == "bilingual") then
 				-- skip
 			elseif action.kind == "context_button" then
 				-- Translate/Wikipedia-only actions (Full, Copy, Details) are
 				-- configured in Dictionary bar buttons but never drawn on
 				-- Dictionary cards.
+			elseif action.kind == "bilingual" then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = not can_toggle_bilingual
+				table.insert(action_specs, {
+					id = action.id,
+					spec = spec,
+					keep_open = true,
+					callback = function()
+						if can_toggle_bilingual then
+							return toggleBilingualView(not is_bilingual_view)
+						end
+					end,
+				})
 			elseif action.kind == "nav_prev" then
 				local spec = self:getActionIconSpec(action.id)
 				spec.disabled = preview_count <= 1
@@ -1259,7 +1512,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 						-- current dictionary result's own definition, already
 						-- HTML-stripped, used to seed Vocabulary Builder's
 						-- entry when that plugin is installed.
-						local definition_text = action.id == C.ACTION_VOCABULARY
+						local definition_text = (action.id == C.ACTION_VOCABULARY and not result._bilingual_empty_primary)
 							and U.htmlToPlainText(result.definition, 500) or nil
 						return self:runAction(action.id, dict_self, search_text, dict_close_callback, definition_text)
 					end,
@@ -1286,6 +1539,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				return self:lookupSelectedWord(dict_self, text)
 			end,
 			open_results_menu_callback = can_open_results_menu and showDictionaryResultsMenu or nil,
+			toggle_bilingual_callback = can_toggle_bilingual and toggleBilingualView or nil,
 			actions = action_specs,
 			open_callback = function()
 				return openFullPopup(current_index)
@@ -1419,6 +1673,13 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 		}
 	end
 
+	local review_showing_bilingual = false
+	local review_primary_results = {}
+	local review_bilingual_results = {}
+	local review_is_bilingual_view = false
+	local review_is_bilingual_fallback = false
+	local review_can_toggle_bilingual = false
+
 	local function rebuildReviewPreview(source_results, pinned_only_flag)
 		local list = buildPreviewResults(
 			source_results,
@@ -1429,9 +1690,64 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 			pinned_only_flag and true or false
 		)
 		if #list == 0 and pinned_only_flag and hasBookPins() then
-			return { makeEmptyPinnedEntry() }
+			review_primary_results = { makeEmptyPinnedEntry() }
+			review_bilingual_results = {}
+			review_is_bilingual_view = false
+			review_is_bilingual_fallback = false
+			review_can_toggle_bilingual = false
+			return review_primary_results
 		end
-		return list
+		local bilingual_map = getBilingualMapSafe(self)
+		if not bilingual_map then
+			review_primary_results = list
+			review_bilingual_results = {}
+			review_is_bilingual_view = false
+			review_is_bilingual_fallback = false
+			review_can_toggle_bilingual = false
+			return list
+		end
+		review_primary_results, review_bilingual_results = partitionBilingualResults(list, bilingual_map)
+		if #review_bilingual_results == 0 then
+			review_showing_bilingual = false
+			review_is_bilingual_view = false
+			review_is_bilingual_fallback = false
+			review_can_toggle_bilingual = false
+			return review_primary_results
+		end
+		if type(self.isMinimalModeEnabled) == "function" and self:isMinimalModeEnabled() then
+			local combined = {}
+			for _, entry in ipairs(review_primary_results) do
+				table.insert(combined, entry)
+			end
+			for _, entry in ipairs(review_bilingual_results) do
+				table.insert(combined, entry)
+			end
+			review_is_bilingual_view = (#review_primary_results == 0)
+			review_is_bilingual_fallback = false
+			review_can_toggle_bilingual = false
+			return combined
+		end
+		if #review_primary_results > 0 then
+			review_is_bilingual_view = review_showing_bilingual
+			review_is_bilingual_fallback = false
+			review_can_toggle_bilingual = true
+			return review_is_bilingual_view and review_bilingual_results or review_primary_results
+		end
+		local had_primary = hasQueriedPrimaryDictionaries(self, self.ui and self.ui.dictionary, bilingual_map, {
+			word_review = true,
+			pinned_only = pinned_only_flag,
+		})
+		local auto_fallback = isBilingualFallbackSafe(self)
+		if review_showing_bilingual or auto_fallback or not had_primary then
+			review_is_bilingual_view = true
+			review_is_bilingual_fallback = (had_primary and not review_showing_bilingual)
+			review_can_toggle_bilingual = false
+			return review_bilingual_results
+		end
+		review_is_bilingual_view = false
+		review_is_bilingual_fallback = false
+		review_can_toggle_bilingual = true
+		return { makeEmptyMonolingualEntry(word, review_bilingual_results) }
 	end
 
 	local preview_results = rebuildReviewPreview(raw_results, review_pinned_only)
@@ -1514,11 +1830,48 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 	end
 	self.close_review_popup = closeAllReviewPopups
 
-	local function showReviewResult(index, scroll_to_bottom)
+	local showReviewResult
+
+	local function toggleReviewBilingual(want_bilingual)
+		if want_bilingual then
+			if #review_bilingual_results == 0 then
+				return true
+			end
+			review_showing_bilingual = true
+		else
+			if #review_primary_results == 0 then
+				return true
+			end
+			review_showing_bilingual = false
+		end
+		preview_results = rebuildReviewPreview(raw_results, review_pinned_only)
+		preview_count = #preview_results
+		return showReviewResult(1)
+	end
+
+	showReviewResult = function(index, scroll_to_bottom)
 		current_index = U.normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
-		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
+		local review_bilingual_href, review_bilingual_text
+		if review_can_toggle_bilingual then
+			if review_is_bilingual_view then
+				review_bilingual_href = "floatdict://primary"
+				review_bilingual_text = T(_("Monolingual (%1)"), #review_primary_results)
+			else
+				review_bilingual_href = "floatdict://bilingual"
+				review_bilingual_text = T(_("Bilingual (%1)"), #review_bilingual_results)
+			end
+		end
+		local review_bilingual_badge = review_is_bilingual_view
+			and (review_is_bilingual_fallback or #review_primary_results > 0 or review_showing_bilingual)
+			and true or false
+		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count, {
+			bilingual_badge = review_bilingual_badge,
+			bilingual_link_href = review_bilingual_href,
+			bilingual_link_text = review_bilingual_text,
+			has_bilingual_menu = review_can_toggle_bilingual,
+		})
 
 		-- Only paging and font-size actions are offered here: every other
 		-- action (highlight, add to vocabulary, translate, search-in-book,
@@ -1576,7 +1929,7 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 		end
 
 		local has_pins = hasBookPins()
-		local can_open_results_menu = (preview_count > 1) or has_pins
+		local can_open_results_menu = (preview_count > 1) or has_pins or review_can_toggle_bilingual
 
 		local function lookupReviewForScope(next_pinned_only)
 			if type(opts.on_toggle_scope) == "function" then
@@ -1626,7 +1979,7 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 			local is_pinned_fn = type(self.isDictionaryPinned) == "function"
 			for idx, entry in ipairs(preview_results) do
 				local entry_res = entry.result or {}
-				if not entry_res._review_empty_pinned then
+				if not entry_res._review_empty_pinned and not entry_res._bilingual_empty_primary then
 					local bold = (idx == current_index)
 					local entry_dict = entry_res.dict or _("Dictionary")
 					local entry_pinned = is_pinned_fn and not entry_res._is_xray and not entry_res.no_result
@@ -1658,6 +2011,26 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 						},
 					})
 				end
+			end
+
+			if review_can_toggle_bilingual then
+				local switch_label = review_is_bilingual_view
+					and T(_("Show monolingual (%1)"), #review_primary_results)
+					or T(_("Show bilingual (%1)"), #review_bilingual_results)
+				table.insert(rows, {
+					{
+						text = switch_label,
+						font_size = 18,
+						font_bold = true,
+						padding_v = Screen:scaleBySize(10),
+						callback = function()
+							if button_dialog then
+								UIManager:close(button_dialog)
+							end
+							toggleReviewBilingual(not review_is_bilingual_view)
+						end,
+					},
+				})
 			end
 
 			if has_pins then
@@ -1732,6 +2105,7 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 			custom_title = _("Word to review"),
 			actions = action_specs,
 			open_results_menu_callback = can_open_results_menu and showReviewResultsMenu or nil,
+			toggle_bilingual_callback = review_can_toggle_bilingual and toggleReviewBilingual or nil,
 			lookup_word_callback = function(text)
 				if not text or text == "" then
 					return true

@@ -387,6 +387,13 @@ function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_ta
 	local border_color = type(self.getPopupBorderColor) == "function"
 		and self:getPopupBorderColor() or nil
 
+	local function formatBilingualTag(label, dict_name)
+		if self:isDictionaryBilingual(dict_name) then
+			return T(_("%1 [Bilingual]"), label)
+		end
+		return label
+	end
+
 	local function buildGlobalOrderRows()
 		local order = self:getDictionaryOrderSetting()
 		local pinned_set = {}
@@ -397,9 +404,10 @@ function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_ta
 		end
 		local rows = {}
 		for pos, dict_name in ipairs(order) do
-			local label = pinned_set[dict_name]
+			local base_label = pinned_set[dict_name]
 				and T("%1. \xE2\x98\x85 %2", pos, dict_name)
 				or T("%1. %2", pos, dict_name)
+			local label = formatBilingualTag(base_label, dict_name)
 			table.insert(rows, {
 				kind = "selected",
 				id = dict_name,
@@ -440,7 +448,7 @@ function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_ta
 			kind = "available",
 			id = "__pinned_only__",
 			label = _("Use only pinned dictionaries"),
-			checked = self:isPinnedDictionariesOnlyEnabled(),
+			checked = has_pinned and self:isPinnedDictionariesOnlyEnabled() or false,
 			enabled = has_pinned,
 			separator_dark = true,
 			on_toggle = has_pinned and function(pop)
@@ -462,7 +470,7 @@ function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_ta
 				table.insert(rows, {
 					kind = "selected",
 					id = dict_name,
-					label = T("\xE2\x98\x85 %1. %2", pos, dict_name),
+					label = formatBilingualTag(T("\xE2\x98\x85 %1. %2", pos, dict_name), dict_name),
 					can_up = pos > 1,
 					can_down = pos < #pinned,
 					show_remove = true,
@@ -499,7 +507,7 @@ function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_ta
 				table.insert(rows, {
 					kind = "available",
 					id = dict_name,
-					label = dict_name,
+					label = formatBilingualTag(dict_name, dict_name),
 					checked = false,
 					on_toggle = function(pop)
 						self:togglePinnedDictionary(dict_name)
@@ -819,6 +827,188 @@ function FloatingDictionary:showPinnedDictionariesPopup(touchmenu_instance)
 		return nil
 	end
 	return self:showDictionariesPopup(touchmenu_instance, "book")
+end
+
+-- Bilingual / translation dictionary separation ----------------------------
+-- Explicit user-managed global set (`{ [bookname] = true }`) persisted in
+-- G_reader_settings. Untouched by default (empty = zero behavior change).
+
+local function sanitizeBilingualMap(raw)
+	local cleaned = {}
+	if type(raw) ~= "table" then
+		return cleaned
+	end
+	for k, v in pairs(raw) do
+		if type(k) == "string" and k ~= "" and v == true then
+			cleaned[k] = true
+		elseif type(k) == "number" and type(v) == "string" and v ~= "" then
+			cleaned[v] = true
+		end
+	end
+	return cleaned
+end
+
+function FloatingDictionary:getBilingualDictionariesMap()
+	if not G_reader_settings or type(G_reader_settings.readSetting) ~= "function" then
+		return {}
+	end
+	return sanitizeBilingualMap(G_reader_settings:readSetting(C.SETTING_BILINGUAL_DICTS))
+end
+
+function FloatingDictionary:getBilingualDictionariesCount()
+	local map = self:getBilingualDictionariesMap()
+	local count = 0
+	for _ in pairs(map) do
+		count = count + 1
+	end
+	return count
+end
+
+function FloatingDictionary:isDictionaryBilingual(dict_name)
+	if type(dict_name) ~= "string" or dict_name == "" then
+		return false
+	end
+	return self:getBilingualDictionariesMap()[dict_name] == true
+end
+
+function FloatingDictionary:setBilingualDictionariesMap(map)
+	if not G_reader_settings or type(G_reader_settings.saveSetting) ~= "function" then
+		return false
+	end
+	local cleaned = sanitizeBilingualMap(map)
+	if next(cleaned) ~= nil then
+		G_reader_settings:saveSetting(C.SETTING_BILINGUAL_DICTS, cleaned)
+	elseif type(G_reader_settings.delSetting) == "function" then
+		G_reader_settings:delSetting(C.SETTING_BILINGUAL_DICTS)
+	else
+		G_reader_settings:saveSetting(C.SETTING_BILINGUAL_DICTS, nil)
+	end
+	if type(G_reader_settings.flush) == "function" then
+		pcall(G_reader_settings.flush, G_reader_settings)
+	end
+	return true
+end
+
+function FloatingDictionary:toggleBilingualDictionary(dict_name)
+	if type(dict_name) ~= "string" or dict_name == "" then
+		return false, false
+	end
+	local map = self:getBilingualDictionariesMap()
+	local now_bilingual = not map[dict_name]
+	map[dict_name] = now_bilingual and true or nil
+	local ok = self:setBilingualDictionariesMap(map)
+	return ok, now_bilingual
+end
+
+function FloatingDictionary:clearBilingualDictionaries()
+	return self:setBilingualDictionariesMap({})
+end
+
+function FloatingDictionary:isBilingualFallbackEnabled()
+	if not G_reader_settings then
+		return true
+	end
+	if type(G_reader_settings.nilOrTrue) == "function" then
+		return G_reader_settings:nilOrTrue(C.SETTING_BILINGUAL_FALLBACK)
+	end
+	if type(G_reader_settings.readSetting) == "function" then
+		return G_reader_settings:readSetting(C.SETTING_BILINGUAL_FALLBACK) ~= false
+	end
+	return true
+end
+
+function FloatingDictionary:setBilingualFallbackEnabled(enabled)
+	if not G_reader_settings or type(G_reader_settings.saveSetting) ~= "function" then
+		return false
+	end
+	G_reader_settings:saveSetting(C.SETTING_BILINGUAL_FALLBACK, enabled and true or false)
+	if type(G_reader_settings.flush) == "function" then
+		pcall(G_reader_settings.flush, G_reader_settings)
+	end
+	return true
+end
+
+-- Dedicated tabless ReorderListPopup for selecting bilingual dictionaries and
+-- toggling auto-fallback when monolingual dictionaries find no definition.
+function FloatingDictionary:showBilingualDictionariesPopup(touchmenu_instance)
+	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
+	local UIManager = require("ui/uimanager")
+	local empty_msg = _("No dictionaries found. Install or enable a dictionary first.")
+	local border_thickness = type(self.getPopupBorderThickness) == "function"
+		and self:getPopupBorderThickness() or nil
+	local border_color = type(self.getPopupBorderColor) == "function"
+		and self:getPopupBorderColor() or nil
+
+	local function buildRows()
+		local installed = self:getInstalledDictionaryNames()
+		if #installed == 0 then
+			return {}
+		end
+		local bilingual_map = self:getBilingualDictionariesMap()
+		local marked_count = 0
+		for _, dict_name in ipairs(installed) do
+			if bilingual_map[dict_name] then
+				marked_count = marked_count + 1
+			end
+		end
+		local rows = {}
+		table.insert(rows, {
+			kind = "available",
+			id = "__bilingual_fallback__",
+			label = _("Auto-fallback when monolingual misses"),
+			checked = self:isBilingualFallbackEnabled(),
+			enabled = true,
+			separator_dark = true,
+			on_toggle = function(pop)
+				self:setBilingualFallbackEnabled(not self:isBilingualFallbackEnabled())
+				pop:rebuild()
+			end,
+		})
+		table.insert(rows, {
+			kind = "heading",
+			text = T(_("Bilingual (%1)"), marked_count),
+		})
+		for _, dict_name in ipairs(installed) do
+			table.insert(rows, {
+				kind = "available",
+				id = dict_name,
+				label = dict_name,
+				checked = bilingual_map[dict_name] == true,
+				on_toggle = function(pop)
+					self:toggleBilingualDictionary(dict_name)
+					pop:rebuild()
+				end,
+			})
+		end
+		return rows
+	end
+
+	local popup = ReorderListPopup:new({
+		title = _("Bilingual dictionaries"),
+		hint = _("Marked dictionaries stay hidden behind a toggle while reading so monolingual definitions appear first."),
+		empty_text = empty_msg,
+		border_thickness = border_thickness,
+		border_color = border_color,
+		get_rows = buildRows,
+		footer_left = {
+			text = _("Clear bilingual"),
+			enabled_func = function()
+				return self:getBilingualDictionariesCount() > 0
+			end,
+			on_tap = function(pop)
+				self:clearBilingualDictionaries()
+				pop.page = 1
+				pop:rebuild()
+			end,
+		},
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+	UIManager:show(popup)
+	return popup
 end
 
 -- Extracts a short "quick translation" string out of a translation

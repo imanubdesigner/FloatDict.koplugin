@@ -576,7 +576,7 @@ function ButtonBarEditor:buildSegmented(y, h, options, disabled)
 end
 
 local function isKindleTabAction(action)
-	return action ~= nil and (not action.kind or action.kind == "external_button")
+	return action ~= nil and (not action.kind or action.kind == "external_button" or action.kind == "bilingual")
 end
 
 function ButtonBarEditor:getActionTabLabel(action)

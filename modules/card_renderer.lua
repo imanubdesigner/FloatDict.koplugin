@@ -1,4 +1,5 @@
 local Device = require("device")
+local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
 
 local function requireLocal(name)
@@ -14,6 +15,8 @@ local function requireLocal(name)
 	return package.loaded[key]
 end
 
+local L10n = requireLocal("l10n")
+local _ = L10n.gettext
 local C = requireLocal("modules/constants")
 local U = requireLocal("modules/utils")
 local Styles = requireLocal("modules/styles")
@@ -288,6 +291,9 @@ function CardRenderer.buildStyledPayload(plugin, opts)
 
 	local shown_word = opts.header_text
 	local meta_text = opts.meta_text or ""
+	if opts.bilingual_badge and meta_text ~= "" then
+		meta_text = T(_("Bilingual: %1"), meta_text)
+	end
 	if opts.pinned and meta_text ~= "" then
 		meta_text = "\xE2\x98\x85 " .. meta_text
 	end
@@ -334,11 +340,27 @@ function CardRenderer.buildStyledPayload(plugin, opts)
 	if hide_meta == nil then
 		hide_meta = minimal
 	end
+	local has_bilingual_link = (not minimal)
+		and type(opts.bilingual_link_href) == "string" and opts.bilingual_link_href ~= ""
+		and type(opts.bilingual_link_text) == "string" and opts.bilingual_link_text ~= ""
 	local meta_html = ""
-	if not hide_meta and meta_text ~= "" then
-		local meta_inner = U.htmlEscape(meta_text)
-		if interactive_meta then
-			meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
+	if not hide_meta and (meta_text ~= "" or has_bilingual_link) then
+		local meta_inner = ""
+		if meta_text ~= "" then
+			meta_inner = U.htmlEscape(meta_text)
+			if interactive_meta then
+				meta_inner = '<a class="floatingdictionary-dict-picker" href="floatdict://dicts">' .. meta_inner .. "</a>"
+			end
+		end
+		if has_bilingual_link then
+			local b_link = '<a class="floatingdictionary-bilingual-toggle" href="'
+				.. U.htmlEscape(opts.bilingual_link_href) .. '">'
+				.. U.htmlEscape(opts.bilingual_link_text) .. "</a>"
+			if meta_inner ~= "" then
+				meta_inner = meta_inner .. ' <span class="floatingdictionary-meta-sep">\xC2\xB7</span> ' .. b_link
+			else
+				meta_inner = b_link
+			end
 		end
 		meta_html = '<div class="floatingdictionary-meta">' .. meta_inner .. "</div>"
 	end
@@ -490,6 +512,7 @@ function CardRenderer.createPopup(plugin, payload, opts)
 		kindle_bottom_bar_height = kindle_style and (opts.kindle_bottom_bar_height or plugin:getKindleBottomBarHeight()) or nil,
 		lookup_word_callback = opts.lookup_word_callback,
 		open_results_menu_callback = opts.open_results_menu_callback,
+		toggle_bilingual_callback = opts.toggle_bilingual_callback,
 		actions = opts.actions,
 		open_callback = opts.open_callback,
 		prev_callback = opts.prev_callback,
