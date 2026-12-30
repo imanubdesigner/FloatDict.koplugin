@@ -751,6 +751,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		local function runSearchBook()
 			plugin:closeWikipediaPopup()
 			invokeCloseCallback()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 			return plugin:showSearchDialog(title)
 		end
 
@@ -760,18 +761,24 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 
 		local function runHistory()
 			plugin:closeWikipediaPopup()
+			if not cascade_ctx then
+				invokeCloseCallback()
+				CardRenderer.clearSession(plugin, dict_self, ui_highlight)
+			end
 			return plugin:showLookupHistory(dict_self, cascade_ctx)
 		end
 
 		local function runOpenVocab()
 			plugin:closeWikipediaPopup()
 			invokeCloseCallback()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 			return plugin:openVocabBuilder()
 		end
 
 		local function runSettings()
 			plugin:closeWikipediaPopup()
 			invokeCloseCallback()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 			return plugin:onFloatDictOpenMenu()
 		end
 

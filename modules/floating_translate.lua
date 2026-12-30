@@ -609,6 +609,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	local function runSearchBook()
 		plugin:closeTranslatePopup()
 		invokeBridgeClose()
+		CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 		return plugin:showSearchDialog(source_text)
 	end
 
@@ -618,18 +619,24 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 
 	local function runHistory()
 		plugin:closeTranslatePopup()
+		if not cascade_ctx then
+			invokeBridgeClose()
+			CardRenderer.clearSession(plugin, dict_self, ui_highlight)
+		end
 		return plugin:showLookupHistory(dict_self, cascade_ctx)
 	end
 
 	local function runOpenVocab()
 		plugin:closeTranslatePopup()
 		invokeBridgeClose()
+		CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 		return plugin:openVocabBuilder()
 	end
 
 	local function runSettings()
 		plugin:closeTranslatePopup()
 		invokeBridgeClose()
+		CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 		return plugin:onFloatDictOpenMenu()
 	end
 
