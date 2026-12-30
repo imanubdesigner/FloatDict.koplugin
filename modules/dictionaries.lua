@@ -928,6 +928,30 @@ function FloatingDictionary:setBilingualFallbackEnabled(enabled)
 	return true
 end
 
+function FloatingDictionary:isBilingualInlineLinkEnabled()
+	if not G_reader_settings then
+		return true
+	end
+	if type(G_reader_settings.nilOrTrue) == "function" then
+		return G_reader_settings:nilOrTrue(C.SETTING_BILINGUAL_INLINE_LINK)
+	end
+	if type(G_reader_settings.readSetting) == "function" then
+		return G_reader_settings:readSetting(C.SETTING_BILINGUAL_INLINE_LINK) ~= false
+	end
+	return true
+end
+
+function FloatingDictionary:setBilingualInlineLinkEnabled(enabled)
+	if not G_reader_settings or type(G_reader_settings.saveSetting) ~= "function" then
+		return false
+	end
+	G_reader_settings:saveSetting(C.SETTING_BILINGUAL_INLINE_LINK, enabled and true or false)
+	if type(G_reader_settings.flush) == "function" then
+		pcall(G_reader_settings.flush, G_reader_settings)
+	end
+	return true
+end
+
 -- Dedicated tabless ReorderListPopup for selecting bilingual dictionaries and
 -- toggling auto-fallback when monolingual dictionaries find no definition.
 function FloatingDictionary:showBilingualDictionariesPopup(touchmenu_instance)
@@ -958,9 +982,37 @@ function FloatingDictionary:showBilingualDictionariesPopup(touchmenu_instance)
 			label = _("Auto-fallback when monolingual misses"),
 			checked = self:isBilingualFallbackEnabled(),
 			enabled = true,
-			separator_dark = true,
 			on_toggle = function(pop)
 				self:setBilingualFallbackEnabled(not self:isBilingualFallbackEnabled())
+				pop:rebuild()
+			end,
+		})
+		table.insert(rows, {
+			kind = "available",
+			id = "__bilingual_toolbar_button__",
+			label = _("Show Bilingual button in toolbar"),
+			checked = type(self.isActionVisible) == "function" and self:isActionVisible(C.ACTION_BILINGUAL) or false,
+			enabled = true,
+			on_toggle = function(pop)
+				if type(self.setActionVisible) == "function" then
+					local now_visible = not (type(self.isActionVisible) == "function" and self:isActionVisible(C.ACTION_BILINGUAL))
+					self:setActionVisible(C.ACTION_BILINGUAL, now_visible)
+					if G_reader_settings and type(G_reader_settings.flush) == "function" then
+						pcall(G_reader_settings.flush, G_reader_settings)
+					end
+					pop:rebuild()
+				end
+			end,
+		})
+		table.insert(rows, {
+			kind = "available",
+			id = "__bilingual_inline_link__",
+			label = _("Show inline link in definition"),
+			checked = self:isBilingualInlineLinkEnabled(),
+			enabled = true,
+			separator_dark = true,
+			on_toggle = function(pop)
+				self:setBilingualInlineLinkEnabled(not self:isBilingualInlineLinkEnabled())
 				pop:rebuild()
 			end,
 		})

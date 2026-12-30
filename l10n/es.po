@@ -1542,3 +1542,9 @@ msgstr "Redondeadas"
 
 msgid "Square"
 msgstr "Cuadradas"
+
+msgid "Show Bilingual button in toolbar"
+msgstr "Mostrar botón bilingüe en la barra"
+
+msgid "Show inline link in definition"
+msgstr "Mostrar enlace en la definición"
