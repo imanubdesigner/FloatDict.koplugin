@@ -63,6 +63,91 @@ local function isFastDictSettingEnabled()
 	return G_reader_settings:nilOrTrue(C.SETTING_FASTDICT_ENABLED)
 end
 
+local function sanitizePinnedDicts(list)
+	local cleaned = {}
+	local seen = {}
+	if type(list) == "table" then
+		for _, name in ipairs(list) do
+			if type(name) == "string" and name ~= "" and not seen[name] then
+				seen[name] = true
+				cleaned[#cleaned + 1] = name
+			end
+		end
+	end
+	return cleaned
+end
+
+local function isDefaultLookupDictList(rd, dict_names)
+	if dict_names == nil then
+		return true
+	end
+	if type(dict_names) ~= "table" or not rd or type(rd.enabled_dict_names) ~= "table" then
+		return false
+	end
+	if dict_names == rd.enabled_dict_names then
+		return true
+	end
+	local doc_disabled = type(rd.doc_disabled_dicts) == "table" and rd.doc_disabled_dicts or nil
+	local expected = {}
+	local seen = {}
+	for _, name in ipairs(rd.enabled_dict_names) do
+		if not seen[name] and not (doc_disabled and doc_disabled[name]) then
+			seen[name] = true
+			expected[#expected + 1] = name
+		end
+	end
+	if #dict_names ~= #expected then
+		return false
+	end
+	for i = 1, #expected do
+		if dict_names[i] ~= expected[i] then
+			return false
+		end
+	end
+	return true
+end
+
+-- Returns the book's pinned dictionary list when FloatDict is enabled,
+-- per-book exclusive pinned mode is active (default ON), at least one
+-- dictionary is pinned, and this rawSdcv call is a regular book lookup
+-- (never overriding explicit caller-provided dict lists or preset searches).
+local function resolveExclusivePinnedDictNames(rd, dict_names)
+	if G_reader_settings and type(G_reader_settings.nilOrTrue) == "function"
+		and not G_reader_settings:nilOrTrue(C.SETTING_ENABLED) then
+		return nil
+	end
+	if not rd or rd._floatingdictionary_explicit_dict_lookup
+		or rd._floatingdictionary_preset_lookup_active then
+		return nil
+	end
+	local ds = rd.ui and rd.ui.doc_settings
+	if not ds then
+		return nil
+	end
+	local pinned_only
+	if type(ds.nilOrTrue) == "function" then
+		pinned_only = ds:nilOrTrue(C.SETTING_PINNED_DICTS_ONLY)
+	elseif type(ds.readSetting) == "function" then
+		pinned_only = ds:readSetting(C.SETTING_PINNED_DICTS_ONLY) ~= false
+	else
+		pinned_only = true
+	end
+	if not pinned_only then
+		return nil
+	end
+	if not isDefaultLookupDictList(rd, dict_names) then
+		return nil
+	end
+	local raw_pinned = type(ds.readSetting) == "function"
+		and ds:readSetting("preferred_dictionaries")
+		or nil
+	local pinned = sanitizePinnedDicts(raw_pinned)
+	if #pinned == 0 then
+		return nil
+	end
+	return pinned
+end
+
 -- Builds (memoized) the engine for a given ReaderDictionary instance: dict
 -- dirs are its data_dir plus a sibling "_ext" dir when present, matching
 -- how KOReader itself locates user-installed dictionaries alongside the
@@ -217,7 +302,9 @@ local function tryMorphFallback(rd, engine, words, dict_names, results)
 	return results, nil
 end
 
-local M = {}
+local M = {
+	resolveExclusivePinnedDictNames = resolveExclusivePinnedDictNames,
+}
 
 function M.attach(FloatingDictionary)
 
@@ -449,6 +536,7 @@ function FloatingDictionary:patchFastDict()
 	-- instance) so closing a book never pins its ReaderUI/document graph in
 	-- memory for the rest of the session.
 	ReaderDictionary.rawSdcv = function(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
+		local effective_dict_names = resolveExclusivePinnedDictNames(rd, dict_names) or dict_names
 		if isFastDictSettingEnabled()
 			and not fastdict_shared.session_disabled
 			and not fuzzy_search
@@ -460,13 +548,13 @@ function FloatingDictionary:patchFastDict()
 				if not engine then
 					return nil, "engine unavailable"
 				end
-				local results, why = engine:lookup_words(words, dict_names)
+				local results, why = engine:lookup_words(words, effective_dict_names)
 				if results ~= nil and not isWellFormedResults(results, words) then
 					return nil, "malformed engine result"
 				end
 				if results ~= nil and not hasAnyResult(results) then
 					local matched_cand
-					results, matched_cand = tryMorphFallback(rd, engine, words, dict_names, results)
+					results, matched_cand = tryMorphFallback(rd, engine, words, effective_dict_names, results)
 					if matched_cand then
 						logger.dbg(string.format("FastDict: morph fallback %q -> %q", words[1], matched_cand))
 					end
@@ -488,7 +576,7 @@ function FloatingDictionary:patchFastDict()
 				fastdict_shared.session_disabled = true
 			end
 		end
-		return fastdict_shared.orig_rawSdcv(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
+		return fastdict_shared.orig_rawSdcv(rd, words, effective_dict_names, fuzzy_search, lookup_progress_msg)
 	end
 end
 

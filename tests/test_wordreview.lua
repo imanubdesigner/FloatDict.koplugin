@@ -345,4 +345,149 @@ do
         "FullScreenPanel:onCloseWidget uses 'ui' refresh instead of 'full'")
 end
 
+-- 9. Word Review pinned scope (P1 global persistence, menu toggle, lookupWord
+--    explicit bypass, and pickFallbackWord preferring pinned dictionaries)
+do
+    T.eq(WordReview:isPinnedOnlyEnabled(), false,
+        "WordReview:isPinnedOnlyEnabled defaults to false (All dictionaries)")
+    WordReview:setPinnedOnlyEnabled(true)
+    T.eq(WordReview:isPinnedOnlyEnabled(), true,
+        "WordReview:setPinnedOnlyEnabled persists global true")
+
+    local p_nopin = {
+        getPinnedDictionaries = function() return {} end,
+        hasVocabBuilder = function() return false end,
+    }
+    local p_pin = {
+        getPinnedDictionaries = function() return { "PinnedDict" } end,
+        hasVocabBuilder = function() return false end,
+    }
+    T.eq(WordReview:isPinnedOnlyActive(p_nopin), false,
+        "isPinnedOnlyActive is false when book has 0 pinned dictionaries")
+    T.eq(WordReview:isPinnedOnlyActive(p_pin), true,
+        "isPinnedOnlyActive is true when enabled and book has pinned dictionaries")
+
+    -- WordReview:genMenu includes the synchronized checkbox
+    local menu = WordReview:genMenu(p_pin)
+    local found_cb = nil
+    for _, item in ipairs(menu) do
+        if item.text == "Use only pinned dictionaries" then
+            found_cb = item
+        end
+    end
+    T.check(found_cb ~= nil and found_cb.checked_func() == true,
+        "WordReview:genMenu exposes 'Use only pinned dictionaries' checkbox")
+    found_cb.callback()
+    T.eq(WordReview:isPinnedOnlyEnabled(), false,
+        "toggling WordReview menu checkbox updates global setting")
+    T.eq(found_cb.checked_func(), false, "checkbox reflects updated false state")
+
+    -- WordReview:lookupWord sets _floatingdictionary_explicit_dict_lookup and restores it even on error
+    local seen_explicit = nil
+    local seen_dicts = nil
+    local fake_rd = {
+        lookup_progress_msg = "msg",
+        startSdcv = function(self_rd, _word, dicts)
+            seen_explicit = self_rd._floatingdictionary_explicit_dict_lookup
+            seen_dicts = dicts
+            return { { dict = dicts[1], word = "test", definition = "ok" } }
+        end,
+    }
+    local fake_plugin = {
+        ui = { dictionary = fake_rd },
+        getWordReviewDictionaryNames = function(_, _rd, pinned_only)
+            return pinned_only and { "PinnedDict" } or { "PinnedDict", "GlobalDict" }
+        end,
+    }
+    local ok, res = WordReview:lookupWord(fake_plugin, "test", false)
+    T.eq(ok, true, "lookupWord succeeds in All mode")
+    T.eq(seen_explicit, true, "lookupWord sets explicit bypass flag during startSdcv")
+    T.eq(fake_rd._floatingdictionary_explicit_dict_lookup, nil, "lookupWord restores explicit flag")
+    T.eq(fake_rd.lookup_progress_msg, "msg", "lookupWord restores lookup_progress_msg")
+    T.eq(#seen_dicts, 2, "lookupWord queries all active + pinned dicts when pinned_only=false")
+    T.eq(#res, 1)
+
+    -- Error path still restores flags cleanly
+    fake_rd.startSdcv = function() error("boom") end
+    local ok_err = WordReview:lookupWord(fake_plugin, "test", true)
+    T.eq(ok_err, false, "lookupWord returns false on sdcv error")
+    T.eq(fake_rd._floatingdictionary_explicit_dict_lookup, nil, "explicit flag restored after error")
+    T.eq(fake_rd.lookup_progress_msg, "msg", "lookup_progress_msg restored after error")
+
+    -- pickFallbackWord prefers pinned dictionaries when >= 1 dict is pinned
+    local tmp_dir2 = "/tmp/floatdict_wr_pin_fb_" .. tostring(math.random(100000, 999999))
+    local pin_dir = tmp_dir2 .. "/dicts"
+    os.execute('mkdir -p "' .. pin_dir .. '"')
+    local function writeMiniDict(base, bookname, prefix)
+        local f_ifo = assert(io.open(base .. ".ifo", "wb"))
+        f_ifo:write("StarDict's dict ifo file\nversion=2.4.2\nbookname=" .. bookname .. "\n")
+        f_ifo:close()
+        local f_idx = assert(io.open(base .. ".idx", "wb"))
+        for i = 1, 5 do
+            f_idx:write(string.format("%s_%d\0\0\0\0\0\0\0\0\1", prefix, i))
+        end
+        f_idx:close()
+    end
+    writeMiniDict(pin_dir .. "/global", "GlobalEnglish", "eng")
+    writeMiniDict(pin_dir .. "/pinned", "PinnedItalian", "ita")
+
+    local lfs_mod = package.loaded["libs/libkoreader-lfs"]
+    local orig_attr, orig_dir = lfs_mod.attributes, lfs_mod.dir
+    local file_map = {
+        [pin_dir .. "/global.ifo"] = true,
+        [pin_dir .. "/global.idx"] = true,
+        [pin_dir .. "/pinned.ifo"] = true,
+        [pin_dir .. "/pinned.idx"] = true,
+    }
+    lfs_mod.attributes = function(p, field)
+        local mode = (p == pin_dir) and "directory" or (file_map[p] and "file" or nil)
+        if not mode then return nil end
+        local sz = 0
+        if mode == "file" then
+            local d = T.readFile(p)
+            sz = d and #d or 0
+        end
+        if field == "mode" then return mode end
+        if field == "size" then return sz end
+        if field == "modification" then return 99999 end
+        return { mode = mode, size = sz, modification = 99999 }
+    end
+    lfs_mod.dir = function(p)
+        local list = (p == pin_dir)
+            and { "global.ifo", "global.idx", "pinned.ifo", "pinned.idx" }
+            or {}
+        local i = 0
+        return function()
+            i = i + 1
+            return list[i]
+        end
+    end
+
+    local pin_fb_plugin = {
+        ui = { dictionary = { data_dir = pin_dir } },
+        getPinnedDictionaries = function() return { "PinnedItalian" } end,
+        getWordReviewDictionaryNames = function(_, _rd, pinned_only)
+            return pinned_only and { "PinnedItalian" } or { "GlobalEnglish", "PinnedItalian" }
+        end,
+    }
+    local picked = WordReview:pickFallbackWord(pin_fb_plugin)
+    T.check(picked ~= nil and picked.word:match("^ita_%d$") ~= nil,
+        "pickFallbackWord samples from pinned dictionary first even when Word Review scope is All")
+
+    -- If pinned dict has no usable .idx and Word Review is All, falls back to global active dicts
+    local fallback_plugin = {
+        ui = { dictionary = { data_dir = pin_dir } },
+        getPinnedDictionaries = function() return { "MissingOrCompressedDict" } end,
+        getWordReviewDictionaryNames = function(_, _rd, pinned_only)
+            return pinned_only and { "MissingOrCompressedDict" } or { "GlobalEnglish" }
+        end,
+    }
+    local picked_fb = WordReview:pickFallbackWord(fallback_plugin)
+    T.check(picked_fb ~= nil and picked_fb.word:match("^eng_%d$") ~= nil,
+        "pickFallbackWord falls back to active dicts when pinned dict has no uncompressed .idx")
+
+    lfs_mod.attributes, lfs_mod.dir = orig_attr, orig_dir
+    T.rmrf(tmp_dir2)
+end
+
 T.finish("test_wordreview")

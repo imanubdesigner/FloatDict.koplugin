@@ -42,14 +42,17 @@ local flushSettings = PickerUI.flushSettings
 --   { kind = "heading", text }
 --   { kind = "empty", text }
 --   { kind = "selected", id, label, can_up, can_down, show_remove, on_up, on_down, on_remove, on_tap }
---   { kind = "available", id, label, checked, separator_dark, on_toggle, on_tap }
+--   { kind = "available", id, label, checked, enabled, separator_dark, on_toggle, on_tap }
 local ReorderListPopup = InputContainer:extend({
 	name = "floatingdictionary_reorder_list_popup",
 	title = nil,
 	hint = nil,
+	hint_func = nil,
 	empty_text = nil,
 	get_rows = nil,
-	footer_left = nil, -- optional { text, enabled_func, on_tap }
+	footer_left = nil, -- optional { text, text_func, enabled_func, on_tap }
+	tabs = nil, -- optional array of { id, text, text_func, hint, hint_func, empty_text, get_rows, footer_left }
+	active_tab = nil,
 	border_thickness = nil,
 	border_color = nil,
 	on_close = nil,
@@ -83,21 +86,47 @@ function ReorderListPopup:init()
 	self._widgets = {}
 	self._hit_boxes = {}
 	self._draw_items = {}
+	self._tab_pages = {}
 	self.page = 1
+
+	self.has_tabs = type(self.tabs) == "table" and #self.tabs > 1
+	if self.has_tabs then
+		local valid_initial = false
+		for _, tab in ipairs(self.tabs) do
+			if tab.id == self.active_tab then
+				valid_initial = true
+				break
+			end
+		end
+		if not valid_initial then
+			self.active_tab = self.tabs[1].id
+		end
+	end
 
 	self.W = math.min(math.floor(sw * 0.92), S(620))
 	self.pad = S(12)
 	self.inner_w = self.W - 2 * self.pad
 
 	self.header_h = S(40)
-	self.hint_h = self.hint and S(24) or 0
-	self.hint_gap = self.hint and S(4) or 0
+	self.tab_h = self.has_tabs and S(38) or 0
+	self.tab_gap = self.has_tabs and S(8) or 0
+	local has_hint = (self.hint ~= nil) or (type(self.hint_func) == "function")
+	if not has_hint and self.has_tabs then
+		for _, tab in ipairs(self.tabs) do
+			if tab.hint ~= nil or type(tab.hint_func) == "function" then
+				has_hint = true
+				break
+			end
+		end
+	end
+	self.hint_h = has_hint and S(24) or 0
+	self.hint_gap = has_hint and S(4) or 0
 	self.row_h = math.max(S(44), S(48))
 	self.pager_h = S(44)
 	self.footer_h = S(46)
 
 	local max_h = math.floor(sh * 0.88)
-	local fixed_chrome = 2 * self.pad + self.header_h + S(6) + self.hint_h + self.hint_gap + self.pager_h + S(6) + self.footer_h
+	local fixed_chrome = 2 * self.pad + self.header_h + S(6) + self.tab_h + self.tab_gap + self.hint_h + self.hint_gap + self.pager_h + S(6) + self.footer_h
 	local avail_rows_h = max_h - fixed_chrome
 	self.per_page = math.max(4, math.min(10, math.floor(avail_rows_h / self.row_h)))
 	self.list_h = self.per_page * self.row_h
@@ -147,8 +176,44 @@ function ReorderListPopup:addHitBox(x, y, w, h, on_tap)
 	end
 end
 
+function ReorderListPopup:getActiveTab()
+	if not self.has_tabs then
+		return nil
+	end
+	for _, tab in ipairs(self.tabs) do
+		if tab.id == self.active_tab then
+			return tab
+		end
+	end
+	return self.tabs[1]
+end
+
+function ReorderListPopup:setActiveTab(tab_id)
+	if not self.has_tabs or tab_id == self.active_tab then
+		return
+	end
+	local found = false
+	for _, tab in ipairs(self.tabs) do
+		if tab.id == tab_id then
+			found = true
+			break
+		end
+	end
+	if not found then
+		return
+	end
+	if self.active_tab then
+		self._tab_pages[self.active_tab] = self.page
+	end
+	self.active_tab = tab_id
+	self.page = self._tab_pages[tab_id] or 1
+	self:rebuild()
+end
+
 function ReorderListPopup:getRowsList()
-	return (self.get_rows and self.get_rows()) or {}
+	local tab = self:getActiveTab()
+	local getter = (tab and tab.get_rows) or self.get_rows
+	return (getter and getter(self)) or {}
 end
 
 function ReorderListPopup:followId(target_id, target_kind)
@@ -267,24 +332,26 @@ function ReorderListPopup:buildRow(row, row_y)
 	end
 
 	-- "available" toggle row
+	local is_enabled = row.enabled ~= false
 	local check_col_w = S(44)
 	local check_sz = S(20)
 	local chevron_w = row.on_tap and S(18) or 0
 	local tap_x = self.pad + check_col_w + gutter
 	local label_w = math.max(S(40), self.inner_w - check_col_w - gutter - chevron_w - S(4))
-	local label_tw = self:textw(row.label or "", self.f_body, label_w, row.checked and black or dark_gray)
-	local chev_tw = row.on_tap and self:textw("›", self.f_title, chevron_w, dark_gray) or nil
+	local label_color = is_enabled and (row.checked and black or dark_gray) or disabled_arrow
+	local label_tw = self:textw(row.label or "", self.f_body, label_w, label_color)
+	local chev_tw = row.on_tap and self:textw("›", self.f_title, chevron_w, is_enabled and dark_gray or disabled_arrow) or nil
 
-	if row.on_toggle then
+	if is_enabled and row.on_toggle then
 		self:addHitBox(self.pad, row_y, check_col_w, row_h, function()
 			row.on_toggle(self)
 		end)
 	end
-	if row.on_tap then
+	if is_enabled and row.on_tap then
 		self:addHitBox(tap_x, row_y, label_w + chevron_w + S(4), row_h, function()
 			row.on_tap(self)
 		end)
-	elseif row.on_toggle then
+	elseif is_enabled and row.on_toggle then
 		self:addHitBox(tap_x, row_y, label_w + S(4), row_h, function()
 			row.on_toggle(self)
 		end)
@@ -293,6 +360,8 @@ function ReorderListPopup:buildRow(row, row_y)
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
 	local sep_color = row.separator_dark and dark_gray or light_gray
 	local sep_h = row.separator_dark and math.max(1, thin) or 1
+	local check_fill = is_enabled and black or disabled_arrow
+	local check_border = is_enabled and dark_gray or disabled_arrow
 	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
 		local ry = oy + row_y
 		paintCheckbox(
@@ -301,9 +370,9 @@ function ReorderListPopup:buildRow(row, row_y)
 			ry + math.floor((row_h - check_sz) / 2),
 			check_sz,
 			row.checked and true or false,
-			black,
+			check_fill,
 			white,
-			dark_gray
+			check_border
 		)
 		local lsz = label_tw:getSize()
 		label_tw:paintTo(bb, ox + tap_x, ry + math.floor((row_h - lsz.h) / 2))
@@ -355,6 +424,67 @@ function ReorderListPopup:buildPager(y, page, total_pages)
 	return y + self.pager_h
 end
 
+function ReorderListPopup:buildTabs(y)
+	if not self.has_tabs then
+		return y
+	end
+	local black = Blitbuffer.COLOR_BLACK
+	local white = Blitbuffer.COLOR_WHITE
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local r = S(8)
+	local n = #self.tabs
+	local h = self.tab_h
+	local cell_w = math.floor(self.inner_w / n)
+	local x0 = self.pad
+	local labels = {}
+
+	for i, tab in ipairs(self.tabs) do
+		local sx = x0 + (i - 1) * cell_w
+		local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+		local selected = (tab.id == self.active_tab)
+		local text = type(tab.text_func) == "function" and tab.text_func(self) or (tab.text or "")
+		labels[i] = {
+			tw = self:textw(text, self.f_small, sw - S(8), selected and white or black),
+			selected = selected,
+		}
+		local tab_id = tab.id
+		self:addHitBox(sx, y, sw, h, function()
+			self:setActiveTab(tab_id)
+		end)
+	end
+
+	local seg_y = y
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		paintRounded(bb, ox + x0, oy + seg_y, self.inner_w, h, white, r)
+		for i, item in ipairs(labels) do
+			local sx = ox + x0 + (i - 1) * cell_w
+			local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+			if item.selected then
+				if i == 1 or i == n then
+					paintRounded(bb, sx, oy + seg_y, sw, h, black, r)
+					local half = math.floor(sw / 2)
+					if i == 1 and n > 1 then
+						paintFilledRect(bb, Blitbuffer.isColor8(black), sx + half, oy + seg_y, sw - half, h, black)
+					elseif i == n and n > 1 then
+						paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, half, h, black)
+					end
+				else
+					paintFilledRect(bb, Blitbuffer.isColor8(black), sx, oy + seg_y, sw, h, black)
+				end
+			end
+			if i > 1 then
+				paintFilledRect(bb, Blitbuffer.isColor8(dark_gray), sx, oy + seg_y, thin, h, dark_gray)
+			end
+			local tsz = item.tw:getSize()
+			item.tw:paintTo(bb, sx + math.floor((sw - tsz.w) / 2), oy + seg_y + math.floor((h - tsz.h) / 2))
+		end
+		paintFrame(bb, ox + x0, oy + seg_y, self.inner_w, h, thin, black, r)
+	end
+
+	return y + h + self.tab_gap
+end
+
 function ReorderListPopup:build()
 	self:freeWidgets()
 	self._hit_boxes = {}
@@ -366,6 +496,7 @@ function ReorderListPopup:build()
 	local disabled_fg = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_GRAY_9 or dark_gray
 	local light_gray = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or dark_gray
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
+	local active_tab = self:getActiveTab()
 
 	local y = self.pad
 
@@ -387,15 +518,25 @@ function ReorderListPopup:build()
 	end
 	y = header_y + self.header_h + S(6)
 
+	-- Optional segmented tab bar
+	if self.has_tabs then
+		y = self:buildTabs(y)
+	end
+
 	-- Optional 1-line hint
-	if self.hint then
-		local hint_y = y
-		local hint_tw = self:textw(self.hint, self.f_small, self.inner_w, dark_gray)
-		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
-			local hsz = hint_tw:getSize()
-			hint_tw:paintTo(bb, ox + self.pad, oy + hint_y + math.floor((self.hint_h - hsz.h) / 2))
+	local hint_func = (active_tab and active_tab.hint_func) or self.hint_func
+	local hint_val = (active_tab and active_tab.hint ~= nil) and active_tab.hint or self.hint
+	local hint_text = type(hint_func) == "function" and hint_func(self) or hint_val
+	if self.hint_h > 0 then
+		if hint_text then
+			local hint_y = y
+			local hint_tw = self:textw(hint_text, self.f_small, self.inner_w, dark_gray)
+			self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+				local hsz = hint_tw:getSize()
+				hint_tw:paintTo(bb, ox + self.pad, oy + hint_y + math.floor((self.hint_h - hsz.h) / 2))
+			end
 		end
-		y = hint_y + self.hint_h + self.hint_gap
+		y = y + self.hint_h + self.hint_gap
 	end
 
 	-- Paginated rows
@@ -403,9 +544,10 @@ function ReorderListPopup:build()
 	local total_pages = math.max(1, math.ceil(#rows / self.per_page))
 	self.page = math.max(1, math.min(total_pages, self.page))
 	local list_top = y
+	local empty_text = (active_tab and active_tab.empty_text) or self.empty_text
 
-	if #rows == 0 and self.empty_text then
-		local empty_tw = self:textw(self.empty_text, self.f_small, self.inner_w - S(16), dark_gray)
+	if #rows == 0 and empty_text then
+		local empty_tw = self:textw(empty_text, self.f_small, self.inner_w - S(16), dark_gray)
 		self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
 			local esz = empty_tw:getSize()
 			empty_tw:paintTo(bb, ox + self.pad + math.floor((self.inner_w - esz.w) / 2), oy + list_top + math.floor((self.list_h - esz.h) / 2))
@@ -432,17 +574,21 @@ function ReorderListPopup:build()
 		self:onClose()
 	end)
 
+	local footer_left = (active_tab and active_tab.footer_left ~= nil) and active_tab.footer_left or self.footer_left
 	local left_tw, left_enabled, left_w
-	if self.footer_left then
+	if footer_left then
 		left_enabled = true
-		if type(self.footer_left.enabled_func) == "function" then
-			left_enabled = self.footer_left.enabled_func() and true or false
+		if type(footer_left.enabled_func) == "function" then
+			left_enabled = footer_left.enabled_func(self) and true or false
 		end
 		left_w = math.max(S(110), done_x - self.pad - S(10))
-		left_tw = self:textw(self.footer_left.text or "", self.f_small, left_w - S(12), left_enabled and black or disabled_fg)
-		if left_enabled and self.footer_left.on_tap then
+		local left_label = type(footer_left.text_func) == "function"
+			and footer_left.text_func(self)
+			or (footer_left.text or "")
+		left_tw = self:textw(left_label, self.f_small, left_w - S(12), left_enabled and black or disabled_fg)
+		if left_enabled and footer_left.on_tap then
 			self:addHitBox(self.pad, fy, left_w, fh, function()
-				self.footer_left.on_tap(self)
+				footer_left.on_tap(self)
 			end)
 		end
 	end

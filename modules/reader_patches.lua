@@ -177,6 +177,14 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
 
+		-- Defense-in-depth for per-book exclusive pinned dictionaries: even if
+		-- a lookup bypassed rawSdcv, drop non-pinned dictionary entries unless
+		-- the user explicitly triggered a temporary "Search with preset".
+		if not (dict_self and dict_self._floatingdictionary_preset_lookup_active)
+			and type(plugin.filterResultsToPinned) == "function" then
+			results = plugin:filterResultsToPinned(results)
+		end
+
 		-- No dictionary match for what is (now confirmed) a single-word/
 		-- single-token selection: still check X-Ray before falling back to
 		-- KOReader's normal "not found" handling.

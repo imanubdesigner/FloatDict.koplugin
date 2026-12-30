@@ -288,6 +288,9 @@ function CardRenderer.buildStyledPayload(plugin, opts)
 
 	local shown_word = opts.header_text
 	local meta_text = opts.meta_text or ""
+	if opts.pinned and meta_text ~= "" then
+		meta_text = "\xE2\x98\x85 " .. meta_text
+	end
 	local body_content = opts.body_html or ""
 	local css = opts.css or Styles.getBaseCss(doc_font_family, style_id, opts.is_rtl)
 	local has_header = (shown_word ~= nil and shown_word ~= "")

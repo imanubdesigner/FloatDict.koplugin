@@ -490,6 +490,10 @@ WordReview.SETTING_ENABLED_ON_RESUME = "floatingdictionary_wordreview_on_resume"
 -- Opt-in toggle (off by default): automatically record words looked up in the
 -- dictionary into this book's Word Review history without needing to tap Save.
 WordReview.SETTING_AUTO_SAVE_LOOKUPS = "floatingdictionary_wordreview_auto_save"
+-- Global Word Review scope setting (off by default): when true and the current
+-- book has pinned dictionaries, limit Word Review definitions to pinned
+-- dictionaries instead of searching all active dictionaries.
+WordReview.SETTING_PINNED_ONLY = "floatingdictionary_wordreview_pinned_only"
 
 -- Where review words are allowed to come from. Three independent modes:
 --   "saved"  -- only words the user explicitly added via the small
@@ -560,6 +564,57 @@ end
 
 function WordReview:setAutoSaveEnabled(enabled)
 	G_reader_settings:saveSetting(self.SETTING_AUTO_SAVE_LOOKUPS, enabled and true or false)
+end
+
+function WordReview:isPinnedOnlyEnabled()
+	return G_reader_settings:isTrue(self.SETTING_PINNED_ONLY)
+end
+
+function WordReview:setPinnedOnlyEnabled(enabled)
+	G_reader_settings:saveSetting(self.SETTING_PINNED_ONLY, enabled and true or false)
+	if type(G_reader_settings.flush) == "function" then
+		pcall(G_reader_settings.flush, G_reader_settings)
+	end
+end
+
+function WordReview:isPinnedOnlyActive(plugin)
+	if not self:isPinnedOnlyEnabled() then
+		return false
+	end
+	local pinned = plugin and type(plugin.getPinnedDictionaries) == "function"
+		and plugin:getPinnedDictionaries()
+		or {}
+	return #pinned > 0
+end
+
+-- Queries `word` for Word Review without being silently overridden by reading
+-- mode's per-book exclusive pinned filter in FastDict/rawSdcv.
+function WordReview:lookupWord(plugin, word, pinned_only)
+	local rd = plugin and plugin.ui and plugin.ui.dictionary
+	if not rd or type(rd.startSdcv) ~= "function" then
+		return false, nil
+	end
+	local dicts
+	if type(plugin.getWordReviewDictionaryNames) == "function" then
+		dicts = plugin:getWordReviewDictionaryNames(rd, pinned_only and true or false)
+	elseif type(plugin.getActiveDictionaryNames) == "function" then
+		dicts = plugin:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = not pinned_only })
+	elseif type(plugin.getDictionaryOrderSetting) == "function" then
+		dicts = plugin:getDictionaryOrderSetting()
+	end
+	if type(dicts) ~= "table" or #dicts == 0 then
+		return true, {}
+	end
+	local saved_msg = rd.lookup_progress_msg
+	local prev_explicit = rd._floatingdictionary_explicit_dict_lookup
+	rd.lookup_progress_msg = nil
+	rd._floatingdictionary_explicit_dict_lookup = true
+	local ok, results = pcall(function()
+		return rd:startSdcv(word, dicts, false)
+	end)
+	rd._floatingdictionary_explicit_dict_lookup = prev_explicit
+	rd.lookup_progress_msg = saved_msg
+	return ok, results
 end
 
 -- Menu items for the "Word review" submenu, to be nested under the plugin's
@@ -716,6 +771,17 @@ function WordReview:genMenu(plugin)
 				end,
 			},
 		},
+		separator = true,
+	})
+	table.insert(items, {
+		text = _("Use only pinned dictionaries"),
+		help_text = _("When the current book has pinned dictionaries, limit Word Review definitions to those dictionaries instead of searching all active dictionaries."),
+		checked_func = function()
+			return self:isPinnedOnlyEnabled()
+		end,
+		callback = function()
+			self:setPinnedOnlyEnabled(not self:isPinnedOnlyEnabled())
+		end,
 	})
 
 	return items
@@ -1240,29 +1306,48 @@ function WordReview:pickFallbackWord(plugin)
 		end
 	end
 
-	-- Respects KOReader's currently active dictionaries (active preset/profile,
-	-- dicts_order, per-book preferred/disabled dicts) so fallback words only
-	-- come from dictionaries enabled for the current book.
-	local active = plugin.getActiveDictionaryNames
-		and plugin:getActiveDictionaryNames(rd)
-		or plugin:getDictionaryOrderSetting()
-	if type(active) ~= "table" or #active == 0 then
-		return nil
-	end
-
-	for _ = 1, FALLBACK_SAMPLE_ATTEMPTS do
-		for _, dict_name in ipairs(active) do
-			local ok, ifo_path = pcall(findIfoFileForDictionary, data_dirs, dict_name)
-			if ok and ifo_path then
-				local ok2, word = pcall(randomWordFromIdx, ifo_path)
-				if ok2 and word and word ~= "" then
-					return { word = word, from_fallback = true }
+	local function sampleFromDicts(dict_list)
+		if type(dict_list) ~= "table" or #dict_list == 0 then
+			return nil
+		end
+		for _ = 1, FALLBACK_SAMPLE_ATTEMPTS do
+			for _, dict_name in ipairs(dict_list) do
+				local ok, ifo_path = pcall(findIfoFileForDictionary, data_dirs, dict_name)
+				if ok and ifo_path then
+					local ok2, word = pcall(randomWordFromIdx, ifo_path)
+					if ok2 and word and word ~= "" then
+						return { word = word, from_fallback = true }
+					end
 				end
 			end
 		end
+		return nil
 	end
 
-	return nil
+	-- When the open book has pinned dictionaries, prefer sampling random
+	-- headwords from those pinned dictionaries so they match the book's
+	-- language, falling back to all active dictionaries only if none of the
+	-- pinned dictionaries has a readable uncompressed .idx (and Word Review
+	-- is not restricted to pinned-only mode).
+	local pinned = type(plugin.getPinnedDictionaries) == "function"
+		and plugin:getPinnedDictionaries()
+		or {}
+	if #pinned > 0 then
+		local picked = sampleFromDicts(pinned)
+		if picked then
+			return picked
+		end
+		if self:isPinnedOnlyActive(plugin) then
+			return nil
+		end
+	end
+
+	local active = type(plugin.getWordReviewDictionaryNames) == "function"
+		and plugin:getWordReviewDictionaryNames(rd, false)
+		or (plugin.getActiveDictionaryNames
+			and plugin:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = true })
+			or plugin:getDictionaryOrderSetting())
+	return sampleFromDicts(active)
 end
 
 -- Top-level entry point: returns { word = "...", from_fallback = bool,
@@ -1413,20 +1498,8 @@ function WordReview:maybeShowReview(plugin, trigger)
 		return
 	end
 
-	-- Look up only across KOReader's currently active dictionaries (respecting
-	-- dictionary presets, profiles, and per-book disabled/preferred dicts).
-	local active = plugin.getActiveDictionaryNames
-		and plugin:getActiveDictionaryNames(rd)
-		or plugin:getDictionaryOrderSetting()
-	if type(active) ~= "table" or #active == 0 then
-		return
-	end
-	local saved_msg = rd.lookup_progress_msg
-	rd.lookup_progress_msg = nil
-	local ok, results = pcall(function()
-		return rd:startSdcv(choice.word, active, false)
-	end)
-	rd.lookup_progress_msg = saved_msg
+	local use_pinned_only = self:isPinnedOnlyActive(plugin)
+	local ok, results = self:lookupWord(plugin, choice.word, use_pinned_only)
 
 	if not ok or not results or type(results) ~= "table" or #results == 0 then
 		logger.warn("WordReview: lookup failed for review word:", choice.word)
@@ -1451,7 +1524,7 @@ function WordReview:maybeShowReview(plugin, trigger)
 	-- supports, all report `word` on their result the same way).
 	if choice.history_key then
 		local ok_resolve, resolved_word = pcall(function()
-			return plugin:getResolvedLookupWord(choice.word, results)
+			return plugin:getResolvedLookupWord(choice.word, results, { pinned_only = use_pinned_only })
 		end)
 		if ok_resolve and resolved_word and resolved_word ~= "" then
 			local ok_migrate, err_migrate = pcall(function()
@@ -1463,7 +1536,14 @@ function WordReview:maybeShowReview(plugin, trigger)
 		end
 	end
 
-	plugin:showReviewPopup(choice.word, results)
+	plugin:showReviewPopup(choice.word, results, {
+		pinned_only = use_pinned_only,
+		on_toggle_scope = function(new_pinned_only)
+			self:setPinnedOnlyEnabled(new_pinned_only)
+			local ok2, fresh = self:lookupWord(plugin, choice.word, self:isPinnedOnlyActive(plugin))
+			return ok2 and fresh or nil
+		end,
+	})
 end
 
 -------------------------------------------------------------------------------
@@ -2508,6 +2588,50 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		}))
 	end
 
+	local function hasBookPins()
+		if not (plugin and plugin.ui and plugin.ui.doc_settings) then
+			return false
+		end
+		local pinned = type(plugin.getPinnedDictionaries) == "function"
+			and plugin:getPinnedDictionaries()
+			or {}
+		return #pinned > 0
+	end
+
+	local function loadDefinitions(word_text, pinned_only)
+		local ok, results = self:lookupWord(plugin, word_text, pinned_only)
+		local entries = {}
+		if ok and type(results) == "table" then
+			local ordered_list
+			if type(plugin.orderReviewResults) == "function" then
+				local preview_entries = plugin:orderReviewResults(results, pinned_only)
+				ordered_list = {}
+				for _, entry in ipairs(preview_entries or {}) do
+					if entry and entry.result then
+						table.insert(ordered_list, entry.result)
+					end
+				end
+			else
+				ordered_list = results
+			end
+			local is_pinned_fn = type(plugin.isDictionaryPinned) == "function"
+			for _, r in ipairs(ordered_list) do
+				if r and not r.no_result and not r._is_xray and r.definition and r.definition ~= "" then
+					local text = stripHtml(r.definition)
+					if text ~= "" then
+						local dname = r.dict or ""
+						table.insert(entries, {
+							dict = dname,
+							text = text,
+							pinned = (is_pinned_fn and dname ~= "" and plugin:isDictionaryPinned(dname)) and true or false,
+						})
+					end
+				end
+			end
+		end
+		return entries
+	end
+
 	-- Flips between the context card and the definition card, any number of
 	-- times, in either direction -- tapping "See Definition" does a real
 	-- dictionary lookup (once per visit) the first time, then swaps this
@@ -2522,30 +2646,9 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		local row = rows[index]
 		local rd = plugin.ui and plugin.ui.dictionary
 		if not rd then return end
-		local active = plugin.getActiveDictionaryNames
-			and plugin:getActiveDictionaryNames(rd)
-			or plugin:getDictionaryOrderSetting()
-		if type(active) ~= "table" or #active == 0 then
-			if plugin.notify then
-				plugin:notify(T(_("No definition found for \"%1\"."), row.word))
-			end
-			return
-		end
-		local ok, results = pcall(function()
-			return rd:startSdcv(row.word, active, false)
-		end)
-		local entries = {}
-		if ok and results and type(results) == "table" then
-			for _, r in ipairs(results) do
-				if r and r.definition and r.definition ~= "" then
-					local text = stripHtml(r.definition)
-					if text ~= "" then
-						table.insert(entries, { dict = r.dict or "", text = text })
-					end
-				end
-			end
-		end
-		if #entries > 0 then
+		local pinned_only = self:isPinnedOnlyActive(plugin)
+		local entries = loadDefinitions(row.word, pinned_only)
+		if #entries > 0 or pinned_only then
 			definition_entries = entries
 			dict_index = 1
 			definition_mode = true
@@ -2553,6 +2656,28 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		elseif plugin.notify then
 			plugin:notify(T(_("No definition found for \"%1\"."), row.word))
 		end
+	end
+
+	local function toggleDefinitionScope()
+		if not hasBookPins() then
+			return
+		end
+		local active_dict = (definition_entries and definition_entries[dict_index])
+			and definition_entries[dict_index].dict
+			or nil
+		self:setPinnedOnlyEnabled(not self:isPinnedOnlyEnabled())
+		local entries = loadDefinitions(rows[index].word, self:isPinnedOnlyActive(plugin))
+		definition_entries = entries
+		dict_index = 1
+		if active_dict and #entries > 0 then
+			for i, entry in ipairs(entries) do
+				if entry.dict == active_dict then
+					dict_index = i
+					break
+				end
+			end
+		end
+		rebuild()
 	end
 
 	-- Cycles through definition_entries -- one per installed dictionary that
@@ -2593,21 +2718,25 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		-- switchDict).
 		local header_right
 		if definition_mode and definition_entries then
-			local dict_face = Font:getFace("cfont", UI_FONT_SIZE - 3)
-			local counter_text = T(_("%1/%2"), dict_index, #definition_entries)
-			if #definition_entries > 1 then
-				local counter_widget = TextWidget:new({ text = counter_text, face = dict_face, fgcolor = COLOR_NAV_TEXT })
-				local prev_dict_btn = textButton("‹", UI_FONT_SIZE - 2, true, COLOR_NAV_TEXT, function() switchDict(-1) end)
-				local next_dict_btn = textButton("›", UI_FONT_SIZE - 2, true, COLOR_NAV_TEXT, function() switchDict(1) end)
-				header_right = HorizontalGroup:new({
-					prev_dict_btn,
-					HorizontalSpan:new({ width = Screen:scaleBySize(6) }),
-					counter_widget,
-					HorizontalSpan:new({ width = Screen:scaleBySize(6) }),
-					next_dict_btn,
-				})
+			if #definition_entries == 0 then
+				header_right = HorizontalSpan:new({ width = 0 })
 			else
-				header_right = TextWidget:new({ text = counter_text, face = dict_face, fgcolor = COLOR_NAV_TEXT })
+				local dict_face = Font:getFace("cfont", UI_FONT_SIZE - 3)
+				local counter_text = T(_("%1/%2"), dict_index, #definition_entries)
+				if #definition_entries > 1 then
+					local counter_widget = TextWidget:new({ text = counter_text, face = dict_face, fgcolor = COLOR_NAV_TEXT })
+					local prev_dict_btn = textButton("‹", UI_FONT_SIZE - 2, true, COLOR_NAV_TEXT, function() switchDict(-1) end)
+					local next_dict_btn = textButton("›", UI_FONT_SIZE - 2, true, COLOR_NAV_TEXT, function() switchDict(1) end)
+					header_right = HorizontalGroup:new({
+						prev_dict_btn,
+						HorizontalSpan:new({ width = Screen:scaleBySize(6) }),
+						counter_widget,
+						HorizontalSpan:new({ width = Screen:scaleBySize(6) }),
+						next_dict_btn,
+					})
+				else
+					header_right = TextWidget:new({ text = counter_text, face = dict_face, fgcolor = COLOR_NAV_TEXT })
+				end
 			end
 		else
 			header_right = TextWidget:new({
@@ -2617,6 +2746,65 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			})
 		end
 		local card_header = edgeRow(see_def_btn, header_right, card_inner_w, Screen:scaleBySize(28))
+
+		-- Definition metadata + quick scope toggle ("All" <-> "★ Pinned")
+		-- shown only in definition_mode. The scope chip appears only when the
+		-- open book has >= 1 pinned dictionary; its outer hit area stays >=44dp
+		-- tall for reliable e-ink tapping while keeping the visual chip sleek.
+		local def_meta_row
+		if definition_mode then
+			local has_pins = hasBookPins()
+			local pinned_only_active = has_pins and self:isPinnedOnlyEnabled()
+			local scope_btn
+			local scope_w = 0
+			local meta_row_h = Screen:scaleBySize(28)
+			if has_pins then
+				meta_row_h = Screen:scaleBySize(44)
+				local chip_label = pinned_only_active and ("\xE2\x98\x85 " .. _("Pinned")) or _("All")
+				local chip_tw = TextWidget:new({
+					text = chip_label,
+					face = Font:getFace("cfont", UI_FONT_SIZE - 4),
+					bold = pinned_only_active,
+					fgcolor = pinned_only_active and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
+				})
+				local chip_frame = FrameContainer:new({
+					background = pinned_only_active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
+					bordersize = HAIRLINE,
+					color = Blitbuffer.COLOR_BLACK,
+					radius = 0,
+					padding_left = Screen:scaleBySize(8),
+					padding_right = Screen:scaleBySize(8),
+					padding_top = Screen:scaleBySize(3),
+					padding_bottom = Screen:scaleBySize(3),
+					chip_tw,
+				})
+				local chip_sz = chip_frame:getSize()
+				local hit_w = math.max(Screen:scaleBySize(44), chip_sz.w + Screen:scaleBySize(6))
+				local hit_container = CenterContainer:new({
+					dimen = Geom:new({ w = hit_w, h = meta_row_h }),
+					chip_frame,
+				})
+				scope_btn = wrapTappable(hit_container, toggleDefinitionScope)
+				scope_w = hit_w + Screen:scaleBySize(8)
+			end
+
+			local cur_entry = definition_entries and definition_entries[dict_index]
+			local dict_label = ""
+			if cur_entry and cur_entry.dict and cur_entry.dict ~= "" then
+				dict_label = cur_entry.pinned and ("\xE2\x98\x85 " .. cur_entry.dict) or cur_entry.dict
+			end
+			local dict_face = Font:getFace("cfont", UI_FONT_SIZE - 4)
+			local dict_max_w = math.max(Screen:scaleBySize(40), card_inner_w - scope_w)
+			local dict_widget = dict_label ~= "" and TextWidget:new({
+				text = fitWordInBox(dict_label, dict_face, dict_max_w),
+				face = dict_face,
+				fgcolor = COLOR_MUTED,
+			}) or nil
+
+			if dict_widget or scope_btn then
+				def_meta_row = edgeRow(dict_widget, scope_btn, card_inner_w, meta_row_h)
+			end
+		end
 
 		local word_face = fitFaceToWidth(row.word, "cfont", card_inner_w, 34, 18)
 		local word_widget = TextWidget:new({
@@ -2644,20 +2832,34 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		local body_widget
 		local body_scroll_container
 		if definition_mode then
-			local def_widget = TextBoxWidget:new({
-				text = definition_entries[dict_index].text,
-				face = Font:getFace("cfont", 16),
-				width = card_inner_w,
-				alignment = "left",
-			})
-			if def_widget:getSize().h > reference_body_h then
-				body_scroll_container = ScrollableContainer:new({
-					dimen = Geom:new({ w = card_inner_w, h = reference_body_h }),
-					def_widget,
+			local cur_entry = definition_entries and definition_entries[dict_index]
+			if cur_entry then
+				local def_widget = TextBoxWidget:new({
+					text = cur_entry.text,
+					face = Font:getFace("cfont", 16),
+					width = card_inner_w,
+					alignment = "left",
 				})
-				body_widget = body_scroll_container
+				if def_widget:getSize().h > reference_body_h then
+					body_scroll_container = ScrollableContainer:new({
+						dimen = Geom:new({ w = card_inner_w, h = reference_body_h }),
+						def_widget,
+					})
+					body_widget = body_scroll_container
+				else
+					body_widget = def_widget
+				end
 			else
-				body_widget = def_widget
+				local empty_msg = self:isPinnedOnlyActive(plugin)
+					and _("No definition in pinned dictionaries.")
+					or _("No definition found.")
+				body_widget = TextBoxWidget:new({
+					text = empty_msg,
+					face = Font:getFace("cfont", 16),
+					width = card_inner_w,
+					alignment = "center",
+					fgcolor = COLOR_MUTED,
+				})
 			end
 		else
 			body_widget = context_widget
@@ -2705,11 +2907,17 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			card_header,
 			VerticalSpan:new({ width = SECTION_GAP }),
 			hairline(card_inner_w),
-			VerticalSpan:new({ width = SECTION_GAP * 4 }),
-			word_row,
-			VerticalSpan:new({ width = SECTION_GAP * 4 }),
-			body_widget,
 		}
+		if def_meta_row then
+			table.insert(card_children, VerticalSpan:new({ width = Screen:scaleBySize(2) }))
+			table.insert(card_children, def_meta_row)
+			table.insert(card_children, VerticalSpan:new({ width = SECTION_GAP * 2 }))
+		else
+			table.insert(card_children, VerticalSpan:new({ width = SECTION_GAP * 4 }))
+		end
+		table.insert(card_children, word_row)
+		table.insert(card_children, VerticalSpan:new({ width = SECTION_GAP * 4 }))
+		table.insert(card_children, body_widget)
 		if not definition_mode then
 			local book_label = row.book_title or ""
 			if row.book_author and row.book_author ~= "" then

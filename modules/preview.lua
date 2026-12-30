@@ -1,4 +1,5 @@
 local Device = require("device")
+local T = require("ffi/util").template
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
@@ -37,9 +38,16 @@ local Screen = Device.screen
 -- When `rank_map` is explicitly supplied (the user configured a custom
 -- FloatDict "Dictionary order"), entries are stable-sorted by ascending rank
 -- with KOReader's original order as tie-breaker and for unranked dictionaries.
+-- Per-book `preferred_dicts` (KOReader's native `preferred_dictionaries`)
+-- always take priority ahead of `rank_map`, preserving the exact order in
+-- which pinned dictionaries appear in `preferred_dicts`. When `pinned_only` is
+-- true and `preferred_dicts` is non-empty, non-pinned dictionaries are
+-- excluded (while synthetic `_is_xray` entries remain controlled by X-Ray
+-- integration).
 -- `translation_first` is kept only for backward compatibility.
-local function buildPreviewResults(results, translation_first, rank_map, xray_position)
+local function buildPreviewResults(results, translation_first, rank_map, xray_position, preferred_dicts, pinned_only)
 	local preview_results = {}
+	local filtered_by_pinned_only = false
 
 	if type(results) ~= "table" then
 		return preview_results
@@ -91,6 +99,71 @@ local function buildPreviewResults(results, translation_first, rank_map, xray_po
 		end)
 	end
 
+	-- Per-book preferred_dictionaries always take absolute precedence over
+	-- custom Dictionary order (rank_map), preserving the pinned order. When
+	-- pinned_only is true, non-pinned dictionaries are dropped (keeping
+	-- synthetic _is_xray entries so X-Ray stays independently configurable).
+	if type(preferred_dicts) == "table" and #preferred_dicts > 0 then
+		local preferred_rank = {}
+		for pos, name in ipairs(preferred_dicts) do
+			if type(name) == "string" and name ~= "" and not preferred_rank[name] then
+				preferred_rank[name] = pos
+			end
+		end
+		if next(preferred_rank) ~= nil then
+			local pinned_entries = {}
+			local other_entries = {}
+			local dropped_unpinned = false
+			for pos, entry in ipairs(preview_results) do
+				local res = entry.result
+				local p_rank = res and not res._is_xray and preferred_rank[res.dict] or nil
+				if p_rank then
+					entry._preferred_rank = p_rank
+					entry._preferred_pos = pos
+					table.insert(pinned_entries, entry)
+				elseif pinned_only and not (res and res._is_xray) then
+					dropped_unpinned = true
+				else
+					table.insert(other_entries, entry)
+				end
+			end
+			if pinned_only then
+				filtered_by_pinned_only = dropped_unpinned
+				table.sort(pinned_entries, function(a, b)
+					if a._preferred_rank ~= b._preferred_rank then
+						return a._preferred_rank < b._preferred_rank
+					end
+					return a._preferred_pos < b._preferred_pos
+				end)
+				preview_results = {}
+				for _, entry in ipairs(pinned_entries) do
+					entry._preferred_rank = nil
+					entry._preferred_pos = nil
+					table.insert(preview_results, entry)
+				end
+				for _, entry in ipairs(other_entries) do
+					table.insert(preview_results, entry)
+				end
+			elseif #pinned_entries > 0 then
+				table.sort(pinned_entries, function(a, b)
+					if a._preferred_rank ~= b._preferred_rank then
+						return a._preferred_rank < b._preferred_rank
+					end
+					return a._preferred_pos < b._preferred_pos
+				end)
+				preview_results = {}
+				for _, entry in ipairs(pinned_entries) do
+					entry._preferred_rank = nil
+					entry._preferred_pos = nil
+					table.insert(preview_results, entry)
+				end
+				for _, entry in ipairs(other_entries) do
+					table.insert(preview_results, entry)
+				end
+			end
+		end
+	end
+
 	-- Keep synthetic X-Ray entries pinned according to X-Ray position setting
 	-- even when a custom Dictionary order rank_map is active.
 	if xray_position == C.XRAY_POSITION_FIRST or xray_position == C.XRAY_POSITION_LAST then
@@ -117,11 +190,15 @@ local function buildPreviewResults(results, translation_first, rank_map, xray_po
 
 	-- When no dictionary matched, keep a single placeholder preview so the user
 	-- can still use the left action or open the original dictionary popup.
+	-- Never re-inject a non-pinned dictionary that was explicitly excluded by
+	-- pinned_only mode.
 	if #preview_results == 0 and results[1] then
-		table.insert(preview_results, {
-			result = results[1],
-			source_index = 1,
-		})
+		if not filtered_by_pinned_only or results[1].no_result then
+			table.insert(preview_results, {
+				result = results[1],
+				source_index = 1,
+			})
+		end
 	end
 
 	return preview_results
@@ -348,6 +425,12 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 	end
 
 	local has_multi_results = (not result.no_result and result_count and result_count > 1) and true or false
+	local is_real_dict = (not result.no_result and not result._is_xray
+		and type(result.dict) == "string" and result.dict ~= "") and true or false
+	local is_pinned = (is_real_dict and type(self.isDictionaryPinned) == "function"
+		and self:isDictionaryPinned(result.dict)) and true or false
+	local can_open_dict_menu = (not result.no_result
+		and (has_multi_results or (not result._is_xray and (result_count or 1) >= 1))) and true or false
 	local counter_text = (not minimal and has_multi_results)
 		and string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
 		or nil
@@ -405,10 +488,11 @@ function FloatingDictionary:buildPreviewPayload(word, result, result_index, resu
 		counter_text = counter_text,
 		pron_text = pron_text,
 		meta_text = dict_name,
+		pinned = is_pinned,
 		body_html = definition_html,
 		css = css,
 		html_resource_directory = result.dictionary_resource_directory,
-		interactive_meta = has_multi_results,
+		interactive_meta = can_open_dict_menu,
 	})
 end
 
@@ -423,12 +507,23 @@ end
 -- Falls back to the originally looked-up word (getSearchText's own
 -- word-or-result.word logic) if, for any reason, no usable preview entry
 -- can be determined -- so a lookup is never silently dropped from history.
-function FloatingDictionary:getResolvedLookupWord(word, results)
+function FloatingDictionary:getResolvedLookupWord(word, results, opts)
+	local pinned_only
+	if type(opts) == "table" and opts.pinned_only ~= nil then
+		pinned_only = opts.pinned_only and true or false
+	else
+		pinned_only = type(self.isPinnedDictionariesOnlyEnabled) == "function"
+			and self:isPinnedDictionariesOnlyEnabled()
+			or false
+	end
 	local ok, preview_results = pcall(
 		buildPreviewResults,
 		results,
 		false,
-		self:getDictionaryRankMap()
+		self:getDictionaryRankMap(),
+		nil,
+		type(self.getPinnedDictionaries) == "function" and self:getPinnedDictionaries() or nil,
+		pinned_only
 	)
 
 	if ok and preview_results then
@@ -604,12 +699,23 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 	local word, results, boxes, link, dict_close_callback =
 		top.word, top.results, top.boxes, top.link, top.dict_close_callback
 
-	local preview_results = buildPreviewResults(
-		results,
-		false,
-		self:getDictionaryRankMap(),
-		type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil
-	)
+	local function rebuildPreviewResults()
+		local preset_active = dict_self and dict_self._floatingdictionary_preset_lookup_active
+		local pinned_only = (not preset_active)
+			and type(self.isPinnedDictionariesOnlyEnabled) == "function"
+			and self:isPinnedDictionariesOnlyEnabled()
+			or false
+		return buildPreviewResults(
+			results,
+			false,
+			self:getDictionaryRankMap(),
+			type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil,
+			(not preset_active) and type(self.getPinnedDictionaries) == "function" and self:getPinnedDictionaries() or nil,
+			pinned_only
+		)
+	end
+
+	local preview_results = rebuildPreviewResults()
 	local anchor_top = self.cascade_anchor_top
 	local preview_count = #preview_results
 
@@ -739,11 +845,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		results = merged_results
 		top.word = target_word
 		top.results = merged_results
-		preview_results = buildPreviewResults(
-			results,
-			false,
-			self:getDictionaryRankMap()
-		)
+		preview_results = rebuildPreviewResults()
 		preview_count = #preview_results
 		if breadcrumb_labels then
 			breadcrumb_labels[depth] = target_word
@@ -785,8 +887,11 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			ordered_results[i] = entry.result
 		end
 
+		local can_open_results_menu = (preview_count > 1)
+			or (preview_count == 1 and not result.no_result and not result._is_xray)
+
 		local function showDictionaryResultsMenu()
-			if preview_count <= 1 then
+			if preview_count < 1 then
 				return true
 			end
 			local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
@@ -797,9 +902,15 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			local right_width = math.floor(menu_width * 0.5)
 			local button_dialog
 			local rows = {}
+			local is_pinned_fn = type(self.isDictionaryPinned) == "function"
 			for idx, entry in ipairs(preview_results) do
 				local entry_res = entry.result or {}
 				local bold = (idx == current_index)
+				local entry_dict = entry_res.dict or _("Dictionary")
+				local entry_pinned = is_pinned_fn and not entry_res._is_xray and not entry_res.no_result
+					and type(entry_res.dict) == "string" and entry_res.dict ~= ""
+					and self:isDictionaryPinned(entry_res.dict)
+				local entry_dict_label = entry_pinned and ("\xE2\x98\x85 " .. entry_dict) or entry_dict
 				local function jumpToEntry()
 					if button_dialog then
 						UIManager:close(button_dialog)
@@ -812,17 +923,71 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 						font_size = 18,
 						font_bold = bold,
 						align = "left",
+						padding_v = Screen:scaleBySize(10),
 						callback = jumpToEntry,
 					},
 					{
-						text = entry_res.dict or _("Dictionary"),
+						text = entry_dict_label,
 						font_size = 18,
 						font_bold = bold,
 						width = right_width,
+						padding_v = Screen:scaleBySize(10),
 						callback = jumpToEntry,
 					},
 				})
 			end
+
+			local can_pin_current = (self.ui and self.ui.doc_settings) ~= nil
+				and not result.no_result
+				and not result._is_xray
+				and type(result.dict) == "string" and result.dict ~= ""
+				and type(self.togglePinnedDictionary) == "function"
+			if can_pin_current then
+				local active_dict = result.dict
+				local active_source_index = preview_entry.source_index
+				local is_current_pinned = is_pinned_fn and self:isDictionaryPinned(active_dict)
+				table.insert(rows, {
+					{
+						text = is_current_pinned
+							and ("\xE2\x98\x85 " .. _("Unpin"))
+							or ("\xE2\x98\x86 " .. _("Pin for this book")),
+						font_size = 18,
+						font_bold = true,
+						padding_v = Screen:scaleBySize(10),
+						callback = function()
+							if button_dialog then
+								UIManager:close(button_dialog)
+							end
+							local toggled_ok, now_pinned = self:togglePinnedDictionary(active_dict)
+							if not toggled_ok then
+								return
+							end
+							preview_results = rebuildPreviewResults()
+							preview_count = #preview_results
+							if preview_count == 0 then
+								self:popCard()
+							else
+								local new_index = 1
+								for new_idx, new_entry in ipairs(preview_results) do
+									if (active_source_index and new_entry.source_index == active_source_index)
+										or (new_entry.result and new_entry.result.dict == active_dict) then
+										new_index = new_idx
+										break
+									end
+								end
+								showResult(new_index)
+							end
+							if type(self.notify) == "function" then
+								local msg = now_pinned
+									and T(_("Pinned \"%1\" for this book."), active_dict)
+									or T(_("Unpinned \"%1\"."), active_dict)
+								self:notify(msg)
+							end
+						end,
+					},
+				})
+			end
+
 			button_dialog = ButtonDialog:new({
 				width = menu_width,
 				buttons = rows,
@@ -857,7 +1022,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			local dict_tab = {
 				label = _("Dictionary"),
 				active = true,
-				callback = preview_count > 1 and showDictionaryResultsMenu or nil,
+				callback = can_open_results_menu and showDictionaryResultsMenu or nil,
 			}
 			if kindle_tab_icons then
 				local dict_icon = self:getActionCustomIcon(C.ACTION_KINDLE_DICTIONARY)
@@ -1120,7 +1285,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 			lookup_word_callback = function(text)
 				return self:lookupSelectedWord(dict_self, text)
 			end,
-			open_results_menu_callback = preview_count > 1 and showDictionaryResultsMenu or nil,
+			open_results_menu_callback = can_open_results_menu and showDictionaryResultsMenu or nil,
 			actions = action_specs,
 			open_callback = function()
 				return openFullPopup(current_index)
@@ -1210,13 +1375,66 @@ FloatingDictionary.showFootnotePreview = FloatingDictionary.showPreview
 -- a review card is deliberately its own, self-contained little session, so
 -- it can never interfere with (or be interfered with by) an in-progress
 -- cascade of real lookups, and closing it never needs to touch that state.
-function FloatingDictionary:showReviewPopup(word, results)
-	local preview_results = buildPreviewResults(
+function FloatingDictionary:orderReviewResults(results, pinned_only)
+	return buildPreviewResults(
 		results,
 		false,
-		self:getDictionaryRankMap(),
-		type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil
+		type(self.getDictionaryRankMap) == "function" and self:getDictionaryRankMap() or nil,
+		nil,
+		type(self.getPinnedDictionaries) == "function" and self:getPinnedDictionaries() or nil,
+		pinned_only and true or false
 	)
+end
+
+function FloatingDictionary:showReviewPopup(word, results, opts)
+	opts = opts or {}
+	local raw_results = results
+	local function getPinnedList()
+		if type(self.getPinnedDictionaries) == "function" then
+			return self:getPinnedDictionaries()
+		end
+		return {}
+	end
+	local function hasBookPins()
+		return (self.ui and self.ui.doc_settings) ~= nil and #getPinnedList() > 0
+	end
+	local review_pinned_only
+	if opts.pinned_only ~= nil then
+		review_pinned_only = (opts.pinned_only and hasBookPins()) and true or false
+	elseif hasBookPins() and G_reader_settings and type(G_reader_settings.isTrue) == "function" then
+		review_pinned_only = G_reader_settings:isTrue(C.SETTING_WORDREVIEW_PINNED_ONLY)
+	else
+		review_pinned_only = false
+	end
+
+	local function makeEmptyPinnedEntry()
+		return {
+			result = {
+				word = word,
+				dict = _("Pinned dictionaries"),
+				definition = "<p>" .. U.htmlEscape(_("No definition in pinned dictionaries.")) .. "</p>",
+				_review_empty_pinned = true,
+			},
+			source_index = 1,
+		}
+	end
+
+	local function rebuildReviewPreview(source_results, pinned_only_flag)
+		local list = buildPreviewResults(
+			source_results,
+			false,
+			type(self.getDictionaryRankMap) == "function" and self:getDictionaryRankMap() or nil,
+			type(self.getXRayResultPosition) == "function" and self:getXRayResultPosition() or nil,
+			getPinnedList(),
+			pinned_only_flag and true or false
+		)
+		if #list == 0 and pinned_only_flag and hasBookPins() then
+			return { makeEmptyPinnedEntry() }
+		end
+		return list
+	end
+
+	local preview_results = rebuildReviewPreview(raw_results, review_pinned_only)
 	local preview_count = #preview_results
 	if preview_count <= 0 then
 		return true
@@ -1357,6 +1575,145 @@ function FloatingDictionary:showReviewPopup(word, results)
 			table.insert(action_specs, next_action_spec)
 		end
 
+		local has_pins = hasBookPins()
+		local can_open_results_menu = (preview_count > 1) or has_pins
+
+		local function lookupReviewForScope(next_pinned_only)
+			if type(opts.on_toggle_scope) == "function" then
+				return opts.on_toggle_scope(next_pinned_only)
+			end
+			if G_reader_settings and type(G_reader_settings.saveSetting) == "function" then
+				G_reader_settings:saveSetting(C.SETTING_WORDREVIEW_PINNED_ONLY, next_pinned_only and true or false)
+				if type(G_reader_settings.flush) == "function" then
+					pcall(G_reader_settings.flush, G_reader_settings)
+				end
+			end
+			local rd = self.ui and self.ui.dictionary
+			if rd and type(rd.startSdcv) == "function" then
+				local dicts = type(self.getWordReviewDictionaryNames) == "function"
+					and self:getWordReviewDictionaryNames(rd, next_pinned_only)
+					or (type(self.getActiveDictionaryNames) == "function"
+						and self:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = not next_pinned_only })
+						or nil)
+				if type(dicts) == "table" and #dicts > 0 then
+					local saved_msg = rd.lookup_progress_msg
+					local prev_explicit = rd._floatingdictionary_explicit_dict_lookup
+					rd.lookup_progress_msg = nil
+					rd._floatingdictionary_explicit_dict_lookup = true
+					local ok_sdcv, fresh = pcall(rd.startSdcv, rd, word, dicts, false)
+					rd._floatingdictionary_explicit_dict_lookup = prev_explicit
+					rd.lookup_progress_msg = saved_msg
+					if ok_sdcv and type(fresh) == "table" then
+						return fresh
+					end
+				end
+			end
+			return raw_results
+		end
+
+		local function showReviewResultsMenu()
+			if not can_open_results_menu then
+				return true
+			end
+			local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+			if not ok_bd or not ButtonDialog then
+				return false
+			end
+			local menu_width = math.floor(Screen:getWidth() * 0.78)
+			local right_width = math.floor(menu_width * 0.5)
+			local button_dialog
+			local rows = {}
+			local is_pinned_fn = type(self.isDictionaryPinned) == "function"
+			for idx, entry in ipairs(preview_results) do
+				local entry_res = entry.result or {}
+				if not entry_res._review_empty_pinned then
+					local bold = (idx == current_index)
+					local entry_dict = entry_res.dict or _("Dictionary")
+					local entry_pinned = is_pinned_fn and not entry_res._is_xray and not entry_res.no_result
+						and type(entry_res.dict) == "string" and entry_res.dict ~= ""
+						and self:isDictionaryPinned(entry_res.dict)
+					local entry_dict_label = entry_pinned and ("\xE2\x98\x85 " .. entry_dict) or entry_dict
+					local function jumpToEntry()
+						if button_dialog then
+							UIManager:close(button_dialog)
+						end
+						showReviewResult(idx)
+					end
+					table.insert(rows, {
+						{
+							text = entry_res.word or word or "",
+							font_size = 18,
+							font_bold = bold,
+							align = "left",
+							padding_v = Screen:scaleBySize(10),
+							callback = jumpToEntry,
+						},
+						{
+							text = entry_dict_label,
+							font_size = 18,
+							font_bold = bold,
+							width = right_width,
+							padding_v = Screen:scaleBySize(10),
+							callback = jumpToEntry,
+						},
+					})
+				end
+			end
+
+			if has_pins then
+				table.insert(rows, {
+					{
+						text = review_pinned_only
+							and _("Use all dictionaries")
+							or ("\xE2\x98\x85 " .. _("Use pinned dictionaries only")),
+						font_size = 18,
+						font_bold = true,
+						padding_v = Screen:scaleBySize(10),
+						callback = function()
+							if button_dialog then
+								UIManager:close(button_dialog)
+							end
+							local next_pinned_only = not review_pinned_only
+							local active_dict = result and not result._review_empty_pinned and result.dict or nil
+							local fresh_results = lookupReviewForScope(next_pinned_only)
+							local candidate_results = type(fresh_results) == "table" and fresh_results or raw_results
+							local next_preview = rebuildReviewPreview(candidate_results, next_pinned_only)
+							if #next_preview == 0 then
+								if type(self.notify) == "function" then
+									self:notify(T(_("No definition found for \"%1\"."), word))
+								end
+								return
+							end
+							review_pinned_only = next_pinned_only
+							raw_results = candidate_results
+							preview_results = next_preview
+							preview_count = #preview_results
+							local target_idx = 1
+							if active_dict then
+								for new_idx, new_entry in ipairs(preview_results) do
+									if new_entry.result and new_entry.result.dict == active_dict then
+										target_idx = new_idx
+										break
+									end
+								end
+							end
+							showReviewResult(target_idx)
+						end,
+					},
+				})
+			end
+
+			if #rows == 0 then
+				return true
+			end
+			button_dialog = ButtonDialog:new({
+				width = menu_width,
+				buttons = rows,
+			})
+			UIManager:show(button_dialog)
+			return true
+		end
+
 		closeReviewPopup()
 
 		local is_kindle_review = (preview_payload.style_id == C.POPUP_STYLE_KINDLE)
@@ -1374,6 +1731,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 			center_on_screen = not is_kindle_review,
 			custom_title = _("Word to review"),
 			actions = action_specs,
+			open_results_menu_callback = can_open_results_menu and showReviewResultsMenu or nil,
 			lookup_word_callback = function(text)
 				if not text or text == "" then
 					return true
