@@ -81,6 +81,18 @@ Constants.POPUP_BORDER_DARKNESS_MIN = 0.0
 Constants.POPUP_BORDER_DARKNESS_MAX = 1.0
 Constants.POPUP_BORDER_DARKNESS_STEP = 0.1
 
+-- Popup corner shape ("default" follows the active popup style, "rounded"
+-- forces CARD_RADIUS, "square" forces 0). Kindle stays square (top_border_only).
+Constants.SETTING_POPUP_CORNERS = "floatingdictionary_popup_corners"
+Constants.POPUP_CORNERS_DEFAULT = "default"
+Constants.POPUP_CORNERS_ROUNDED = "rounded"
+Constants.POPUP_CORNERS_SQUARE = "square"
+Constants.VALID_POPUP_CORNERS = {
+	[Constants.POPUP_CORNERS_DEFAULT] = true,
+	[Constants.POPUP_CORNERS_ROUNDED] = true,
+	[Constants.POPUP_CORNERS_SQUARE] = true,
+}
+
 -- Cascade breadcrumb: a thin strip glued to the top of the card, above the
 -- word/definition area, showing the trail of lookups that led to the one
 -- currently shown (e.g. "... -> Patas -> Pelo -> ADN -> Vivo -> Hidrocarburo").

@@ -167,6 +167,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	border_color = nil, -- popup border color (Blitbuffer color), derived from
 	                     -- the user's configured border darkness; falls back
 	                     -- to POPUP_BORDER_DARKNESS_DEFAULT's color.
+	corner_mode = nil, -- "default" | "rounded" | "square"; nil follows active style
 	breadcrumb_labels = nil, -- ordered list of strings for the cascade trail; nil/short = hidden
 	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
 	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
@@ -826,7 +827,7 @@ function FloatingDictionaryPopup:init()
 		background = Blitbuffer.COLOR_WHITE,
 		bordersize = frame_bordersize,
 		color = border_color,
-		radius = layout.card_radius,
+		radius = Styles.resolveCardRadius(self.style_id, self.corner_mode),
 		margin = 0,
 		padding = 0,
 		VerticalGroup:new(body_rows),

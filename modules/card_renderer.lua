@@ -493,6 +493,7 @@ function CardRenderer.createPopup(plugin, payload, opts)
 		pin_close_right = pin_close_right,
 		border_thickness = plugin:getPopupBorderThickness(),
 		border_color = plugin:getPopupBorderColor(),
+		corner_mode = type(plugin.getPopupCorners) == "function" and plugin:getPopupCorners() or nil,
 		doc_font_size = plugin:getInterfaceFontSize(),
 		dialog = opts.dialog,
 		thumbnail_widget = opts.thumbnail_widget,

@@ -192,6 +192,19 @@ local function getPopupStyleLayout(style_id)
 	return POPUP_STYLE_LAYOUT[style_id] or POPUP_STYLE_LAYOUT[C.POPUP_STYLE_DEFAULT]
 end
 
+local function resolveCardRadius(style_id, corner_mode)
+	local layout = getPopupStyleLayout(style_id)
+	if layout.top_border_only then
+		return 0
+	end
+	if corner_mode == C.POPUP_CORNERS_ROUNDED then
+		return C.CARD_RADIUS
+	elseif corner_mode == C.POPUP_CORNERS_SQUARE then
+		return 0
+	end
+	return layout.card_radius
+end
+
 -- Per-style CSS for the header block (.floatingdictionary-word/-meta/
 -- -separator) that buildPreviewPayload already generates as HTML -- this is
 -- the *only* place the popup's word/dictionary-name/definition typography
@@ -872,6 +885,7 @@ end
 Styles.POPUP_STYLES = POPUP_STYLES
 Styles.POPUP_STYLE_LAYOUT = POPUP_STYLE_LAYOUT
 Styles.getPopupStyleLayout = getPopupStyleLayout
+Styles.resolveCardRadius = resolveCardRadius
 Styles.getPopupStyleHeaderCss = getPopupStyleHeaderCss
 Styles.getDocFontFamily = getDocFontFamily
 Styles.getDocFontFace = getDocFontFace

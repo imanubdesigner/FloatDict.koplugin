@@ -94,6 +94,8 @@ local PopupAppearanceEditor = InputContainer:extend({
 	get_border_darkness = nil,
 	set_border_darkness = nil,
 	get_border_color = nil,
+	get_corners = nil,
+	set_corners = nil,
 	get_kindle_top_height = nil,
 	set_kindle_top_height = nil,
 	get_kindle_bottom_height = nil,
@@ -140,14 +142,15 @@ function PopupAppearanceEditor:init()
 	self.footer_h = S(46)
 	self.max_h = math.floor(sh * 0.94)
 
-	-- Fixed outer geometry sized for the tallest state (Kindle with 6 steppers)
-	-- so switching styles or toggling Minimal mode never resizes or ghosts.
-	-- On short screens the preview gives up height first so no row is clipped.
-	local overflow = self:computeCardHeight(6) - self.max_h
+	-- Fixed outer geometry sized for the tallest state (6 steppers + Corners
+	-- row) so switching styles or toggling Minimal mode never resizes or
+	-- ghosts. On short screens the preview gives up height first so no row
+	-- is clipped.
+	local overflow = self:computeCardHeight(7) - self.max_h
 	if overflow > 0 then
 		self.preview_h = math.max(S(78), self.preview_h - overflow)
 	end
-	self.H = math.min(self.max_h, self:computeCardHeight(6))
+	self.H = math.min(self.max_h, self:computeCardHeight(7))
 	self.ox = math.floor((sw - self.W) / 2)
 	self.oy = math.floor((sh - self.H) / 2)
 	self.card = {
@@ -204,7 +207,7 @@ function PopupAppearanceEditor:computeCardHeight(stepper_count)
 		+ S(8) + self.footer_h
 end
 
-function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
+function PopupAppearanceEditor:buildSegmented(y, h, options, disabled, x_override, w_override)
 	local black = Blitbuffer.COLOR_BLACK
 	local white = Blitbuffer.COLOR_WHITE
 	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
@@ -212,13 +215,14 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
 	local r = S(8)
 	local n = #options
-	local cell_w = math.floor(self.inner_w / n)
-	local x0 = self.pad
+	local seg_w = w_override or self.inner_w
+	local cell_w = math.floor(seg_w / n)
+	local x0 = x_override or self.pad
 	local labels = {}
 
 	for i, opt in ipairs(options) do
 		local sx = x0 + (i - 1) * cell_w
-		local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+		local sw = (i == n) and (seg_w - (n - 1) * cell_w) or cell_w
 		local opt_disabled = disabled or opt.disabled
 		local fg = opt.selected and white or (opt_disabled and disabled_fg or black)
 		labels[i] = self:textw(opt.text, self.f_seg, sw - S(6), fg)
@@ -229,10 +233,10 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 
 	local seg_y = y
 	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
-		paintRounded(bb, ox + x0, oy + seg_y, self.inner_w, h, white, r)
+		paintRounded(bb, ox + x0, oy + seg_y, seg_w, h, white, r)
 		for i, opt in ipairs(options) do
 			local sx = ox + x0 + (i - 1) * cell_w
-			local sw = (i == n) and (self.inner_w - (n - 1) * cell_w) or cell_w
+			local sw = (i == n) and (seg_w - (n - 1) * cell_w) or cell_w
 			local opt_disabled = disabled or opt.disabled
 			if opt.selected then
 				local fill = opt_disabled and dark_gray or black
@@ -256,13 +260,13 @@ function PopupAppearanceEditor:buildSegmented(y, h, options, disabled)
 			local tsz = tw:getSize()
 			tw:paintTo(bb, sx + math.floor((sw - tsz.w) / 2), oy + seg_y + math.floor((h - tsz.h) / 2))
 		end
-		paintFrame(bb, ox + x0, oy + seg_y, self.inner_w, h, thin, disabled and disabled_fg or black, r)
+		paintFrame(bb, ox + x0, oy + seg_y, seg_w, h, thin, disabled and disabled_fg or black, r)
 	end
 
 	return y + h
 end
 
-function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height)
+function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height, corner_mode)
 	local black = Blitbuffer.COLOR_BLACK
 	local white = Blitbuffer.COLOR_WHITE
 	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
@@ -291,7 +295,8 @@ function PopupAppearanceEditor:buildWireframePreview(y, style_id, pos_mode, mini
 
 	local side_inset = is_kindle and 0 or (is_kobo or is_kobo_compact) and S(10) or S(16)
 	local card_w = pw - 2 * side_inset
-	local card_r = (style_id == C.POPUP_STYLE_CLASSIC) and math.min(S(10), layout.card_radius or S(10)) or 0
+	local resolved_r = Styles.resolveCardRadius(style_id, corner_mode)
+	local card_r = (resolved_r > 0) and math.min(S(10), resolved_r) or 0
 	local draw_thick = math.max(0, math.min(S(8), border_thick))
 	local is_tall_band = ratio >= C.CARD_FULLSCREEN_CLOSE_RATIO
 	local top_border_h, bot_border_h, side_border_w
@@ -570,6 +575,24 @@ function PopupAppearanceEditor:buildStepperRow(y, label_text, value_text, can_de
 	end
 end
 
+function PopupAppearanceEditor:buildSegmentedRow(y, label_text, options, row_disabled)
+	local black = Blitbuffer.COLOR_BLACK
+	local dark_gray = Blitbuffer.COLOR_DARK_GRAY or black
+	local disabled_fg = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_GRAY_9 or dark_gray
+	local row_h = self.row_h
+	local ctrl_h = row_h - S(8)
+	local ctrl_w = math.min(math.floor(self.inner_w * 0.62), S(310))
+	local ctrl_x = self.pad + self.inner_w - ctrl_w
+	local label_w = math.max(S(40), self.inner_w - ctrl_w - S(8))
+	local label_tw = self:textw(label_text, self.f_body, label_w, row_disabled and disabled_fg or black)
+
+	self._draw_items[#self._draw_items + 1] = function(bb, ox, oy)
+		local lsz = label_tw:getSize()
+		label_tw:paintTo(bb, ox + self.pad, oy + y + math.floor((row_h - lsz.h) / 2))
+	end
+	self:buildSegmented(y + S(4), ctrl_h, options, row_disabled, ctrl_x, ctrl_w)
+end
+
 function PopupAppearanceEditor:build()
 	self:freeWidgets()
 	self._hit_boxes = {}
@@ -594,6 +617,7 @@ function PopupAppearanceEditor:build()
 	local border_dark = self.get_border_darkness and self.get_border_darkness() or C.POPUP_BORDER_DARKNESS_DEFAULT
 	local border_pct = math.floor(border_dark * 100 + 0.5)
 	local border_color = self.get_border_color and self.get_border_color() or black
+	local corner_mode = self.get_corners and self.get_corners() or C.POPUP_CORNERS_DEFAULT
 	local top_bar_h = self.get_kindle_top_height and self.get_kindle_top_height() or C.KINDLE_TOP_BAR_HEIGHT_DEFAULT
 	local bot_bar_h = self.get_kindle_bottom_height and self.get_kindle_bottom_height() or C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT
 
@@ -633,7 +657,7 @@ function PopupAppearanceEditor:build()
 	end
 
 	-- Wireframe live preview
-	y = self:buildWireframePreview(y, style_id, effective_pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height) + S(6)
+	y = self:buildWireframePreview(y, style_id, effective_pos_mode, minimal, ratio, font_pt, border_thick, border_color, top_bar_h, bot_bar_h, fixed_height, corner_mode) + S(6)
 
 	-- Segmented: Style
 	local style_opts = {}
@@ -883,6 +907,41 @@ function PopupAppearanceEditor:build()
 			if self.on_open_dialog then self.on_open_dialog("border_darkness", self) end
 		end
 	)
+	y = y + self.row_h
+
+	local eff_corners = is_kindle and C.POPUP_CORNERS_SQUARE or corner_mode
+	self:buildSegmentedRow(y, _("Corners"), {
+		{
+			text = _("Style"),
+			selected = eff_corners == C.POPUP_CORNERS_DEFAULT,
+			on_tap = function()
+				if corner_mode ~= C.POPUP_CORNERS_DEFAULT and self.set_corners then
+					self.set_corners(C.POPUP_CORNERS_DEFAULT)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Rounded"),
+			selected = eff_corners == C.POPUP_CORNERS_ROUNDED,
+			on_tap = function()
+				if corner_mode ~= C.POPUP_CORNERS_ROUNDED and self.set_corners then
+					self.set_corners(C.POPUP_CORNERS_ROUNDED)
+					self:rebuild()
+				end
+			end,
+		},
+		{
+			text = _("Square"),
+			selected = eff_corners == C.POPUP_CORNERS_SQUARE,
+			on_tap = function()
+				if corner_mode ~= C.POPUP_CORNERS_SQUARE and self.set_corners then
+					self.set_corners(C.POPUP_CORNERS_SQUARE)
+					self:rebuild()
+				end
+			end,
+		},
+	}, is_kindle)
 	y = y + self.row_h
 
 	local kindle_bars_disabled = not show_kindle_bars

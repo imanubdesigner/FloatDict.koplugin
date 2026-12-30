@@ -273,6 +273,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		-- border thickness/color, font family, font size -- so both stay
 		-- perfectly in sync with no separate settings of their own.
 		style_id = self:getPopupStyle(),
+		corner_mode = type(self.getPopupCorners) == "function" and self:getPopupCorners() or nil,
 		border_thickness = self:getPopupBorderThickness(),
 		border_color = self:getPopupBorderColor(),
 		font_size = self:getPopupFontSize(),
