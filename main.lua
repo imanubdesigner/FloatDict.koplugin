@@ -112,6 +112,7 @@ function FloatingDictionary:init()
 		self:patchFastDict()
 		self:patchHighlightMenu()
 		self:patchHoldRelease()
+		self:patchVocabBuilder()
 		self:patchTranslator()
 		self:patchWikipedia()
 	end
@@ -125,6 +126,9 @@ end
 -- exactly the behavior requested for the review popup.
 function FloatingDictionary:onReaderReady()
 	self._ext_actions = nil
+	-- vocabbuilder.koplugin loads alphabetically after FloatDict.koplugin, so
+	-- install the idempotent phrase auto-add guard once all plugins are ready.
+	self:patchVocabBuilder()
 	if self.word_review_shown_for_this_book then
 		return
 	end
@@ -674,12 +678,21 @@ function FloatingDictionary:destroy()
 		end
 	end
 
+	if self.patched_vocabbuilder then
+		if self.original_vocab_onWordLookedUp and self.patched_vocabbuilder._floatingdictionary_vocab_patched then
+			self.patched_vocabbuilder.onWordLookedUp = self.original_vocab_onWordLookedUp
+			self.patched_vocabbuilder._floatingdictionary_vocab_patched = nil
+		end
+	end
+
 	self.original_showDict = nil
 	self.original_addToDictButtons = nil
 	self.patched_dictionary = nil
 	self.original_onHoldRelease = nil
 	self.original_resetHoldTimer = nil
 	self.patched_highlight = nil
+	self.original_vocab_onWordLookedUp = nil
+	self.patched_vocabbuilder = nil
 	self.selection_snapshot = nil
 	self.plugin_icon_cache = nil
 	self.cascade_history = {}

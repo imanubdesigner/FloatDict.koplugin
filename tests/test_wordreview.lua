@@ -531,4 +531,40 @@ do
     )
 end
 
+-- 10. patchVocabBuilder skips multi-word auto-add while keeping single words and manual saves
+do
+    local ReaderPatches = dofile(T.plugin .. "/modules/reader_patches.lua")
+    local saved_calls = {}
+    local vb = {
+        onWordLookedUp = function(_, word, title, is_manual)
+            table.insert(saved_calls, { word = word, title = title, is_manual = is_manual })
+        end,
+    }
+    local preview_enabled = true
+    local fd_vb = {
+        ui = { vocabbuilder = vb },
+        isPreviewEnabled = function() return preview_enabled end,
+    }
+    ReaderPatches.attach(fd_vb)
+    fd_vb:patchVocabBuilder()
+    fd_vb:patchVocabBuilder() -- idempotent
+
+    vb:onWordLookedUp("ofrenda", "GEB", nil)
+    T.check(#saved_calls == 1 and saved_calls[1].word == "ofrenda",
+        "single-word auto-add passes through to Vocabulary Builder")
+
+    vb:onWordLookedUp("una creación bellísima", "GEB", nil)
+    T.check(#saved_calls == 1,
+        "multi-word phrase auto-add is skipped when FloatDict is enabled")
+
+    vb:onWordLookedUp("una creación bellísima", "GEB", true)
+    T.check(#saved_calls == 2 and saved_calls[2].is_manual == true,
+        "explicit manual save (is_manual=true) still saves multi-word phrases")
+
+    preview_enabled = false
+    vb:onWordLookedUp("dos palabras", "GEB", nil)
+    T.check(#saved_calls == 3 and saved_calls[3].word == "dos palabras",
+        "multi-word auto-add passes through untouched when FloatDict is disabled")
+end
+
 T.finish("test_wordreview")

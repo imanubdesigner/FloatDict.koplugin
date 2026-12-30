@@ -296,6 +296,7 @@ function FloatingActionMenu:init()
 			face = face,
 			align = "center", -- centered label, like the native prompt's rows
 			bold = false,
+			fgcolor = Blitbuffer.COLOR_BLACK,
 			width = row_width,
 			no_truncate = true,
 			height = row_height,

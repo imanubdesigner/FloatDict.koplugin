@@ -1548,3 +1548,15 @@ msgstr "Show Bilingual button in toolbar"
 
 msgid "Show inline link in definition"
 msgstr "Show inline link in definition"
+
+msgid "Configure languages…"
+msgstr "Configure languages…"
+
+msgid "Wikipedia languages"
+msgstr "Wikipedia languages"
+
+msgid "Comma-separated language codes (e.g. en, it, de). Leave empty for KOReader default."
+msgstr "Comma-separated language codes (e.g. en, it, de). Leave empty for KOReader default."
+
+msgid "Enter valid language codes (e.g. en, it, de)."
+msgstr "Enter valid language codes (e.g. en, it, de)."

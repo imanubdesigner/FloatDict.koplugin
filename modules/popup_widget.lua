@@ -1207,6 +1207,11 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 		bar_thickness = bar_thickness,
 	}
 
+	local active_color = layout.tab_active_color or Blitbuffer.COLOR_BLACK
+	local inactive_color = layout.tab_inactive_color or Blitbuffer.COLOR_BLACK
+	local disabled_color = layout.tab_disabled_color or Blitbuffer.COLOR_GRAY
+	local inactive_icon_dim = layout.tab_inactive_icon_dim == true
+
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
 		if index > 1 then
@@ -1218,6 +1223,7 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 			end
 		end
 
+		local is_disabled = tab.disabled == true
 		local tab_widget
 		if tabHasIcon(tab) then
 			tab_widget = BreadcrumbIcon:new({
@@ -1230,24 +1236,24 @@ function FloatingDictionaryPopup:makeKindleTabsRow(width)
 				offset_y = icon_offset_y,
 				underline_thickness = tab.active and bar_thickness or 0,
 				underline_gap = bar_gap,
-				underline_color = tab.active and Blitbuffer.COLOR_BLACK or nil,
-				dim = not tab.active,
-				callback = tab.callback,
+				underline_color = tab.active and active_color or nil,
+				dim = is_disabled or ((not tab.active) and inactive_icon_dim),
+				callback = (not is_disabled) and tab.callback or nil,
 			})
 		else
 			tab_widget = BreadcrumbWord:new({
 				text = tab.label,
 				face = face,
 				bold = tab.active and true or false,
-				-- Explicit pure black for the active tab (rather than leaving
-				-- fgcolor nil) so it never reads as a lighter default/gray on
-				-- devices where "unset" isn't quite black.
-				fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
+				-- Explicit pure black for the active tab, dark gray for
+				-- inactive interactive tabs (sharp e-ink legibility), and
+				-- medium gray only for explicitly disabled tabs.
+				fgcolor = tab.active and active_color or (is_disabled and disabled_color or inactive_color),
 				height = slot_h,
 				underline_thickness = tab.active and bar_thickness or 0,
 				underline_gap = bar_gap,
-				underline_color = tab.active and Blitbuffer.COLOR_BLACK or nil,
-				callback = tab.callback,
+				underline_color = tab.active and active_color or nil,
+				callback = (not is_disabled) and tab.callback or nil,
 			})
 		end
 

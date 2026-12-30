@@ -1209,8 +1209,10 @@ do
 
     local tm_updates = 0
     sub[2].callback({ updateItems = function() tm_updates = tm_updates + 1 end })
-    T.check(#shown_spins == 1 and shown_spins[1].value == 75 and shown_spins[1].title_text == "Wikipedia max card height",
-        "SpinWidget opens seeded at 75% with Wikipedia max card height title")
+    T.check(#shown_spins == 1 and shown_spins[1].value == 75
+        and shown_spins[1].ok_always_enabled == true
+        and shown_spins[1].title_text == "Wikipedia max card height",
+        "SpinWidget opens seeded at 75% with ok_always_enabled=true and Wikipedia max card height title")
     shown_spins[1].callback({ value = 75 })
     T.check(tm_updates == 1, "SpinWidget callback refreshes TouchMenu")
     T.check(h_plugin:getWikipediaCardHeightOverride() == 0.75, "Wikipedia card height override saved as 0.75")
@@ -1230,10 +1232,27 @@ do
     h_plugin:setWikipediaCardHeightRatio(0.75)
 
     -- buildPopup passes Wikipedia's card_height_ratio (0.75) instead of Dictionary's (0.34)
+    -- and applies prose typography (justify respecting dict_justify + paragraph spacing/indent).
     captured_popups = {}
     h_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
     T.check(captured_popups[1] and captured_popups[1].card_height_ratio == 0.75,
         "showFloatingWikipedia passes Wikipedia card_height_ratio (0.75) to CardRenderer.createPopup")
+    T.check(captured_popups[1] and type(captured_popups[1].html_body) == "string"
+        and captured_popups[1].html_body:find("floatingdictionary-wiki-body", 1, true) ~= nil
+        and type(captured_popups[1].css) == "string"
+        and captured_popups[1].css:find("text-align: justify;", 1, true) ~= nil
+        and captured_popups[1].css:find("margin: 0 0 0.5em 0;", 1, true) ~= nil
+        and captured_popups[1].css:find("text-indent: 1.2em;", 1, true) ~= nil,
+        "Wikipedia card applies justify (when dict_justify enabled) + paragraph spacing and indentation")
+
+    G_reader_settings:saveSetting("dict_justify", false)
+    captured_popups = {}
+    h_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
+    T.check(captured_popups[1] and type(captured_popups[1].css) == "string"
+        and captured_popups[1].css:find("text-align: justify;", 1, true) == nil
+        and captured_popups[1].css:find("text-indent: 1.2em;", 1, true) ~= nil,
+        "Wikipedia card respects dict_justify=false while keeping paragraph spacing and indentation")
+    G_reader_settings:saveSetting("dict_justify", nil)
 
     -- Reset back to Same as Dictionary
     sub[1].callback()
@@ -1243,6 +1262,220 @@ do
 
     uimanager_stub.show = orig_show
     package.loaded["ui/widget/spinwidget"] = prev_spin
+end
+
+-- 11. Dedicated ACTION_WIKI_LANG button, language switcher & Configure languages dialog
+do
+    local prev_bd = package.loaded["ui/widget/buttondialog"]
+    local prev_id = package.loaded["ui/widget/inputdialog"]
+    local shown_dialogs = {}
+    local shown_inputs = {}
+    local closed_widgets = {}
+    local notify_msgs = {}
+    package.loaded["ui/widget/buttondialog"] = {
+        new = function(_, o)
+            shown_dialogs[#shown_dialogs + 1] = o
+            return o
+        end,
+    }
+    package.loaded["ui/widget/inputdialog"] = {
+        new = function(_, o)
+            o._text = o.input or ""
+            o.getInputText = function(self) return self._text end
+            o.onShowKeyboard = function(self) self._kbd_shown = true end
+            shown_inputs[#shown_inputs + 1] = o
+            return o
+        end,
+    }
+    local orig_show = uimanager_stub.show
+    local orig_close = uimanager_stub.close
+    uimanager_stub.show = function(_, w)
+        if w and w._is_popup then
+            captured_popups[#captured_popups + 1] = w
+        end
+    end
+    uimanager_stub.close = function(_, w)
+        closed_widgets[#closed_widgets + 1] = w
+        return orig_close(_, w)
+    end
+
+    G_reader_settings:saveSetting("wikipedia_languages", { "en_US", "it_IT", "C", "de", "ENG" })
+    local single_en = {
+        { word = "London Underground", dict = "Wikipedia", definition = "Rapid transit system.", lang = "en" },
+    }
+    local wiki_events = {}
+    local lang_plugin = setmetatable({
+        ui = {
+            dictionary = plugin.ui.dictionary,
+            wikipedia = plugin.ui.wikipedia,
+            highlight = plugin.ui.highlight,
+            handleEvent = function(_, ev)
+                wiki_events[#wiki_events + 1] = ev
+                return true
+            end,
+        },
+        notify = function(_, msg)
+            notify_msgs[#notify_msgs + 1] = msg
+        end,
+        getPopupStyle = function() return C.POPUP_STYLE_KINDLE end,
+    }, { __index = plugin })
+    FW.attach(lang_plugin)
+
+    local function findTabById(tabs, id)
+        for _, t in ipairs(tabs or {}) do
+            if t.id == id then return t end
+        end
+        return nil
+    end
+
+    captured_popups = {}
+    lang_plugin:showFloatingWikipedia(nil, "London", single_en, { { x = 10, y = 20, w = 50, h = 20 } }, nil)
+    local p_en = captured_popups[#captured_popups]
+    T.check(p_en and p_en.open_results_menu_callback == nil,
+        "single-article Wikipedia popup keeps bottom-left results menu disabled (languages live in dedicated button)")
+    local lang_tab = findTabById(p_en and p_en.kindle_tabs, C.ACTION_WIKI_LANG)
+    T.check(lang_tab ~= nil and type(lang_tab.callback) == "function",
+        "Kindle Wikipedia card exposes dedicated ACTION_WIKI_LANG tab")
+
+    -- Tap ACTION_WIKI_LANG -> opens clean language-only ButtonDialog with Configure languages...
+    lang_tab.callback()
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons == 2 and #shown_dialogs[1].buttons[1] == 3,
+        "language dialog normalizes en_US/it_IT/ENG, drops C, shows 3 language buttons + Configure row")
+    local lang_row = shown_dialogs[1].buttons[1]
+    T.check(lang_row[1].text == "\xE2\x9C\x93 EN" and lang_row[1].font_bold == true
+        and lang_row[2].text == "IT" and lang_row[3].text == "DE",
+        "language dialog marks active language bold with checkmark and normalizes IT/DE")
+    T.check(shown_dialogs[1].buttons[2][1].text == "Configure languages…",
+        "language dialog appends Configure languages… action")
+
+    lang_row[2].callback()
+    T.check(#wiki_events == 1 and wiki_events[1].name == "LookupWikipedia"
+        and wiki_events[1].args[1] == "London"
+        and wiki_events[1].args[2] == false
+        and wiki_events[1].args[4] == false
+        and wiki_events[1].args[5] == "it",
+        "tapping IT fires LookupWikipedia with original word ('London'), is_sane=false, get_fullpage=false, normalized lang 'it'")
+    T.check(lang_plugin._pending_bridge_ctx ~= nil,
+        "switching Wikipedia language preserves bridge context for Dict pivot return")
+
+    -- KOReader v2026.03+ PR #14791 path: ReaderWikipedia:getWikiLanguages() & setLastSelectedLanguage()
+    -- plus verify Wikipedia EN bottom-left results menu only lists article rows (no duplicate lang row)
+    G_reader_settings:saveSetting("wikipedia_languages", nil)
+    local last_selected_lang = nil
+    local modern_wiki = {
+        getWikiLanguages = function()
+            return { "en", "it", "fr" }, "en"
+        end,
+        setLastSelectedLanguage = function(_, lang)
+            last_selected_lang = lang
+        end,
+    }
+    shown_dialogs = {}
+    wiki_events = {}
+    captured_popups = {}
+    local no_lang_field_en = {
+        { word = "Signs and symptoms", dict = "Wikipedia EN", definition = "Medical indication." },
+        { word = "Asthma", dict = "Wikipedia EN", definition = "Airway condition." },
+    }
+    lang_plugin:showFloatingWikipedia(modern_wiki, "symptom", no_lang_field_en, { { x = 10, y = 20, w = 50, h = 20 } }, nil)
+    local p_modern = captured_popups[#captured_popups]
+    T.check(p_modern and type(p_modern.open_results_menu_callback) == "function",
+        "multi-result Wikipedia popup keeps bottom-left results menu enabled")
+    p_modern.open_results_menu_callback()
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons == 2
+        and shown_dialogs[1].buttons[1][1].text == "Signs and symptoms",
+        "bottom-left Wikipedia EN results menu lists only article results (no language row duplication)")
+
+    shown_dialogs = {}
+    local modern_lang_tab = findTabById(p_modern.kindle_tabs, C.ACTION_WIKI_LANG)
+    modern_lang_tab.callback()
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons == 2 and #shown_dialogs[1].buttons[1] == 3,
+        "ACTION_WIKI_LANG reads modern ReaderWikipedia:getWikiLanguages() + Configure row")
+    local modern_row = shown_dialogs[1].buttons[1]
+    T.check(modern_row[1].text == "\xE2\x9C\x93 EN" and modern_row[1].font_bold == true
+        and modern_row[2].text == "IT" and modern_row[3].text == "FR",
+        "resolveResultLang infers 'en' from 'Wikipedia EN' and marks EN active")
+    modern_row[3].callback()
+    T.check(last_selected_lang == "fr",
+        "switching Wikipedia language calls ReaderWikipedia:setLastSelectedLanguage('fr')")
+    T.check(#wiki_events == 1 and wiki_events[1].name == "LookupWikipedia"
+        and wiki_events[1].args[1] == "symptom" and wiki_events[1].args[5] == "fr",
+        "modern language switcher dispatches LookupWikipedia for original word in 'fr'")
+
+    -- Configure languages... flow: invalid rejected, valid saved + reopened, empty clears to default
+    shown_dialogs = {}
+    shown_inputs = {}
+    notify_msgs = {}
+    local legacy_wiki = { wiki_languages = { "en" } }
+    captured_popups = {}
+    lang_plugin:showFloatingWikipedia(legacy_wiki, "River", single_en, nil, nil)
+    local p_cfg = captured_popups[#captured_popups]
+    findTabById(p_cfg.kindle_tabs, C.ACTION_WIKI_LANG).callback()
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons == 2
+        and shown_dialogs[1].buttons[1][1].text == "\xE2\x9C\x93 EN",
+        "ACTION_WIKI_LANG works even when only 1 language is active so user can add more")
+    shown_dialogs[1].buttons[2][1].callback() -- tap Configure languages...
+    T.check(#shown_inputs == 1 and shown_inputs[1].input == "en" and shown_inputs[1]._kbd_shown == true,
+        "Configure languages opens InputDialog prefilled with current languages and opens keyboard")
+
+    -- Invalid input notifies and keeps existing setting untouched
+    shown_inputs[1]._text = "C, 123"
+    shown_inputs[1].buttons[1][2].callback()
+    T.check(#notify_msgs == 1 and settings["wikipedia_languages"] == nil,
+        "invalid language codes notify user without saving")
+
+    -- Valid input normalizes, saves to wikipedia_languages, updates legacy wiki cache, reopens dialog
+    shown_dialogs = {}
+    shown_inputs[1]._text = "en_US, it, de, ENG"
+    shown_inputs[1].buttons[1][2].callback()
+    local saved_langs = settings["wikipedia_languages"]
+    T.check(type(saved_langs) == "table" and #saved_langs == 3
+        and saved_langs[1] == "en" and saved_langs[2] == "it" and saved_langs[3] == "de",
+        "Configure languages normalizes & saves wikipedia_languages array to KOReader settings")
+    T.check(#legacy_wiki.wiki_languages == 3 and legacy_wiki.wiki_languages[2] == "it",
+        "Configure languages syncs ReaderWikipedia.wiki_languages in memory immediately")
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons[1] == 3
+        and shown_dialogs[1].buttons[1][2].text == "IT",
+        "Configure languages reopens language switcher immediately with updated languages")
+
+    -- Empty input clears wikipedia_languages back to KOReader default
+    shown_inputs = {}
+    shown_dialogs[1].buttons[2][1].callback()
+    shown_inputs[1]._text = "   "
+    shown_inputs[1].buttons[1][2].callback()
+    T.check(settings["wikipedia_languages"] == nil and #legacy_wiki.wiki_languages == 0,
+        "empty Configure languages clears wikipedia_languages back to KOReader default")
+
+    -- Classic/Kobo button bar also wires ACTION_WIKI_LANG with keep_open=true
+    local classic_lang_plugin = setmetatable({
+        getPopupStyle = function() return C.POPUP_STYLE_CLASSIC end,
+    }, { __index = lang_plugin })
+    FW.attach(classic_lang_plugin)
+    captured_popups = {}
+    classic_lang_plugin:showFloatingWikipedia(nil, "River", single_en, nil, nil)
+    local found_classic_lang = false
+    for _, act in ipairs(captured_popups[1].actions or {}) do
+        if act.id == C.ACTION_WIKI_LANG and act.keep_open == true and type(act.callback) == "function" then
+            found_classic_lang = true
+        end
+    end
+    T.check(found_classic_lang,
+        "Classic/Kobo Wikipedia card wires ACTION_WIKI_LANG action with keep_open=true")
+
+    -- Boolean map setting format fallback ({ en = true, de = true })
+    G_reader_settings:saveSetting("wikipedia_languages", { en = true, de = true })
+    shown_dialogs = {}
+    captured_popups = {}
+    lang_plugin:showFloatingWikipedia(nil, "symptom", single_en, nil, nil)
+    findTabById(captured_popups[#captured_popups].kindle_tabs, C.ACTION_WIKI_LANG).callback()
+    T.check(#shown_dialogs == 1 and #shown_dialogs[1].buttons == 2 and #shown_dialogs[1].buttons[1] == 2,
+        "boolean-map wikipedia_languages setting exposes both languages deterministically")
+
+    G_reader_settings:saveSetting("wikipedia_languages", nil)
+    uimanager_stub.show = orig_show
+    uimanager_stub.close = orig_close
+    package.loaded["ui/widget/buttondialog"] = prev_bd
+    package.loaded["ui/widget/inputdialog"] = prev_id
 end
 
 -- unpatch restores original

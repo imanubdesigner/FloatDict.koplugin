@@ -196,6 +196,7 @@ function FloatingDictionary:showWikipediaCardHeightDialog(touchmenu_instance)
 		default_value = default_percent,
 		unit = "%",
 		ok_text = _("Set"),
+		ok_always_enabled = true,
 		callback = function(spin)
 			self:setWikipediaCardHeightRatio(spin.value / 100)
 			if touchmenu_instance and touchmenu_instance.updateItems then
@@ -282,6 +283,323 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 
 	local showResult
 
+	local WIKI_HYPHEN_SUBDOMAINS = {
+		["bat-smg"] = true,
+		["be-tarask"] = true,
+		["be-x-old"] = true,
+		["cbk-zam"] = true,
+		["fiu-vro"] = true,
+		["map-bms"] = true,
+		["nds-nl"] = true,
+		["roa-rup"] = true,
+		["roa-tara"] = true,
+		["zh-classical"] = true,
+		["zh-min-nan"] = true,
+		["zh-yue"] = true,
+	}
+	local ISO3_TO_WIKI = {
+		ara = "ar",
+		chi = "zh",
+		deu = "de",
+		dut = "nl",
+		eng = "en",
+		fra = "fr",
+		fre = "fr",
+		ger = "de",
+		ita = "it",
+		jpn = "ja",
+		kor = "ko",
+		nld = "nl",
+		pol = "pl",
+		por = "pt",
+		rus = "ru",
+		spa = "es",
+		tur = "tr",
+		zho = "zh",
+	}
+	local function normalizeWikiLang(code)
+		if type(code) ~= "string" then
+			return nil
+		end
+		local norm = U.trim(code):lower():gsub("_", "-")
+		if norm == "" or norm == "c" or norm == "posix" then
+			return nil
+		end
+		if not WIKI_HYPHEN_SUBDOMAINS[norm] then
+			local primary = norm:match("^([a-z]+)%-")
+			if primary then
+				norm = primary
+			end
+		end
+		if ISO3_TO_WIKI[norm] then
+			norm = ISO3_TO_WIKI[norm]
+		end
+		if not norm:match("^[a-z][a-z%-]+$") then
+			return nil
+		end
+		return norm
+	end
+
+	local function resolveResultLang(entry)
+		if type(entry) ~= "table" then
+			return nil
+		end
+		local norm = normalizeWikiLang(entry.lang)
+		if norm then
+			return norm
+		end
+		if type(entry.dict) == "string" then
+			local suffix = entry.dict:match("^Wikipedia%s+([A-Za-z][A-Za-z_%-]+)$")
+			if suffix then
+				return normalizeWikiLang(suffix)
+			end
+		end
+		return nil
+	end
+
+	local function getWikiModule()
+		if type(wiki_self) == "table" then
+			return wiki_self
+		end
+		return plugin.ui and plugin.ui.wikipedia or nil
+	end
+
+	local function getWikipediaLanguages(active_lang)
+		local langs = {}
+		local seen = {}
+		local function addLang(code)
+			local norm = normalizeWikiLang(code)
+			if norm and not seen[norm] then
+				seen[norm] = true
+				table.insert(langs, norm)
+			end
+		end
+		local function collectLangs(src)
+			if type(src) == "string" then
+				for token in src:gmatch("[^,%s;]+") do
+					addLang(token)
+				end
+			elseif type(src) == "table" then
+				if #src > 0 then
+					for _, item in ipairs(src) do
+						if type(item) == "string" then
+							addLang(item)
+						elseif type(item) == "table" and type(item.lang) == "string" then
+							addLang(item.lang)
+						end
+					end
+				else
+					local keys = {}
+					for k, v in pairs(src) do
+						if type(k) == "string" and v == true then
+							table.insert(keys, k)
+						end
+					end
+					table.sort(keys)
+					for _, k in ipairs(keys) do
+						addLang(k)
+					end
+				end
+			end
+		end
+
+		local configured = G_reader_settings and G_reader_settings:readSetting("wikipedia_languages")
+		if configured ~= nil then
+			collectLangs(configured)
+		end
+		local wiki_obj = getWikiModule()
+		if #langs == 0 and wiki_obj and type(wiki_obj.getWikiLanguages) == "function" then
+			local ok_wl, wiki_langs_api = pcall(wiki_obj.getWikiLanguages, wiki_obj)
+			if ok_wl and wiki_langs_api ~= nil then
+				collectLangs(wiki_langs_api)
+			end
+		end
+		if #langs == 0 and wiki_obj and wiki_obj.wiki_languages ~= nil then
+			collectLangs(wiki_obj.wiki_languages)
+		end
+		local norm_active = normalizeWikiLang(active_lang)
+		if norm_active and not seen[norm_active] then
+			table.insert(langs, 1, norm_active)
+		end
+		logger.dbg("FloatingDictionary: Wikipedia languages resolved:", #langs, table.concat(langs, ","))
+		return langs
+	end
+
+	local function showConfigureWikiLanguagesDialog(reopen_cb)
+		local ok_id, InputDialog = pcall(require, "ui/widget/inputdialog")
+		if not ok_id or not InputDialog then
+			return false
+		end
+		local cur = results[current_index] or results[1]
+		local existing = getWikipediaLanguages(resolveResultLang(cur))
+		local input_dlg
+		input_dlg = InputDialog:new({
+			title = _("Wikipedia languages"),
+			description = _("Comma-separated language codes (e.g. en, it, de). Leave empty for KOReader default."),
+			input = table.concat(existing, ", "),
+			buttons = {
+				{
+					{
+						text = _("Cancel"),
+						id = "close",
+						callback = function()
+							UIManager:close(input_dlg)
+						end,
+					},
+					{
+						text = _("Save"),
+						is_enter_default = true,
+						callback = function()
+							local raw = U.trim(input_dlg:getInputText() or "")
+							local wiki_obj = getWikiModule()
+							if raw == "" then
+								if G_reader_settings then
+									if G_reader_settings.delSetting then
+										G_reader_settings:delSetting("wikipedia_languages")
+									else
+										G_reader_settings:saveSetting("wikipedia_languages", nil)
+									end
+									if G_reader_settings.flush then
+										G_reader_settings:flush()
+									end
+								end
+								if wiki_obj and type(wiki_obj.wiki_languages) == "table" then
+									wiki_obj.wiki_languages = {}
+								end
+								UIManager:close(input_dlg)
+								if type(reopen_cb) == "function" then
+									reopen_cb()
+								end
+								return
+							end
+							local parsed = {}
+							local seen_parsed = {}
+							for token in raw:gmatch("[^,%s;]+") do
+								local norm = normalizeWikiLang(token)
+								if norm and not seen_parsed[norm] then
+									seen_parsed[norm] = true
+									table.insert(parsed, norm)
+								end
+							end
+							if #parsed == 0 then
+								if type(plugin.notify) == "function" then
+									plugin:notify(_("Enter valid language codes (e.g. en, it, de)."))
+								end
+								return
+							end
+							if G_reader_settings then
+								G_reader_settings:saveSetting("wikipedia_languages", parsed)
+								if G_reader_settings.flush then
+									G_reader_settings:flush()
+								end
+							end
+							if wiki_obj and type(wiki_obj.wiki_languages) == "table" then
+								wiki_obj.wiki_languages = parsed
+							end
+							UIManager:close(input_dlg)
+							if type(reopen_cb) == "function" then
+								reopen_cb()
+							end
+						end,
+					},
+				},
+			},
+		})
+		UIManager:show(input_dlg)
+		if type(input_dlg.onShowKeyboard) == "function" then
+			input_dlg:onShowKeyboard()
+		end
+		return true
+	end
+
+	local function showWikiLanguagesMenu()
+		local cur = results[current_index] or results[1]
+		local cur_lang = resolveResultLang(cur)
+		local wiki_langs = getWikipediaLanguages(cur_lang)
+		local ok_bd, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+		if not ok_bd or not ButtonDialog then
+			return false
+		end
+		local menu_width = math.floor(Screen:getWidth() * 0.68)
+		local pad_v = Screen:scaleBySize(10)
+		local dlg
+		local rows = {}
+		local lang_row = {}
+		for _, lang_code in ipairs(wiki_langs) do
+			local is_active = (cur_lang ~= nil and lang_code == cur_lang)
+			local target_lang = lang_code
+			table.insert(lang_row, {
+				text = is_active and ("\xE2\x9C\x93 " .. target_lang:upper()) or target_lang:upper(),
+				font_size = 18,
+				font_bold = is_active,
+				padding_v = pad_v,
+				callback = function()
+					if dlg then
+						UIManager:close(dlg)
+					end
+					if is_active then
+						return
+					end
+					-- Search the original queried word (not the previous
+					-- language's resolved article title) with is_sane=false,
+					-- matching KOReader's DictQuickLookup summary lookup.
+					local query = (type(word) == "string" and U.trim(word) ~= "" and word)
+						or (cur and cur.word) or ""
+					local function runLangLookup()
+						local wiki_obj = getWikiModule()
+						if wiki_obj and type(wiki_obj.setLastSelectedLanguage) == "function" then
+							pcall(wiki_obj.setLastSelectedLanguage, wiki_obj, target_lang)
+						end
+						plugin:closeWikipediaPopup()
+						plugin._pending_bridge_ctx = {
+							boxes = boxes,
+							cascade_ctx = cascade_ctx,
+							close_callback = dict_close_callback,
+						}
+						if plugin.ui and plugin.ui.handleEvent then
+							closed_cb_called = true
+							logger.dbg("FloatingDictionary: Wikipedia language switch query=", query, "lang=", target_lang)
+							plugin.ui:handleEvent(Event:new("LookupWikipedia", query, false, boxes, false, target_lang, dict_close_callback))
+						end
+					end
+					local ok_nm, NetworkMgr = pcall(require, "ui/network/manager")
+					if ok_nm and NetworkMgr and type(NetworkMgr.runWhenOnline) == "function" then
+						NetworkMgr:runWhenOnline(runLangLookup)
+					else
+						runLangLookup()
+					end
+				end,
+			})
+			if #lang_row >= 3 then
+				table.insert(rows, lang_row)
+				lang_row = {}
+			end
+		end
+		if #lang_row > 0 then
+			table.insert(rows, lang_row)
+		end
+		table.insert(rows, {
+			{
+				text = _("Configure languages…"),
+				font_size = 18,
+				padding_v = pad_v,
+				callback = function()
+					if dlg then
+						UIManager:close(dlg)
+					end
+					showConfigureWikiLanguagesDialog(showWikiLanguagesMenu)
+				end,
+			},
+		})
+		dlg = ButtonDialog:new({
+			title = _("Wikipedia languages"),
+			width = menu_width,
+			buttons = rows,
+		})
+		UIManager:show(dlg)
+		return true
+	end
+
 	local function showWikiResultsMenu()
 		if total <= 1 then
 			return true
@@ -331,6 +649,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		current_index = U.normalizeResultIndex(index, total)
 		local result = results[current_index] or results[1]
 		local title = U.trim(result.word or word or _("Wikipedia"))
+		local can_open_wiki_menu = (total > 1)
 		local meta_text = result.dict or _("Wikipedia")
 		local definition = tostring(result.definition or "")
 		local display_definition = M.stripFullArticleHint(definition)
@@ -338,12 +657,19 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		local is_header_rtl = (result.rtl_lang == true) or FloatingTranslate.isRtlText(title)
 		local counter_text = (total > 1) and string.format(" \xC2\xB7 %d/%d", current_index, total) or nil
 
+		local wiki_justify = (not is_body_rtl)
+			and (not G_reader_settings or G_reader_settings:nilOrTrue("dict_justify"))
+		local wiki_extra_css = (wiki_justify and ".floatingdictionary-wiki-body {\n    text-align: justify;\n}\n" or "")
+			.. ".floatingdictionary-wiki-body p {\n    margin: 0 0 0.5em 0;\n    text-indent: 1.2em;\n}\n"
+			.. ".floatingdictionary-wiki-body p:last-child {\n    margin-bottom: 0;\n}\n"
 		local payload = CardRenderer.buildStyledPayload(plugin, {
 			header_text = title,
 			counter_text = counter_text,
 			meta_text = meta_text,
-			body_html = U.plainTextToHtml(display_definition),
-			interactive_meta = total > 1,
+			body_html = '<div class="floatingdictionary-wiki-body">'
+				.. U.plainTextToHtml(display_definition) .. "</div>",
+			extra_css = wiki_extra_css,
+			interactive_meta = can_open_wiki_menu,
 			is_rtl = is_body_rtl,
 			is_header_rtl = is_header_rtl,
 		})
@@ -501,6 +827,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 
 		local spec_by_id = {
 			[C.ACTION_WIKI_FULL] = show_full and { label = _("Full"), needs_network = true, callback = openFullArticle } or nil,
+			[C.ACTION_WIKI_LANG] = { label = _("Language"), keep_open = true, callback = showWikiLanguagesMenu },
 			[C.ACTION_SEARCH_DICT] = { label = _("Dict"), callback = openDictPivot },
 			[C.ACTION_TRANSLATE] = { label = _("Translate"), needs_network = true, callback = openTranslatePivot },
 			[C.ACTION_VOCABULARY] = { label = _("Save"), keep_open = true, callback = runSave },
@@ -527,7 +854,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				{
 					label = _("Wikipedia"),
 					active = true,
-					callback = total > 1 and showWikiResultsMenu or nil,
+					callback = can_open_wiki_menu and showWikiResultsMenu or nil,
 				},
 			}
 			local has_close_tab = false
@@ -636,7 +963,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				kindle_tabs = kindle_tabs,
 				kindle_pinned_close = kindle_pinned_close,
 				actions = actions,
-				open_results_menu_callback = total > 1 and showWikiResultsMenu or nil,
+				open_results_menu_callback = can_open_wiki_menu and showWikiResultsMenu or nil,
 				prev_callback = function() return showResult(current_index - 1) end,
 				next_callback = function() return showResult(current_index + 1) end,
 				lookup_word_callback = function(text)

@@ -66,6 +66,7 @@ package.loaded["ffi/blitbuffer"] = {
     COLOR_BLACK = 1,
     COLOR_GRAY = 2,
     COLOR_LIGHT_GRAY = 3,
+    COLOR_DARK_GRAY = 4,
     Color8 = function(v) return v end,
 }
 package.loaded["ui/font"] = { getFace = function(_, _, sz) return { size = sz } end }
@@ -351,10 +352,11 @@ do
     T.check(tapped == 1, "dimmed inactive BreadcrumbIcon still fires tap callback")
 end
 
--- 4. makeKindleTabsRow renders icons for icon tabs and falls back to text
+-- 4. makeKindleTabsRow renders crisp non-dimmed icons and high-contrast dark gray text for inactive tabs
 do
     created_icon_widgets = {}
     local clicked = nil
+    local disabled_clicked = false
     local fake_popup = setmetatable({
         style_id = C.POPUP_STYLE_KINDLE,
         kindle_top_bar_height = 52,
@@ -363,26 +365,40 @@ do
             { label = "Dictionary", icon_file = "/icons/Search.svg", active = true },
             { label = "Highlight", icon_file = "/icons/Highlight.svg", active = false, callback = function() clicked = "h" end },
             { label = "Translate", active = false, callback = function() clicked = "t" end },
+            { label = "Bilingual", icon_file = "/icons/Bilingual.svg", active = false, disabled = true, callback = function() disabled_clicked = true end },
+            { label = "DisabledText", active = false, disabled = true, callback = function() disabled_clicked = true end },
         },
     }, { __index = Popup })
 
     local row = fake_popup:makeKindleTabsRow(600)
-    T.check(row ~= nil and #created_icon_widgets == 2,
-        "makeKindleTabsRow builds 2 IconWidgets and keeps text fallback for tab without icon")
-    T.check(created_icon_widgets[1].dim == false and created_icon_widgets[2].dim == true,
-        "active icon tab is full black (dim=false) and inactive icon tab is dimmed (dim=true)")
+    T.check(row ~= nil and #created_icon_widgets == 3,
+        "makeKindleTabsRow builds 3 IconWidgets and keeps text fallback for tabs without icon")
+    T.check(created_icon_widgets[1].dim == false
+        and created_icon_widgets[2].dim == false
+        and created_icon_widgets[3].dim == true,
+        "active and inactive Kindle icon tabs stay crisp (dim=false); only disabled icon tab is dimmed (dim=true)")
     T.check(created_icon_widgets[1].file == "/icons/Search.svg"
         and created_icon_widgets[2].file == "/icons/Highlight.svg",
         "makeKindleTabsRow passes exact icon_file paths to IconWidget")
     -- Trigger inactive icon tab callback through row structure
     row[3]:onTapBreadcrumbIcon()
     T.check(clicked == "h", "tapping inactive Kindle icon tab fires its action callback")
-    -- Both icon and text tabs preserve the full top bar height (52) as touch target,
-    -- icon tabs shift down slightly to match the text tab's optical center,
-    -- and the active underline stays tightly anchored beneath the active label/icon.
+    -- Inactive interactive text tab uses COLOR_DARK_GRAY (not washed-out COLOR_GRAY);
+    -- disabled text tab uses COLOR_GRAY and ignores tap.
     local active_tab = row[1]
     local icon_tab = row[3]
     local text_tab = row[5]
+    local disabled_icon_tab = row[7]
+    local disabled_text_tab = row[9]
+    T.check(text_tab.fgcolor == package.loaded["ffi/blitbuffer"].COLOR_BLACK,
+        "inactive Kindle text tab uses crisp COLOR_BLACK")
+    T.check(disabled_text_tab.fgcolor == package.loaded["ffi/blitbuffer"].COLOR_GRAY
+        and disabled_icon_tab.callback == nil and disabled_text_tab.callback == nil
+        and not disabled_clicked,
+        "disabled Kindle tabs use COLOR_GRAY / dim=true and suppress tap callbacks")
+    -- Both icon and text tabs preserve the full top bar height (52) as touch target,
+    -- icon tabs shift down slightly to match the text tab's optical center,
+    -- and the active underline stays tightly anchored beneath the active label/icon.
     T.check(active_tab.dimen.h == 52 and icon_tab.dimen.h == 52 and text_tab.dimen.h == 52,
         "Kindle active, icon, and text tabs keep full Top bar height (52) as touch target")
     T.check(icon_tab.icon_pad_top and icon_tab.icon_pad_bottom

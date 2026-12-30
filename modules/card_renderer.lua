@@ -299,6 +299,9 @@ function CardRenderer.buildStyledPayload(plugin, opts)
 	end
 	local body_content = opts.body_html or ""
 	local css = opts.css or Styles.getBaseCss(doc_font_family, style_id, opts.is_rtl)
+	if type(opts.extra_css) == "string" and opts.extra_css ~= "" then
+		css = css .. "\n" .. opts.extra_css
+	end
 	local has_header = (shown_word ~= nil and shown_word ~= "")
 	local interactive_meta = opts.interactive_meta and true or false
 	local show_counter = (not minimal) and opts.counter_text and opts.counter_text ~= ""

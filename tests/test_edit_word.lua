@@ -15,6 +15,12 @@ local shown_widgets = {}
 local closed_widgets = {}
 local last_dialog = nil
 
+package.loaded["ui/event"] = {
+    new = function(_, name, ...)
+        return { name = name, args = { ... } }
+    end,
+}
+
 package.loaded["ui/uimanager"] = {
     show = function(_, widget)
         table.insert(shown_widgets, widget)
@@ -188,13 +194,19 @@ kv_shown.kv_pairs[2].callback()
 T.check(lookup_calls[1] and lookup_calls[1].text == "new", "history entry runs lookup")
 
 -- 7. Vocabulary Builder: event only when plugin present
-local events = 0
-plugin.ui = { handleEvent = function() events = events + 1 end }
+local vocab_events = 0
+plugin.ui = {
+    handleEvent = function(_, ev)
+        if ev and ev.name == "ShowVocabBuilder" then
+            vocab_events = vocab_events + 1
+        end
+    end,
+}
 plugin:runAction(C.ACTION_OPEN_VOCAB, fake_dict, "x", noop)
-T.check(events == 0, "Vocab action is safe when plugin is unavailable")
+T.check(vocab_events == 0, "Vocab action is safe when plugin is unavailable")
 plugin.ui.vocabbuilder = {}
 plugin:runAction(C.ACTION_OPEN_VOCAB, fake_dict, "x", noop)
-T.check(events == 1, "Vocab action fires ShowVocabBuilder when available")
+T.check(vocab_events == 1, "Vocab action fires ShowVocabBuilder when available")
 
 -- 8. Add Note and Settings actions: hidden by default, wired in runAction and runSmallMenuAction
 do

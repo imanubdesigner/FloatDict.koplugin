@@ -1548,3 +1548,15 @@ msgstr "Mostrar botón bilingüe en la barra"
 
 msgid "Show inline link in definition"
 msgstr "Mostrar enlace en la definición"
+
+msgid "Configure languages…"
+msgstr "Configurar idiomas…"
+
+msgid "Wikipedia languages"
+msgstr "Idiomas de Wikipedia"
+
+msgid "Comma-separated language codes (e.g. en, it, de). Leave empty for KOReader default."
+msgstr "Códigos de idioma separados por comas (p. ej. en, es, de). Déjalo vacío para usar el valor predeterminado de KOReader."
+
+msgid "Enter valid language codes (e.g. en, it, de)."
+msgstr "Introduce códigos de idioma válidos (p. ej. en, es, de)."
