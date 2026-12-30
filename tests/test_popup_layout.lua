@@ -3895,6 +3895,59 @@ do
     T.check(p_wiki_34.popup_position_mode == C.POPUP_POSITION_NEAR_WORD,
         "CardRenderer.createPopup keeps near_word when Wikipedia card height is 34% (<=50%)")
 
+    -- Popup corners: resolveCardRadius + CardRenderer.createPopup + FloatingActionMenu
+    local Styles = dofile(T.plugin .. "/modules/styles.lua")
+    local OverlayWidgets = dofile(T.plugin .. "/modules/overlay_widgets.lua")
+    local FloatingActionMenu = OverlayWidgets.FloatingActionMenu
+    T.check(Styles.resolveCardRadius(C.POPUP_STYLE_CLASSIC, C.POPUP_CORNERS_DEFAULT) == C.CARD_RADIUS
+        and Styles.resolveCardRadius(C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_DEFAULT) == 0
+        and Styles.resolveCardRadius(C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_DEFAULT) == 0
+        and Styles.resolveCardRadius(C.POPUP_STYLE_KINDLE, C.POPUP_CORNERS_DEFAULT) == 0,
+        "resolveCardRadius matches each style default")
+    T.check(Styles.resolveCardRadius(C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_ROUNDED) == C.CARD_RADIUS
+        and Styles.resolveCardRadius(C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_ROUNDED) == C.CARD_RADIUS
+        and Styles.resolveCardRadius(C.POPUP_STYLE_CLASSIC, C.POPUP_CORNERS_SQUARE) == 0
+        and Styles.resolveCardRadius(C.POPUP_STYLE_KINDLE, C.POPUP_CORNERS_ROUNDED) == 0,
+        "resolveCardRadius honors rounded/square overrides and keeps Kindle square")
+
+    bc_owner:setPopupCorners(C.POPUP_CORNERS_ROUNDED)
+    local p_kobo_round = CardRenderer.createPopup(bc_owner, payload, { card_height_ratio = 0.34 })
+    T.check(p_kobo_round.container.radius == C.CARD_RADIUS,
+        "CardRenderer.createPopup gives Kobo Compact rounded corners when Rounded is set")
+    local p_kindle_round = CardRenderer.createPopup(bc_owner, {
+        html_body = "<p>Def</p>", css = "", style_id = C.POPUP_STYLE_KINDLE, minimal = false,
+    }, { card_height_ratio = 0.34 })
+    T.check(p_kindle_round.container.radius == 0,
+        "CardRenderer.createPopup keeps Kindle square even when Rounded is set")
+
+    bc_owner:setPopupCorners(C.POPUP_CORNERS_SQUARE)
+    local p_classic_sq = CardRenderer.createPopup(bc_owner, {
+        html_body = "<p>Def</p>", css = "", style_id = C.POPUP_STYLE_CLASSIC, minimal = false,
+    }, { card_height_ratio = 0.34 })
+    T.check(p_classic_sq.container.radius == 0,
+        "CardRenderer.createPopup gives Classic square corners when Square is set")
+
+    local sm_round = FloatingActionMenu:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        corner_mode = C.POPUP_CORNERS_ROUNDED,
+        actions = { { text = "Highlight", callback = function() end } },
+    })
+    local sm_square = FloatingActionMenu:new({
+        style_id = C.POPUP_STYLE_CLASSIC,
+        corner_mode = C.POPUP_CORNERS_SQUARE,
+        actions = { { text = "Highlight", callback = function() end } },
+    })
+    local sm_kindle = FloatingActionMenu:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        corner_mode = C.POPUP_CORNERS_ROUNDED,
+        actions = { { text = "Highlight", callback = function() end } },
+    })
+    T.check(sm_round.card.radius == C.CARD_RADIUS and sm_square.card.radius == 0 and sm_kindle.card.radius == 0,
+        "FloatingActionMenu honors rounded/square corners and keeps Kindle square")
+    local first_row_btn = sm_round.card[1] and sm_round.card[1][1] and sm_round.card[1][1][2]
+    T.check(first_row_btn and first_row_btn.frame and first_row_btn.frame.background == nil,
+        "PreviewButton inside FloatingActionMenu keeps transparent background so it never clips rounded borders")
+
     G_reader_settings = prev_settings
 end
 

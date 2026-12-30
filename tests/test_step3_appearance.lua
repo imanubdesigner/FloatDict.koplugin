@@ -380,7 +380,7 @@ T.check(#shown_widgets == 1 and shown_widgets[1]._is_spin == true, "tapping Card
 
 -- Kindle bar rows stay visible (disabled in COLOR_GRAY) in Classic mode (zero empty gap)
 local top_bar_label_fg, top_bar_hits = nil, 0
-local top_bar_y = step_top + 4 * ed.row_h
+local top_bar_y = step_top + 5 * ed.row_h
 for _i, w in ipairs(ed._widgets) do
     if w.text == "Top bar height" then top_bar_label_fg = w.fgcolor; break end
 end
@@ -389,6 +389,94 @@ for _i, b in ipairs(ed._hit_boxes) do
 end
 T.check(top_bar_label_fg and top_bar_label_fg.color8 == bb_mod.COLOR_GRAY.color8 and top_bar_hits == 0,
     "Top bar height row stays visible in COLOR_GRAY and non-clickable in Classic mode")
+
+-- Corners segmented row (Style / Rounded / Square) right after Border darkness
+do
+    local corners_y = step_top + 4 * ed.row_h + 4
+    local ctrl_w = math.min(math.floor(ed.inner_w * 0.62), 310)
+    local ctrl_x = ed.pad + ed.inner_w - ctrl_w
+    local cell_w = math.floor(ctrl_w / 3)
+
+    local function captureCardFrameRadius(editor)
+        local captured = nil
+        local orig_border = fake_bb.paintBorder
+        fake_bb.paintBorder = function(_, _, _, w, _, _, _, r)
+            -- Card frame in preview is narrower than ed.inner_w (outer preview box)
+            -- and wider than buttons (ctrl_w <= 310); in Kobo/Classic card_w >= 500
+            if w > ctrl_w and w < ed.inner_w then
+                captured = r
+            end
+        end
+        editor:paintTo(fake_bb, 0, 0)
+        fake_bb.paintBorder = orig_border
+        return captured
+    end
+
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_DEFAULT, "Popup corners defaults to style default")
+    plugin:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
+    ed:rebuild()
+    T.check(captureCardFrameRadius(ed) == 0, "Kobo Compact preview has square corners on Style default")
+
+    -- Tap "Rounded" segment
+    tapBoxAt(ed, ctrl_x + cell_w + 10, corners_y + 10)
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_ROUNDED, "Corners segmented selects Rounded")
+    local r_kobo_rounded = captureCardFrameRadius(ed)
+    T.check(r_kobo_rounded and r_kobo_rounded > 0, "Kobo Compact preview renders rounded corners when Rounded is selected")
+
+    -- Switch to Classic and tap "Square"
+    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    ed:rebuild()
+    T.check(captureCardFrameRadius(ed) > 0, "Classic preview renders rounded corners when Rounded is selected")
+    tapBoxAt(ed, ctrl_x + 2 * cell_w + 10, corners_y + 10)
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_SQUARE, "Corners segmented selects Square")
+    T.check(captureCardFrameRadius(ed) == 0, "Classic preview renders square corners when Square is selected")
+
+    -- Tap "Style" (default) restores Classic rounded
+    tapBoxAt(ed, ctrl_x + 10, corners_y + 10)
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_DEFAULT, "Corners segmented restores Style default")
+    T.check(captureCardFrameRadius(ed) > 0, "Classic preview restores rounded corners on Style default")
+
+    -- Kindle disables Corners row while preserving saved Rounded preference
+    plugin:setPopupCorners(C.POPUP_CORNERS_ROUNDED)
+    plugin:setPopupStyle(C.POPUP_STYLE_KINDLE)
+    ed:rebuild()
+    local corners_hits = 0
+    for _i, hb in ipairs(ed._hit_boxes) do
+        if hb.y == corners_y then corners_hits = corners_hits + 1 end
+    end
+    T.check(corners_hits == 0, "Corners segmented row is non-clickable in Kindle mode")
+    tapBoxAt(ed, ctrl_x + 2 * cell_w + 10, corners_y + 10)
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_ROUNDED,
+        "Kindle mode preserves saved Rounded corner preference untouched")
+
+    -- Appearance TouchMenu entry reflects mode & disables in Kindle
+    local km = plugin:genAppearanceMenu()
+    local corners_item = nil
+    for _i, it in ipairs(km) do
+        if type(it.text_func) == "function" and it.text_func():find("Popup corners:", 1, true) then
+            corners_item = it
+            break
+        end
+    end
+    T.check(corners_item ~= nil and corners_item.enabled_func() == false
+        and corners_item.text_func() == "Popup corners: Square (Kindle)",
+        "Appearance TouchMenu disables Popup corners and labels Square (Kindle) in Kindle mode")
+    plugin:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
+    T.check(corners_item.enabled_func() == true
+        and corners_item.text_func() == "Popup corners: Rounded",
+        "Appearance TouchMenu enables Popup corners and shows Rounded in Kobo Compact")
+    corners_item.sub_item_table[1].callback()
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_DEFAULT
+        and corners_item.text_func() == "Popup corners: Style default",
+        "Appearance TouchMenu radio restores Style default")
+
+    -- Invalid saved value falls back safely to default
+    store[C.SETTING_POPUP_CORNERS] = "bogus"
+    T.check(plugin:getPopupCorners() == C.POPUP_CORNERS_DEFAULT, "Invalid saved corner mode falls back to default")
+    plugin:setPopupCorners(C.POPUP_CORNERS_DEFAULT)
+    plugin:setPopupStyle(C.POPUP_STYLE_CLASSIC)
+    ed:rebuild()
+end
 
 -- Footer Buttons & Icons… flushes, closes Customize appearance, and opens ButtonBarEditor
 local footer_y = ed.H - ed.pad - ed.footer_h + 10

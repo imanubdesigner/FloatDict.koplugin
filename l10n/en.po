@@ -1521,3 +1521,24 @@ msgstr "Clear bilingual"
 
 msgid "No monolingual definition found."
 msgstr "No monolingual definition found."
+
+msgid "Popup corners: %1"
+msgstr "Popup corners: %1"
+
+msgid "Popup corners: %1 (%2)"
+msgstr "Popup corners: %1 (%2)"
+
+msgid "Corners"
+msgstr "Corners"
+
+msgid "Style"
+msgstr "Style"
+
+msgid "Style default"
+msgstr "Style default"
+
+msgid "Rounded"
+msgstr "Rounded"
+
+msgid "Square"
+msgstr "Square"

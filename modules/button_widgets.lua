@@ -321,10 +321,12 @@ function PreviewButton:init()
 		})
 	end
 
+	-- Keep background transparent: every parent card already paints its own
+	-- white rounded background, and an opaque square fill here clips notches
+	-- out of rounded outer card borders (e.g. FloatingActionMenu top/bottom rows).
 	self.frame = FrameContainer:new({
 		show_parent = self.show_parent,
 		bordersize = bordersize,
-		background = Blitbuffer.COLOR_WHITE,
 		padding_left = padding_l,
 		padding_right = padding_r,
 		padding_top = padding_top,

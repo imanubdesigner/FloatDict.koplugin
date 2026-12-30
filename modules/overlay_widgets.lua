@@ -165,6 +165,7 @@ local FloatingActionMenu = InputContainer:extend({
 	close_callback = nil,
 	plugin = nil, -- the owning FloatingDictionary instance; used to (a) read the dictionary's own font, and (b) find the dictionary card's current dimen so taps over it aren't swallowed and this menu never overlaps it unnecessarily
 	style_id = nil, -- popup presentation style id; see getPopupStyleLayout
+	corner_mode = nil, -- "default" | "rounded" | "square"; nil follows active style
 	border_thickness = nil, -- falls back to POPUP_BORDER_THICKNESS_DEFAULT
 	border_color = nil, -- falls back to POPUP_BORDER_DARKNESS_DEFAULT's color
 	font_size = nil, -- falls back to UI_FONT_SIZE; normally the dictionary's own getPopupFontSize()
@@ -317,7 +318,7 @@ function FloatingActionMenu:init()
 		background = Blitbuffer.COLOR_WHITE,
 		bordersize = border_thickness,
 		color = border_color,
-		radius = layout.card_radius,
+		radius = Styles.resolveCardRadius(self.style_id, self.corner_mode),
 		padding_left = 0,
 		padding_right = 0,
 		padding_top = 0,

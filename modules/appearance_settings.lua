@@ -330,6 +330,58 @@ function FloatingDictionary:genAppearanceMenu()
 			end,
 		},
 		{
+			text_func = function()
+				if self:getPopupStyle() == C.POPUP_STYLE_KINDLE then
+					return T(_("Popup corners: %1 (%2)"), _("Square"), _("Kindle"))
+				end
+				local mode = self:getPopupCorners()
+				local label
+				if mode == C.POPUP_CORNERS_ROUNDED then
+					label = _("Rounded")
+				elseif mode == C.POPUP_CORNERS_SQUARE then
+					label = _("Square")
+				else
+					label = _("Style default")
+				end
+				return T(_("Popup corners: %1"), label)
+			end,
+			enabled_func = function()
+				return self:getPopupStyle() ~= C.POPUP_STYLE_KINDLE
+			end,
+			sub_item_table = {
+				{
+					text = _("Style default"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupCorners() == C.POPUP_CORNERS_DEFAULT
+					end,
+					callback = function()
+						self:setPopupCorners(C.POPUP_CORNERS_DEFAULT)
+					end,
+				},
+				{
+					text = _("Rounded"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupCorners() == C.POPUP_CORNERS_ROUNDED
+					end,
+					callback = function()
+						self:setPopupCorners(C.POPUP_CORNERS_ROUNDED)
+					end,
+				},
+				{
+					text = _("Square"),
+					radio = true,
+					checked_func = function()
+						return self:getPopupCorners() == C.POPUP_CORNERS_SQUARE
+					end,
+					callback = function()
+						self:setPopupCorners(C.POPUP_CORNERS_SQUARE)
+					end,
+				},
+			},
+		},
+		{
 			text = _("Enable card transition animations"),
 			checked_func = function()
 				return self:areAnimationsEnabled()
@@ -854,6 +906,24 @@ function FloatingDictionary:getPopupBorderColor()
 	return Blitbuffer.Color8(level)
 end
 
+-- Popup corner shape ("default", "rounded", or "square"). Saved preference is
+-- preserved when switching to Kindle (which renders square regardless).
+function FloatingDictionary:getPopupCorners()
+	local saved = G_reader_settings:readSetting(C.SETTING_POPUP_CORNERS)
+	if type(saved) == "string" and C.VALID_POPUP_CORNERS[saved] then
+		return saved
+	end
+	return C.POPUP_CORNERS_DEFAULT
+end
+
+function FloatingDictionary:setPopupCorners(mode)
+	if not C.VALID_POPUP_CORNERS[mode] then
+		mode = C.POPUP_CORNERS_DEFAULT
+	end
+	G_reader_settings:saveSetting(C.SETTING_POPUP_CORNERS, mode)
+	return mode
+end
+
 -- Language ------------------------------------------------------------------
 -- Independent of KOReader's own system-language setting: this plugin reads
 -- its own bundled .po files (see l10n.lua) and lets the user pick a UI
@@ -1095,6 +1165,8 @@ function FloatingDictionary:showPopupAppearanceEditor(touchmenu_instance)
 		get_border_darkness = function() return self:getPopupBorderDarkness() end,
 		set_border_darkness = function(d) self:setPopupBorderDarkness(d) end,
 		get_border_color = function() return self:getPopupBorderColor() end,
+		get_corners = function() return self:getPopupCorners() end,
+		set_corners = function(m) self:setPopupCorners(m) end,
 		get_kindle_top_height = function() return self:getKindleTopBarHeight() end,
 		set_kindle_top_height = function(h) self:setKindleTopBarHeight(h) end,
 		get_kindle_bottom_height = function() return self:getKindleBottomBarHeight() end,
