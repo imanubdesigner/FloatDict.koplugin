@@ -1542,3 +1542,9 @@ msgstr "Rounded"
 
 msgid "Square"
 msgstr "Square"
+
+msgid "Show Bilingual button in toolbar"
+msgstr "Show Bilingual button in toolbar"
+
+msgid "Show inline link in definition"
+msgstr "Show inline link in definition"

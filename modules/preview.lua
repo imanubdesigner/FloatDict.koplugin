@@ -241,6 +241,13 @@ local function isBilingualFallbackSafe(plugin)
 	return true
 end
 
+local function isBilingualInlineLinkSafe(plugin)
+	if plugin and type(plugin.isBilingualInlineLinkEnabled) == "function" then
+		return plugin:isBilingualInlineLinkEnabled()
+	end
+	return true
+end
+
 local function hasQueriedPrimaryDictionaries(plugin, dict_self, bilingual_map, opts)
 	if type(bilingual_map) ~= "table" or next(bilingual_map) == nil then
 		return true
@@ -1050,7 +1057,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		local result = preview_entry.result or {}
 		local search_text = self:getSearchText(word, result)
 		local bilingual_link_href, bilingual_link_text
-		if can_toggle_bilingual then
+		if can_toggle_bilingual and isBilingualInlineLinkSafe(self) then
 			if is_bilingual_view then
 				bilingual_link_href = "floatdict://primary"
 				bilingual_link_text = T(_("Monolingual (%1)"), #primary_results)
@@ -1854,7 +1861,7 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
 		local review_bilingual_href, review_bilingual_text
-		if review_can_toggle_bilingual then
+		if review_can_toggle_bilingual and isBilingualInlineLinkSafe(self) then
 			if review_is_bilingual_view then
 				review_bilingual_href = "floatdict://primary"
 				review_bilingual_text = T(_("Monolingual (%1)"), #review_primary_results)
@@ -1882,7 +1889,7 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 		-- action, the review card's footer simply doesn't offer them.
 		-- Always emit paging buttons in canonical { prev, next } order so
 		-- Word to review stays immune to reversed or incomplete saved orders.
-		local prev_action_spec, next_action_spec
+		local prev_action_spec, next_action_spec, bilingual_action_spec
 		for _, action in ipairs(self:getVisibleActions()) do
 			if action.kind == "nav_prev" and not prev_action_spec then
 				local spec = self:getActionIconSpec(action.id)
@@ -1918,6 +1925,19 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 						end
 					end,
 				}
+			elseif action.kind == "bilingual" and not bilingual_action_spec then
+				local spec = self:getActionIconSpec(action.id)
+				spec.disabled = not review_can_toggle_bilingual
+				bilingual_action_spec = {
+					id = action.id,
+					spec = spec,
+					keep_open = true,
+					callback = function()
+						if review_can_toggle_bilingual then
+							return toggleReviewBilingual(not review_is_bilingual_view)
+						end
+					end,
+				}
 			end
 		end
 		local action_specs = {}
@@ -1926,6 +1946,9 @@ function FloatingDictionary:showReviewPopup(word, results, opts)
 		end
 		if next_action_spec then
 			table.insert(action_specs, next_action_spec)
+		end
+		if bilingual_action_spec then
+			table.insert(action_specs, bilingual_action_spec)
 		end
 
 		local has_pins = hasBookPins()

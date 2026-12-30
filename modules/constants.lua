@@ -174,6 +174,7 @@ Constants.SETTING_WORDREVIEW_PINNED_ONLY = "floatingdictionary_wordreview_pinned
 -- shown automatically whenever monolingual dictionaries find nothing.
 Constants.SETTING_BILINGUAL_DICTS = "floatingdictionary_bilingual_dicts"
 Constants.SETTING_BILINGUAL_FALLBACK = "floatingdictionary_bilingual_fallback"
+Constants.SETTING_BILINGUAL_INLINE_LINK = "floatingdictionary_bilingual_inline_link"
 Constants.SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 Constants.SETTING_PIN_CLOSE_RIGHT = "floatingdictionary_pin_close_right"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into

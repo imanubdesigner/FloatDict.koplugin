@@ -1542,3 +1542,9 @@ msgstr "Arredondados"
 
 msgid "Square"
 msgstr "Quadrados"
+
+msgid "Show Bilingual button in toolbar"
+msgstr "Mostrar botão bilingue na barra"
+
+msgid "Show inline link in definition"
+msgstr "Mostrar ligação na definição"

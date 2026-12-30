@@ -336,6 +336,16 @@ local function makePlugin(opts)
         getActionCustomLabel = function() return nil end,
         getActionIconSpec = function(_, id) return { text = id } end,
         getVisibleActions = function(self) return self._visible_actions or {} end,
+        isActionVisible = function(self, id)
+            local map = self._action_visible
+            if map and map[id] ~= nil then return map[id] end
+            local act = C.ACTION_BY_ID[id]
+            return not (act and act.default_hidden)
+        end,
+        setActionVisible = function(self, id, flag)
+            self._action_visible = self._action_visible or {}
+            self._action_visible[id] = flag and true or false
+        end,
         isKindleTabIconsEnabled = function() return false end,
         getKindleTopBarHeight = function() return 40 end,
         getKindleBottomBarHeight = function() return 46 end,
@@ -431,13 +441,29 @@ do
     local brows = bpop:getRowsList()
     T.eq(brows[1].id, "__bilingual_fallback__", "row 1 is auto-fallback toggle")
     T.eq(brows[1].checked, true, "auto-fallback toggle starts checked")
-    T.eq(brows[1].separator_dark, true, "auto-fallback separated cleanly")
+    T.eq(brows[2].id, "__bilingual_toolbar_button__", "row 2 is toolbar button toggle")
+    T.eq(brows[2].checked, false, "toolbar button toggle starts unchecked (default_hidden)")
+    T.eq(brows[3].id, "__bilingual_inline_link__", "row 3 is inline link toggle")
+    T.eq(brows[3].checked, true, "inline link toggle starts checked")
+    T.eq(brows[3].separator_dark, true, "options block separated cleanly from dictionary list")
 
     -- Toggle auto-fallback OFF and back ON
     brows[1].on_toggle(bpop)
     T.eq(p:isBilingualFallbackEnabled(), false, "auto-fallback toggles OFF")
     brows[1].on_toggle(bpop)
     T.eq(p:isBilingualFallbackEnabled(), true, "auto-fallback toggles back ON")
+
+    -- Toggle toolbar button and inline link independently (no side-effects)
+    brows[2].on_toggle(bpop)
+    T.eq(p:isActionVisible(C.ACTION_BILINGUAL), true, "toolbar button toggle enables ACTION_BILINGUAL")
+    T.eq(p:isBilingualInlineLinkEnabled(), true, "enabling toolbar button leaves inline link independent")
+    brows[3].on_toggle(bpop)
+    T.eq(p:isBilingualInlineLinkEnabled(), false, "inline link toggles OFF independently")
+    T.eq(p:isActionVisible(C.ACTION_BILINGUAL), true, "toggling inline link leaves toolbar button untouched")
+    brows[2].on_toggle(bpop)
+    brows[3].on_toggle(bpop)
+    T.eq(p:isActionVisible(C.ACTION_BILINGUAL), false, "toolbar button toggles back OFF")
+    T.eq(p:isBilingualInlineLinkEnabled(), true, "inline link toggles back ON")
 
     -- Mark JMdict and ES-EN as bilingual
     for _, row in ipairs(brows) do
@@ -770,6 +796,48 @@ do
     ktabs[2].callback()
     local ktabs_after = created_popups[#created_popups].opts.kindle_tabs
     T.eq(ktabs_after[2].label, "Monolingual", "Kindle tab flips label to Monolingual in bilingual view")
+
+    -- Disabling inline link hides floatdict://bilingual & floatdict://primary in meta
+    -- while keeping ButtonDialog + ACTION_BILINGUAL + empty-monolingual CTA working
+    p:setPopupStyle(C.POPUP_STYLE_KOBO_COMPACT)
+    p:setBilingualInlineLinkEnabled(false)
+    created_popups = {}
+    p:showPreview(rd, "本", two_results)
+    local hidden_html = created_popups[#created_popups].opts.html_body
+    T.check(hidden_html:find("floatdict://bilingual", 1, true) == nil,
+        "inline link OFF hides floatdict://bilingual in definition meta")
+    T.check(created_popups[#created_popups].opts.actions[1].id == C.ACTION_BILINGUAL,
+        "ACTION_BILINGUAL button still works when inline link is OFF")
+    created_popups[#created_popups].opts.actions[1].callback()
+    local hidden_bi_html = created_popups[#created_popups].opts.html_body
+    T.check(hidden_bi_html:find("Bilingual: JMdict", 1, true) ~= nil
+        and hidden_bi_html:find("floatdict://primary", 1, true) == nil,
+        "inline link OFF also hides floatdict://primary after toggling to bilingual")
+
+    -- Empty monolingual state still shows recovery CTA when auto-fallback is OFF
+    p:setBilingualFallbackEnabled(false)
+    created_popups = {}
+    p:showPreview(rd, "未知", { { dict = "JMdict", word = "未知", definition = "unknown" } })
+    T.check(created_popups[#created_popups].opts.html_body:find("floatdict://bilingual", 1, true) ~= nil,
+        "empty monolingual card keeps Show bilingual recovery CTA even with inline link OFF")
+    p:setBilingualFallbackEnabled(true)
+
+    -- Word to review respects inline link toggle and wires ACTION_BILINGUAL in footer
+    created_popups = {}
+    p:showReviewPopup({ word = "本", context = "" }, two_results, { word_review = true })
+    local rev_pop = created_popups[#created_popups]
+    T.check(rev_pop.opts.html_body:find("floatdict://bilingual", 1, true) == nil,
+        "Word Review respects inline link OFF")
+    local rev_bi_btn = nil
+    for _, a in ipairs(rev_pop.opts.actions or {}) do
+        if a.id == C.ACTION_BILINGUAL then rev_bi_btn = a break end
+    end
+    T.check(rev_bi_btn ~= nil and not rev_bi_btn.spec.disabled,
+        "Word Review footer wires ACTION_BILINGUAL when enabled in toolbar")
+    rev_bi_btn.callback()
+    T.check(created_popups[#created_popups].opts.html_body:find("Bilingual: JMdict", 1, true) ~= nil,
+        "Word Review ACTION_BILINGUAL button toggles bilingual view in-place")
+    p:setBilingualInlineLinkEnabled(true)
 end
 
 -- ============================================================================
