@@ -1476,3 +1476,48 @@ msgstr "Usar todos os dicionários"
 
 msgid "Use pinned dictionaries only"
 msgstr "Usar apenas dicionários fixados"
+
+msgid "Bilingual"
+msgstr "Bilingue"
+
+msgid "Monolingual"
+msgstr "Monolingue"
+
+msgid "Bilingual dictionaries"
+msgstr "Dicionários bilingues"
+
+msgid "Bilingual dictionaries: %1"
+msgstr "Dicionários bilingues: %1"
+
+msgid "Mark bilingual or translation dictionaries so monolingual definitions appear first and bilingual ones open on demand."
+msgstr "Marca dicionários bilingues ou de tradução para que as definições monolingues apareçam primeiro e as bilingues abram sob pedido."
+
+msgid "Marked dictionaries stay hidden behind a toggle while reading so monolingual definitions appear first."
+msgstr "Os dicionários marcados ficam ocultos atrás de um botão ao ler para que as definições monolingues apareçam primeiro."
+
+msgid "Auto-fallback when monolingual misses"
+msgstr "Mostrar bilingue automaticamente se o monolingue não encontrar"
+
+msgid "Bilingual (%1)"
+msgstr "Bilingue (%1)"
+
+msgid "Monolingual (%1)"
+msgstr "Monolingue (%1)"
+
+msgid "Show bilingual (%1)"
+msgstr "Mostrar bilingue (%1)"
+
+msgid "Show monolingual (%1)"
+msgstr "Mostrar monolingue (%1)"
+
+msgid "Bilingual: %1"
+msgstr "Bilingue: %1"
+
+msgid "%1 [Bilingual]"
+msgstr "%1 [Bilingue]"
+
+msgid "Clear bilingual"
+msgstr "Limpar bilingues"
+
+msgid "No monolingual definition found."
+msgstr "Nenhuma definição monolingue encontrada."

@@ -531,6 +531,14 @@ a.floatingdictionary-dict-picker {
     color: inherit;
     text-decoration: none;
 }
+a.floatingdictionary-bilingual-toggle {
+    color: #000000;
+    text-decoration: underline;
+    font-weight: bold;
+}
+.floatingdictionary-meta-sep {
+    opacity: 0.65;
+}
 ]] .. getPopupStyleHeaderCss(style_id) .. rtl_css
 end
 
@@ -835,6 +843,14 @@ a {
 a.floatingdictionary-dict-picker {
     color: inherit;
     text-decoration: none;
+}
+a.floatingdictionary-bilingual-toggle {
+    color: #000000;
+    text-decoration: underline;
+    font-weight: bold;
+}
+.floatingdictionary-meta-sep {
+    opacity: 0.65;
 }
 ]] .. getPopupStyleHeaderCss(style_id)
 

@@ -302,8 +302,106 @@ local function tryMorphFallback(rd, engine, words, dict_names, results)
 	return results, nil
 end
 
+local function getBilingualDictsMap()
+	if not G_reader_settings or type(G_reader_settings.readSetting) ~= "function" then
+		return nil
+	end
+	local raw = G_reader_settings:readSetting(C.SETTING_BILINGUAL_DICTS)
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local cleaned = {}
+	for k, v in pairs(raw) do
+		if type(k) == "string" and k ~= "" and v == true then
+			cleaned[k] = true
+		elseif type(k) == "number" and type(v) == "string" and v ~= "" then
+			cleaned[v] = true
+		end
+	end
+	if next(cleaned) == nil then
+		return nil
+	end
+	return cleaned
+end
+
+local function hasAnyPrimaryResult(results, bilingual_map)
+	if type(results) ~= "table" then
+		return false
+	end
+	for i = 1, #results do
+		if type(results[i]) == "table" then
+			for _, e in ipairs(results[i]) do
+				if type(e) == "table" and not bilingual_map[e.dict] then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function collectPrimaryDictNames(engine, dict_names, bilingual_map)
+	local primary = {}
+	local seen = {}
+	if type(dict_names) == "table" and #dict_names > 0 then
+		for _, name in ipairs(dict_names) do
+			if type(name) == "string" and name ~= "" and not seen[name] and not bilingual_map[name] then
+				seen[name] = true
+				primary[#primary + 1] = name
+			end
+		end
+		return primary
+	end
+	if engine and type(engine.dicts) == "table" then
+		for _, d in ipairs(engine.dicts) do
+			local name = d and d.bookname
+			if type(name) == "string" and name ~= "" and not seen[name] and not bilingual_map[name] then
+				seen[name] = true
+				primary[#primary + 1] = name
+			end
+		end
+	end
+	return primary
+end
+
+-- When bilingual separation is active and the exact lookup hit only bilingual
+-- dictionaries (e.g. an inflected form exists in the bilingual dict while the
+-- monolingual dict stores only the lemma), run morphological stemming on the
+-- primary dictionaries and prepend any found monolingual hits before the
+-- existing bilingual entries.
+local function tryPrimaryMorphFallback(rd, engine, words, dict_names, results, bilingual_map)
+	if type(bilingual_map) ~= "table" or next(bilingual_map) == nil then
+		return results, nil
+	end
+	if rd and rd._floatingdictionary_preset_lookup_active then
+		return results, nil
+	end
+	if hasAnyPrimaryResult(results, bilingual_map) then
+		return results, nil
+	end
+	local primary_names = collectPrimaryDictNames(engine, dict_names, bilingual_map)
+	if #primary_names == 0 then
+		return results, nil
+	end
+	local primary_seed = { {} }
+	local morph_results, matched_cand = tryMorphFallback(rd, engine, words, primary_names, primary_seed)
+	if matched_cand and type(morph_results) == "table" and type(morph_results[1]) == "table" and #morph_results[1] > 0 then
+		local merged = {}
+		for _, entry in ipairs(morph_results[1]) do
+			merged[#merged + 1] = entry
+		end
+		for _, entry in ipairs(results[1] or {}) do
+			merged[#merged + 1] = entry
+		end
+		results[1] = merged
+		return results, matched_cand
+	end
+	return results, nil
+end
+
 local M = {
 	resolveExclusivePinnedDictNames = resolveExclusivePinnedDictNames,
+	tryPrimaryMorphFallback = tryPrimaryMorphFallback,
 }
 
 function M.attach(FloatingDictionary)
@@ -557,6 +655,19 @@ function FloatingDictionary:patchFastDict()
 					results, matched_cand = tryMorphFallback(rd, engine, words, effective_dict_names, results)
 					if matched_cand then
 						logger.dbg(string.format("FastDict: morph fallback %q -> %q", words[1], matched_cand))
+					end
+				elseif results ~= nil then
+					local bilingual_map = getBilingualDictsMap()
+					if bilingual_map then
+						local matched_cand
+						results, matched_cand = tryPrimaryMorphFallback(
+							rd, engine, words, effective_dict_names, results, bilingual_map
+						)
+						if matched_cand then
+							logger.dbg(string.format(
+								"FastDict: primary morph fallback %q -> %q", words[1], matched_cand
+							))
+						end
 					end
 				end
 				return results, why

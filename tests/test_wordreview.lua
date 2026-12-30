@@ -490,4 +490,45 @@ do
     T.rmrf(tmp_dir2)
 end
 
+-- 7. Flashcards HTML definition normalization (FreeDict/WikDict/Wiktionary)
+do
+    T.eq(WordReview.stripHtml(nil), "", "stripHtml handles nil")
+    T.eq(WordReview.stripHtml(""), "", "stripHtml handles empty string")
+    T.eq(
+        WordReview.stripHtml("<div>noun</div><div>father</div><div>dad</div><div>daddy</div>"),
+        "noun\nfather\ndad\ndaddy",
+        "FreeDict/WikDict adjacent <div> blocks become newline-separated lines"
+    )
+    T.eq(
+        WordReview.stripHtml("<DIV class=\"pos\">noun</DIV><ol><li><div>father</div></li><li><div>dad</div></li></ol>"),
+        "noun\nfather\ndad",
+        "nested uppercase/attribute block tags and <li> collapse cleanly without blank lines"
+    )
+    T.eq(
+        WordReview.stripHtml("<p>First sense.</p><p>Second sense.</p>"),
+        "First sense.\nSecond sense.",
+        "paragraphs separate cleanly onto distinct lines"
+    )
+    T.eq(
+        WordReview.stripHtml("Line one<br>Line two<br/><BR />Line three"),
+        "Line one\nLine two\nLine three",
+        "<br> variants convert to single newlines"
+    )
+    T.eq(
+        WordReview.stripHtml("<table><tr><th>Term</th><th>Gloss</th></tr><tr><td>papa</td><td>father</td></tr></table>"),
+        "Term Gloss\npapa father",
+        "table cells separate by space and rows by newline"
+    )
+    T.eq(
+        WordReview.stripHtml("<style>.pos { color: gray; }</style><div><b>un</b><i>believ</i>able</div><div>&nbsp;a &lt; b &amp; c &amp;lt; d&nbsp;</div>"),
+        "unbelievable\na < b & c &lt; d",
+        "strips <style>, keeps inline tags joined, decodes entities without double-unescaping"
+    )
+    T.eq(
+        WordReview.stripHtml("<div>   </div><br/><br/>"),
+        "",
+        "whitespace-only HTML normalizes to empty string"
+    )
+end
+
 T.finish("test_wordreview")

@@ -435,6 +435,23 @@ function FloatingDictionary:genDictionaryMenu()
 				self:invalidateInstalledDictionariesCache()
 				self:showDictionariesPopup(touchmenu_instance)
 			end,
+		},
+		{
+			text_func = function()
+				local count = type(self.getBilingualDictionariesCount) == "function"
+					and self:getBilingualDictionariesCount()
+					or 0
+				if count > 0 then
+					return T(_("Bilingual dictionaries: %1"), count)
+				end
+				return _("Bilingual dictionaries")
+			end,
+			help_text = _("Mark bilingual or translation dictionaries so monolingual definitions appear first and bilingual ones open on demand."),
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:invalidateInstalledDictionariesCache()
+				self:showBilingualDictionariesPopup(touchmenu_instance)
+			end,
 			separator = true,
 		},
 	}

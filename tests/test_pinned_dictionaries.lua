@@ -445,9 +445,10 @@ do
     T.eq(p_docless:showPinnedDictionariesPopup(), nil, "showPinnedDictionariesPopup returns nil safely")
 
     local docless_menu = p_docless:genDictionaryMenu()
-    T.eq(#docless_menu, 3, "genDictionaryMenu shows unified single entry when no book is open")
+    T.eq(#docless_menu, 4, "genDictionaryMenu shows Dictionary order, Bilingual dictionaries, FastDict, and X-Ray when no book is open")
     T.eq(docless_menu[1].text_func(), "Dictionary order", "docless menu entry uses Dictionary order label")
-    T.eq(docless_menu[1].separator, true, "Dictionary order keeps separator before FastDict")
+    T.eq(docless_menu[2].text_func(), "Bilingual dictionaries", "second entry is Bilingual dictionaries")
+    T.eq(docless_menu[2].separator, true, "Bilingual dictionaries carries separator before FastDict")
 
     -- Docless showDictionariesPopup opens without tab bar in Global order mode
     shown_widgets = {}
@@ -696,9 +697,9 @@ do
     })
 
     local menu = p:genDictionaryMenu()
-    T.eq(#menu, 3, "Dictionary menu unifies order & pins into a single entry")
+    T.eq(#menu, 4, "Dictionary menu includes Dictionaries & order, Bilingual dictionaries, FastDict, and X-Ray")
     T.eq(menu[1].text_func(), "Dictionaries & order", "Unified row label when 0 pinned")
-    T.eq(menu[1].separator, true, "Unified row carries separator before FastDict")
+    T.eq(menu[2].separator, true, "Bilingual dictionaries carries separator before FastDict")
 
     local tm_updates = 0
     local fake_tm = { updateItems = function() tm_updates = tm_updates + 1 end }
@@ -713,10 +714,10 @@ do
     T.eq(pop:getActiveTab().text_func(), "\xE2\x98\x85 This book", "This book tab label when 0 pinned")
 
     local rows = pop:getRowsList()
-    -- First row is the opt-out checkbox "Use only pinned dictionaries", disabled when 0 pinned
+    -- First row is the opt-out checkbox "Use only pinned dictionaries", unchecked and disabled when 0 pinned
     T.eq(rows[1].kind, "available", "exclusive toggle rendered as checkbox row")
     T.eq(rows[1].label, "Use only pinned dictionaries", "exclusive toggle label")
-    T.eq(rows[1].checked, true, "exclusive toggle defaults to ON")
+    T.eq(rows[1].checked, false, "exclusive toggle is unchecked when 0 dictionaries are pinned")
     T.eq(rows[1].enabled, false, "exclusive toggle is disabled when 0 dictionaries are pinned")
     T.eq(rows[1].on_toggle, nil, "disabled exclusive toggle has no on_toggle callback when 0 pinned")
     T.eq(rows[1].separator_dark, true, "exclusive toggle visually separated from Pinned list")
@@ -1259,8 +1260,8 @@ do
     }
     local p = makePlugin({ ui = { doc_settings = ds, dictionary = rd } })
 
-    -- 9a. Cross-book word resolves in default All mode, shows "All" chip,
-    -- toggles to "★ Pinned" (0 hits -> inline message), and recovers back to "All"
+    -- 9a. Cross-book word resolves in default All mode, shows "→ ★ Pinned" action chip,
+    -- toggles to pinned-only (0 hits -> inline message, "→ All" chip), and recovers back to All
     shown_widgets = {}
     WordReview:showFlashcardsScreen(p, {
         { word = "serendipity", context = "Pure serendipity.", book_title = "English Book", mastered = false },
@@ -1275,26 +1276,26 @@ do
         "Flashcards See Definition resolves cross-book word in default All mode")
     T.check(treeContainsText(fc_def_all, "English-Italian"),
         "Flashcards definition view displays active dictionary name")
-    local all_chip = findTappableByText(fc_def_all, "All")
-    T.check(all_chip ~= nil, "Flashcards definition view shows tappable 'All' scope chip when book has pins")
+    local to_pin_chip = findTappableByText(fc_def_all, "→ ★ Pinned")
+    T.check(to_pin_chip ~= nil, "Flashcards definition view shows tappable '→ ★ Pinned' scope chip in All mode")
 
-    -- Tap "All" chip -> switches to "★ Pinned", persists globally, shows inline 0-hit recovery message
-    all_chip:onTap()
+    -- Tap "→ ★ Pinned" chip -> switches to pinned-only, persists globally, shows inline 0-hit recovery + "→ All" chip
+    to_pin_chip:onTap()
     T.eq(settings_store[C.SETTING_WORDREVIEW_PINNED_ONLY], true,
-        "tapping Flashcards 'All' chip persists global SETTING_WORDREVIEW_PINNED_ONLY=true")
+        "tapping Flashcards '→ ★ Pinned' chip persists global SETTING_WORDREVIEW_PINNED_ONLY=true")
     local fc_def_pin_empty = shown_widgets[#shown_widgets]
     T.check(treeContainsText(fc_def_pin_empty, "No definition in pinned dictionaries."),
         "Flashcards 0-hit pinned switch stays in definition view with inline recovery message")
-    local pin_chip = findTappableByText(fc_def_pin_empty, "\xE2\x98\x85 Pinned")
-    T.check(pin_chip ~= nil, "Flashcards shows '★ Pinned' chip when pinned-only is active")
+    local to_all_chip = findTappableByText(fc_def_pin_empty, "→ All")
+    T.check(to_all_chip ~= nil, "Flashcards shows '→ All' chip when pinned-only is active")
 
-    -- Tap "★ Pinned" chip -> restores All and recovers definition immediately
-    pin_chip:onTap()
+    -- Tap "→ All" chip -> restores All and recovers definition immediately
+    to_all_chip:onTap()
     T.eq(settings_store[C.SETTING_WORDREVIEW_PINNED_ONLY], false,
-        "tapping '★ Pinned' chip restores global SETTING_WORDREVIEW_PINNED_ONLY=false")
+        "tapping '→ All' chip restores global SETTING_WORDREVIEW_PINNED_ONLY=false")
     local fc_def_recovered = shown_widgets[#shown_widgets]
     T.check(treeContainsText(fc_def_recovered, "caso fortunato"),
-        "tapping '★ Pinned' chip recovers cross-book definition in-place")
+        "tapping '→ All' chip recovers cross-book definition in-place")
 
     -- 9b. Pinned dictionary is ordered first with ★ label in Flashcards All mode
     shown_widgets = {}
@@ -1316,10 +1317,10 @@ do
     })
     findTappableByText(shown_widgets[#shown_widgets], "See Definition"):onTap()
     local fc_docless = shown_widgets[#shown_widgets]
-    T.eq(findTappableByText(fc_docless, "All"), nil,
-        "Flashcards hides 'All' scope chip when no book is open / 0 pinned dicts")
-    T.eq(findTappableByText(fc_docless, "\xE2\x98\x85 Pinned"), nil,
-        "Flashcards hides '★ Pinned' scope chip when no book is open / 0 pinned dicts")
+    T.eq(findTappableByText(fc_docless, "→ All"), nil,
+        "Flashcards hides '→ All' scope chip when no book is open / 0 pinned dicts")
+    T.eq(findTappableByText(fc_docless, "→ ★ Pinned"), nil,
+        "Flashcards hides '→ ★ Pinned' scope chip when no book is open / 0 pinned dicts")
 end
 
 T.finish("test_pinned_dictionaries")
