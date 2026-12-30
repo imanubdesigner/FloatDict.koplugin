@@ -146,6 +146,15 @@ Constants.CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 -- strings returned by getInstalledDictionaryNames/reported in result.dict),
 -- most-preferred first.
 Constants.SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
+-- Per-book opt-out setting (stored in doc_settings; defaults to true): when a
+-- book has at least one dictionary in KOReader's `preferred_dictionaries`,
+-- query and display only those pinned dictionaries instead of appending
+-- globally enabled dictionaries.
+Constants.SETTING_PINNED_DICTS_ONLY = "floatingdictionary_pinned_dicts_only"
+-- Global Word Review setting (stored in G_reader_settings; defaults to false):
+-- when true and the current book has pinned dictionaries, limit Word Review
+-- definitions to pinned dictionaries instead of searching all active dicts.
+Constants.SETTING_WORDREVIEW_PINNED_ONLY = "floatingdictionary_wordreview_pinned_only"
 Constants.SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 Constants.SETTING_PIN_CLOSE_RIGHT = "floatingdictionary_pin_close_right"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into

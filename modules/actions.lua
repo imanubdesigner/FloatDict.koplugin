@@ -1524,12 +1524,21 @@ function FloatingDictionary:showEditWordDialog(dict_self, word, plain)
 								UIManager:close(button_dialog)
 								UIManager:close(dialog)
 								local function restorePreset()
+									rd._floatingdictionary_preset_lookup_active = nil
 									if current_dict_state then
 										pcall(rd.loadPreset, rd, current_dict_state, true)
 									end
 								end
+								rd._floatingdictionary_preset_lookup_active = true
 								if self.ui and self.ui.handleEvent then
-									self.ui:handleEvent(Event:new("LookupWord", edited, true, nil, nil, nil, restorePreset))
+									local ok_ev = pcall(
+										self.ui.handleEvent,
+										self.ui,
+										Event:new("LookupWord", edited, true, nil, nil, nil, restorePreset)
+									)
+									if not ok_ev then
+										restorePreset()
+									end
 								else
 									self:lookupSelectedWord(rd, edited)
 									restorePreset()

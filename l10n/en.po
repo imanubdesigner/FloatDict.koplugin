@@ -1383,3 +1383,96 @@ msgstr "Custom (%1 %)…"
 
 msgid "Custom…"
 msgstr "Custom…"
+
+msgid "Pin for this book"
+msgstr "Pin for this book"
+
+msgid "Unpin"
+msgstr "Unpin"
+
+msgid "Dictionaries"
+msgstr "Dictionaries"
+
+msgid "Dictionaries & order"
+msgstr "Dictionaries & order"
+
+msgid "Dictionaries & order (%1 pinned)"
+msgstr "Dictionaries & order (%1 pinned)"
+
+msgid "Pin dictionaries for the current book or set the global fallback order for all books."
+msgstr "Pin dictionaries for the current book or set the global fallback order for all books."
+
+msgid "Set the global display order for installed dictionaries."
+msgstr "Set the global display order for installed dictionaries."
+
+msgid "This book"
+msgstr "This book"
+
+msgid "This book (%1)"
+msgstr "This book (%1)"
+
+msgid "Global order"
+msgstr "Global order"
+
+msgid "Use only pinned dictionaries"
+msgstr "Use only pinned dictionaries"
+
+msgid "All active dictionaries are used until you pin one below."
+msgstr "All active dictionaries are used until you pin one below."
+
+msgid "Only pinned dictionaries are used for this book."
+msgstr "Only pinned dictionaries are used for this book."
+
+msgid "Pinned dictionaries appear first; others follow."
+msgstr "Pinned dictionaries appear first; others follow."
+
+msgid "Higher dictionaries appear first across all books."
+msgstr "Higher dictionaries appear first across all books."
+
+msgid "Fallback order for all books (overridden by this book's pins)."
+msgstr "Fallback order for all books (overridden by this book's pins)."
+
+msgid "Global order for all books (shown after this book's pins)."
+msgstr "Global order for all books (shown after this book's pins)."
+
+msgid "Pinned (%1)"
+msgstr "Pinned (%1)"
+
+msgid "No pinned dictionaries for this book"
+msgstr "No pinned dictionaries for this book"
+
+msgid "Available dictionaries"
+msgstr "Available dictionaries"
+
+msgid "Clear book pins"
+msgstr "Clear book pins"
+
+msgid "Reset global order"
+msgstr "Reset global order"
+
+msgid "Pinned \"%1\" for this book."
+msgstr "Pinned \"%1\" for this book."
+
+msgid "Unpinned \"%1\"."
+msgstr "Unpinned \"%1\"."
+
+msgid "When the current book has pinned dictionaries, limit Word Review definitions to those dictionaries instead of searching all active dictionaries."
+msgstr "When the current book has pinned dictionaries, limit Word Review definitions to those dictionaries instead of searching all active dictionaries."
+
+msgid "Pinned"
+msgstr "Pinned"
+
+msgid "All"
+msgstr "All"
+
+msgid "Pinned dictionaries"
+msgstr "Pinned dictionaries"
+
+msgid "No definition in pinned dictionaries."
+msgstr "No definition in pinned dictionaries."
+
+msgid "Use all dictionaries"
+msgstr "Use all dictionaries"
+
+msgid "Use pinned dictionaries only"
+msgstr "Use pinned dictionaries only"

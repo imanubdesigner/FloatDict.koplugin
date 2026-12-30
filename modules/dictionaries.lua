@@ -103,7 +103,15 @@ function M.attach(FloatingDictionary)
 -- disabled specifically for the current book (doc_disabled_dicts).
 -- Falls back to getDictionaryOrderSetting() only when ReaderDictionary is not
 -- available (e.g. docless file-browser context or minimal test stubs).
-function FloatingDictionary:getActiveDictionaryNames(rd)
+-- Pass `opts = { ignore_pinned_exclusive = true }` to retrieve all active
+-- dictionaries even when per-book exclusive pinned mode is enabled.
+function FloatingDictionary:getActiveDictionaryNames(rd, opts)
+	local ignore_pinned_exclusive = type(opts) == "table" and opts.ignore_pinned_exclusive == true
+	if not ignore_pinned_exclusive
+		and type(self.isPinnedDictionariesExclusiveActive) == "function"
+		and self:isPinnedDictionariesExclusiveActive() then
+		return self:getPinnedDictionaries()
+	end
 	rd = rd or (self.ui and self.ui.dictionary)
 	if rd and type(rd.enabled_dict_names) == "table" then
 		local doc_disabled = type(rd.doc_disabled_dicts) == "table" and rd.doc_disabled_dicts or nil
@@ -118,6 +126,40 @@ function FloatingDictionary:getActiveDictionaryNames(rd)
 		return active
 	end
 	return self:getDictionaryOrderSetting()
+end
+
+-- Dictionary list for Word Review lookups:
+--   * When `pinned_only` is true and the open book has pinned dictionaries,
+--     returns strictly those pinned dictionaries.
+--   * Otherwise returns all active dictionaries merged with any pinned
+--     dictionaries (pinned first, deduplicated) so globally disabled pinned
+--     dictionaries remain reachable and pinned dictionaries keep priority.
+function FloatingDictionary:getWordReviewDictionaryNames(rd, pinned_only)
+	local pinned = type(self.getPinnedDictionaries) == "function"
+		and self:getPinnedDictionaries()
+		or {}
+	if pinned_only and #pinned > 0 then
+		return pinned
+	end
+	local all_active = self:getActiveDictionaryNames(rd, { ignore_pinned_exclusive = true })
+	if #pinned == 0 then
+		return all_active
+	end
+	local merged = {}
+	local seen = {}
+	for _, name in ipairs(pinned) do
+		if not seen[name] then
+			seen[name] = true
+			table.insert(merged, name)
+		end
+	end
+	for _, name in ipairs(all_active) do
+		if not seen[name] then
+			seen[name] = true
+			table.insert(merged, name)
+		end
+	end
+	return merged
 end
 
 function FloatingDictionary:hasCustomDictionaryOrder()
@@ -331,63 +373,452 @@ function FloatingDictionary:genDictionaryOrderMenu()
 	return items
 end
 
--- Visual paginated modal with inline ↑/↓ reorder buttons on every dictionary
--- row and Reset to default in the footer (reuses ReorderListPopup).
-function FloatingDictionary:showDictionaryOrderPopup(touchmenu_instance)
+-- Unified paginated modal for per-book pinned dictionaries + global display
+-- order (reuses ReorderListPopup with a 2-tab segmented control when a book
+-- is open, and degrades cleanly to a single Global order view without a tab
+-- bar in File Manager / docless contexts).
+function FloatingDictionary:showDictionariesPopup(touchmenu_instance, initial_tab)
 	local ReorderListPopup = requireLocal("modules/reorder_list_popup")
 	local UIManager = require("ui/uimanager")
+	local has_doc = self:hasDocumentSettings()
+	local empty_msg = _("No dictionaries found. Install or enable a dictionary first.")
+	local border_thickness = type(self.getPopupBorderThickness) == "function"
+		and self:getPopupBorderThickness() or nil
+	local border_color = type(self.getPopupBorderColor) == "function"
+		and self:getPopupBorderColor() or nil
 
-	local popup = ReorderListPopup:new({
-		title = _("Dictionary order"),
-		hint = _("Higher dictionaries appear first."),
-		empty_text = _("No dictionaries found. Install or enable a dictionary first."),
-		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
-		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
-		get_rows = function()
-			local order = self:getDictionaryOrderSetting()
-			local rows = {}
-			for pos, dict_name in ipairs(order) do
+	local function buildGlobalOrderRows()
+		local order = self:getDictionaryOrderSetting()
+		local pinned_set = {}
+		if has_doc then
+			for _, name in ipairs(self:getPinnedDictionaries()) do
+				pinned_set[name] = true
+			end
+		end
+		local rows = {}
+		for pos, dict_name in ipairs(order) do
+			local label = pinned_set[dict_name]
+				and T("%1. \xE2\x98\x85 %2", pos, dict_name)
+				or T("%1. %2", pos, dict_name)
+			table.insert(rows, {
+				kind = "selected",
+				id = dict_name,
+				label = label,
+				can_up = pos > 1,
+				can_down = pos < #order,
+				show_remove = false,
+				on_up = function(pop)
+					self:moveDictionaryInOrder(dict_name, -1)
+					pop:followId(dict_name, "selected")
+					pop:rebuild()
+				end,
+				on_down = function(pop)
+					self:moveDictionaryInOrder(dict_name, 1)
+					pop:followId(dict_name, "selected")
+					pop:rebuild()
+				end,
+			})
+		end
+		return rows
+	end
+
+	local function buildBookPinnedRows()
+		local pinned = self:getPinnedDictionaries()
+		local installed = self:getInstalledDictionaryNames()
+		if #pinned == 0 and #installed == 0 then
+			return {}
+		end
+
+		local pinned_set = {}
+		for _, name in ipairs(pinned) do
+			pinned_set[name] = true
+		end
+
+		local has_pinned = #pinned > 0
+		local rows = {}
+		table.insert(rows, {
+			kind = "available",
+			id = "__pinned_only__",
+			label = _("Use only pinned dictionaries"),
+			checked = self:isPinnedDictionariesOnlyEnabled(),
+			enabled = has_pinned,
+			separator_dark = true,
+			on_toggle = has_pinned and function(pop)
+				self:setPinnedDictionariesOnlyEnabled(not self:isPinnedDictionariesOnlyEnabled())
+				pop:rebuild()
+			end or nil,
+		})
+		table.insert(rows, {
+			kind = "heading",
+			text = T(_("Pinned (%1)"), #pinned),
+		})
+		if #pinned == 0 then
+			table.insert(rows, {
+				kind = "empty",
+				text = _("No pinned dictionaries for this book"),
+			})
+		else
+			for pos, dict_name in ipairs(pinned) do
 				table.insert(rows, {
 					kind = "selected",
 					id = dict_name,
-					label = T("%1. %2", pos, dict_name),
+					label = T("\xE2\x98\x85 %1. %2", pos, dict_name),
 					can_up = pos > 1,
-					can_down = pos < #order,
-					show_remove = false,
+					can_down = pos < #pinned,
+					show_remove = true,
 					on_up = function(pop)
-						self:moveDictionaryInOrder(dict_name, -1)
+						self:movePinnedDictionary(dict_name, -1)
 						pop:followId(dict_name, "selected")
 						pop:rebuild()
 					end,
 					on_down = function(pop)
-						self:moveDictionaryInOrder(dict_name, 1)
+						self:movePinnedDictionary(dict_name, 1)
 						pop:followId(dict_name, "selected")
+						pop:rebuild()
+					end,
+					on_remove = function(pop)
+						self:togglePinnedDictionary(dict_name)
 						pop:rebuild()
 					end,
 				})
 			end
-			return rows
-		end,
-		footer_left = {
-			text = _("Reset to default"),
-			enabled_func = function()
-				return self:hasCustomDictionaryOrder()
-			end,
-			on_tap = function(pop)
-				self:resetDictionaryOrderSetting()
-				self._dict_order_selected = nil
-				pop.page = 1
-				pop:rebuild()
-			end,
-		},
-		on_close = function()
-			if touchmenu_instance and touchmenu_instance.updateItems then
-				touchmenu_instance:updateItems()
+		end
+
+		local available = {}
+		for _, dict_name in ipairs(installed) do
+			if not pinned_set[dict_name] then
+				table.insert(available, dict_name)
 			end
-		end,
-	})
+		end
+		if #available > 0 then
+			table.insert(rows, {
+				kind = "heading",
+				text = _("Available dictionaries"),
+			})
+			for _, dict_name in ipairs(available) do
+				table.insert(rows, {
+					kind = "available",
+					id = dict_name,
+					label = dict_name,
+					checked = false,
+					on_toggle = function(pop)
+						self:togglePinnedDictionary(dict_name)
+						pop:rebuild()
+					end,
+				})
+			end
+		end
+
+		return rows
+	end
+
+	local on_close_cb = function()
+		if touchmenu_instance and touchmenu_instance.updateItems then
+			touchmenu_instance:updateItems()
+		end
+	end
+
+	local popup
+	if not has_doc then
+		popup = ReorderListPopup:new({
+			title = _("Dictionary order"),
+			hint = _("Higher dictionaries appear first across all books."),
+			empty_text = empty_msg,
+			border_thickness = border_thickness,
+			border_color = border_color,
+			get_rows = buildGlobalOrderRows,
+			footer_left = {
+				text = _("Reset global order"),
+				enabled_func = function()
+					return self:hasCustomDictionaryOrder()
+				end,
+				on_tap = function(pop)
+					self:resetDictionaryOrderSetting()
+					self._dict_order_selected = nil
+					pop.page = 1
+					pop:rebuild()
+				end,
+			},
+			on_close = on_close_cb,
+		})
+	else
+		popup = ReorderListPopup:new({
+			title = _("Dictionaries"),
+			empty_text = empty_msg,
+			border_thickness = border_thickness,
+			border_color = border_color,
+			active_tab = initial_tab or "book",
+			tabs = {
+				{
+					id = "book",
+					text_func = function()
+						local n = #self:getPinnedDictionaries()
+						if n > 0 then
+							return T("\xE2\x98\x85 " .. _("This book (%1)"), n)
+						end
+						return "\xE2\x98\x85 " .. _("This book")
+					end,
+					hint_func = function()
+						if #self:getPinnedDictionaries() == 0 then
+							return _("All active dictionaries are used until you pin one below.")
+						end
+						if self:isPinnedDictionariesOnlyEnabled() then
+							return _("Only pinned dictionaries are used for this book.")
+						end
+						return _("Pinned dictionaries appear first; others follow.")
+					end,
+					get_rows = buildBookPinnedRows,
+					footer_left = {
+						text = _("Clear book pins"),
+						enabled_func = function()
+							return #self:getPinnedDictionaries() > 0
+						end,
+						on_tap = function(pop)
+							self:clearPinnedDictionaries()
+							pop.page = 1
+							pop:rebuild()
+						end,
+					},
+				},
+				{
+					id = "global",
+					text = _("Global order"),
+					hint_func = function()
+						local n = #self:getPinnedDictionaries()
+						if n > 0 then
+							if self:isPinnedDictionariesOnlyEnabled() then
+								return _("Fallback order for all books (overridden by this book's pins).")
+							end
+							return _("Global order for all books (shown after this book's pins).")
+						end
+						return _("Higher dictionaries appear first across all books.")
+					end,
+					get_rows = buildGlobalOrderRows,
+					footer_left = {
+						text = _("Reset global order"),
+						enabled_func = function()
+							return self:hasCustomDictionaryOrder()
+						end,
+						on_tap = function(pop)
+							self:resetDictionaryOrderSetting()
+							self._dict_order_selected = nil
+							pop.page = 1
+							pop:rebuild()
+						end,
+					},
+				},
+			},
+			on_close = on_close_cb,
+		})
+	end
+
 	UIManager:show(popup)
 	return popup
+end
+
+-- Backwards-compatible entry points delegating to showDictionariesPopup.
+function FloatingDictionary:showDictionaryOrderPopup(touchmenu_instance)
+	return self:showDictionariesPopup(touchmenu_instance, "global")
+end
+
+-- Per-book pinned dictionaries ---------------------------------------------
+-- Backed by KOReader's native per-document `preferred_dictionaries` setting
+-- in the book's `.sdr` sidecar (`self.ui.doc_settings`), so pins stay 100%
+-- compatible with stock KOReader (including querying globally disabled
+-- dictionaries for the current book). Because FloatDict has
+-- `is_doc_only = false`, every access guards `self.ui and self.ui.doc_settings`.
+
+local function sanitizePinnedList(list)
+	local cleaned = {}
+	local seen = {}
+	if type(list) == "table" then
+		for _, name in ipairs(list) do
+			if type(name) == "string" and name ~= "" and not seen[name] then
+				seen[name] = true
+				table.insert(cleaned, name)
+			end
+		end
+	end
+	return cleaned
+end
+
+function FloatingDictionary:hasDocumentSettings()
+	return (self.ui and self.ui.doc_settings) ~= nil
+end
+
+function FloatingDictionary:getPinnedDictionaries()
+	if not (self.ui and self.ui.doc_settings) then
+		return {}
+	end
+	local ds = self.ui.doc_settings
+	local saved = type(ds.readSetting) == "function"
+		and ds:readSetting("preferred_dictionaries")
+		or nil
+	return sanitizePinnedList(saved)
+end
+
+function FloatingDictionary:getPinnedDictionaryIndex(dict_name)
+	if type(dict_name) ~= "string" or dict_name == "" then
+		return nil
+	end
+	local pinned = self:getPinnedDictionaries()
+	for idx, name in ipairs(pinned) do
+		if name == dict_name then
+			return idx
+		end
+	end
+	return nil
+end
+
+function FloatingDictionary:isDictionaryPinned(dict_name)
+	return self:getPinnedDictionaryIndex(dict_name) ~= nil
+end
+
+function FloatingDictionary:setPinnedDictionaries(list)
+	if not (self.ui and self.ui.doc_settings) then
+		return false
+	end
+	local ds = self.ui.doc_settings
+	local cleaned = sanitizePinnedList(list)
+	if type(ds.saveSetting) == "function" then
+		ds:saveSetting("preferred_dictionaries", #cleaned > 0 and cleaned or nil)
+	end
+	if type(ds.flush) == "function" then
+		pcall(ds.flush, ds)
+	end
+
+	local rd = self.ui and self.ui.dictionary
+	if rd then
+		-- Always keep rd.preferred_dictionaries in sync (works both before
+		-- updateSdcvDictNamesOptions and as a safe fallback when that method
+		-- is absent on older KOReader versions or minimal stubs).
+		rd.preferred_dictionaries = sanitizePinnedList(cleaned)
+		if type(rd.updateSdcvDictNamesOptions) == "function" then
+			pcall(rd.updateSdcvDictNamesOptions, rd)
+		end
+	end
+
+	return true
+end
+
+function FloatingDictionary:togglePinnedDictionary(dict_name)
+	if not (self.ui and self.ui.doc_settings) then
+		return false, false
+	end
+	if type(dict_name) ~= "string" or dict_name == "" then
+		return false, false
+	end
+	local pinned = self:getPinnedDictionaries()
+	local existing_idx
+	for idx, name in ipairs(pinned) do
+		if name == dict_name then
+			existing_idx = idx
+			break
+		end
+	end
+	local is_pinned
+	if existing_idx then
+		table.remove(pinned, existing_idx)
+		is_pinned = false
+	else
+		table.insert(pinned, dict_name)
+		is_pinned = true
+	end
+	local ok = self:setPinnedDictionaries(pinned)
+	return ok, is_pinned
+end
+
+function FloatingDictionary:movePinnedDictionary(dict_name, direction)
+	if not (self.ui and self.ui.doc_settings) then
+		return false
+	end
+	local pinned = self:getPinnedDictionaries()
+	local current_pos
+	for pos, name in ipairs(pinned) do
+		if name == dict_name then
+			current_pos = pos
+			break
+		end
+	end
+	if not current_pos then
+		return false
+	end
+	local target_pos = current_pos + direction
+	if target_pos < 1 or target_pos > #pinned then
+		return false
+	end
+	pinned[current_pos], pinned[target_pos] = pinned[target_pos], pinned[current_pos]
+	return self:setPinnedDictionaries(pinned)
+end
+
+function FloatingDictionary:clearPinnedDictionaries()
+	return self:setPinnedDictionaries({})
+end
+
+function FloatingDictionary:isPinnedDictionariesOnlyEnabled()
+	if not (self.ui and self.ui.doc_settings) then
+		return true
+	end
+	local ds = self.ui.doc_settings
+	if type(ds.nilOrTrue) == "function" then
+		return ds:nilOrTrue(C.SETTING_PINNED_DICTS_ONLY)
+	end
+	if type(ds.readSetting) == "function" then
+		return ds:readSetting(C.SETTING_PINNED_DICTS_ONLY) ~= false
+	end
+	return true
+end
+
+function FloatingDictionary:setPinnedDictionariesOnlyEnabled(enabled)
+	if not (self.ui and self.ui.doc_settings) then
+		return false
+	end
+	local ds = self.ui.doc_settings
+	local flag = enabled and true or false
+	if type(ds.saveSetting) == "function" then
+		ds:saveSetting(C.SETTING_PINNED_DICTS_ONLY, flag)
+	end
+	if type(ds.flush) == "function" then
+		pcall(ds.flush, ds)
+	end
+	return true
+end
+
+function FloatingDictionary:isPinnedDictionariesExclusiveActive()
+	if not self:isPinnedDictionariesOnlyEnabled() then
+		return false
+	end
+	return #self:getPinnedDictionaries() > 0
+end
+
+-- Filters a raw KOReader results array down to pinned dictionaries (keeping
+-- synthetic _is_xray entries and no_result placeholders) when exclusive mode
+-- is active for the current book.
+function FloatingDictionary:filterResultsToPinned(results)
+	if type(results) ~= "table" or not self:isPinnedDictionariesExclusiveActive() then
+		return results
+	end
+	local pinned = self:getPinnedDictionaries()
+	local allowed = {}
+	for _, name in ipairs(pinned) do
+		allowed[name] = true
+	end
+	local filtered = {}
+	for _, entry in ipairs(results) do
+		if entry and (entry._is_xray or entry.no_result or (entry.dict and allowed[entry.dict])) then
+			table.insert(filtered, entry)
+		end
+	end
+	return filtered
+end
+
+-- Backwards-compatible entry point opening the unified Dictionaries modal on
+-- the per-book pinned tab (returns nil safely when no book is open).
+function FloatingDictionary:showPinnedDictionariesPopup(touchmenu_instance)
+	if not self:hasDocumentSettings() then
+		return nil
+	end
+	return self:showDictionariesPopup(touchmenu_instance, "book")
 end
 
 -- Extracts a short "quick translation" string out of a translation
@@ -637,12 +1068,15 @@ function FloatingDictionary:lookupInDictionaryList(word, dictionary_list)
 	end
 
 	local saved_msg = dict_inst.lookup_progress_msg
+	local prev_explicit = dict_inst._floatingdictionary_explicit_dict_lookup
 	dict_inst.lookup_progress_msg = nil
+	dict_inst._floatingdictionary_explicit_dict_lookup = true
 
 	local ok, results = pcall(function()
 		return dict_inst:startSdcv(word, dictionary_list, false)
 	end)
 
+	dict_inst._floatingdictionary_explicit_dict_lookup = prev_explicit
 	dict_inst.lookup_progress_msg = saved_msg
 
 	if not ok or not results or type(results) ~= "table" or #results == 0 then

@@ -1383,3 +1383,96 @@ msgstr "Personalizada (%1 %)…"
 
 msgid "Custom…"
 msgstr "Personalizada…"
+
+msgid "Pin for this book"
+msgstr "Fijar para este libro"
+
+msgid "Unpin"
+msgstr "Desfijar"
+
+msgid "Dictionaries"
+msgstr "Diccionarios"
+
+msgid "Dictionaries & order"
+msgstr "Diccionarios y orden"
+
+msgid "Dictionaries & order (%1 pinned)"
+msgstr "Diccionarios y orden (%1 fijados)"
+
+msgid "Pin dictionaries for the current book or set the global fallback order for all books."
+msgstr "Fija diccionarios para el libro actual o define el orden global predeterminado para todos los libros."
+
+msgid "Set the global display order for installed dictionaries."
+msgstr "Define el orden global de visualización de los diccionarios instalados."
+
+msgid "This book"
+msgstr "Este libro"
+
+msgid "This book (%1)"
+msgstr "Este libro (%1)"
+
+msgid "Global order"
+msgstr "Orden global"
+
+msgid "Use only pinned dictionaries"
+msgstr "Usar solo diccionarios fijados"
+
+msgid "All active dictionaries are used until you pin one below."
+msgstr "Se usan todos los diccionarios activos hasta que fijes uno abajo."
+
+msgid "Only pinned dictionaries are used for this book."
+msgstr "Solo se usan los diccionarios fijados para este libro."
+
+msgid "Pinned dictionaries appear first; others follow."
+msgstr "Los diccionarios fijados aparecen primero; siguen los demás."
+
+msgid "Higher dictionaries appear first across all books."
+msgstr "Los diccionarios más altos aparecen primero en todos los libros."
+
+msgid "Fallback order for all books (overridden by this book's pins)."
+msgstr "Orden predeterminado para todos los libros (reemplazado por los fijados de este libro)."
+
+msgid "Global order for all books (shown after this book's pins)."
+msgstr "Orden global para todos los libros (mostrado después de los fijados de este libro)."
+
+msgid "Pinned (%1)"
+msgstr "Fijados (%1)"
+
+msgid "No pinned dictionaries for this book"
+msgstr "No hay diccionarios fijados para este libro"
+
+msgid "Available dictionaries"
+msgstr "Diccionarios disponibles"
+
+msgid "Clear book pins"
+msgstr "Quitar fijados"
+
+msgid "Reset global order"
+msgstr "Restablecer orden global"
+
+msgid "Pinned \"%1\" for this book."
+msgstr "\"%1\" fijado para este libro."
+
+msgid "Unpinned \"%1\"."
+msgstr "\"%1\" desfijado."
+
+msgid "When the current book has pinned dictionaries, limit Word Review definitions to those dictionaries instead of searching all active dictionaries."
+msgstr "Cuando el libro actual tiene diccionarios fijados, limita las definiciones de Word Review a esos diccionarios en lugar de buscar en todos los diccionarios activos."
+
+msgid "Pinned"
+msgstr "Fijados"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "Pinned dictionaries"
+msgstr "Diccionarios fijados"
+
+msgid "No definition in pinned dictionaries."
+msgstr "No hay definición en los diccionarios fijados."
+
+msgid "Use all dictionaries"
+msgstr "Usar todos los diccionarios"
+
+msgid "Use pinned dictionaries only"
+msgstr "Usar solo diccionarios fijados"

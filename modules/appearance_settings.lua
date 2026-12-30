@@ -412,43 +412,59 @@ end
 -- consulted and in what order, FastDict fast-lookup toggle, and optional
 -- X-Ray integration.
 function FloatingDictionary:genDictionaryMenu()
-	return {
+	local has_doc = (self.ui and self.ui.doc_settings) ~= nil
+	local items = {
 		{
-			text = _("Dictionary order"),
+			text_func = function()
+				if not has_doc then
+					return _("Dictionary order")
+				end
+				local pinned = type(self.getPinnedDictionaries) == "function"
+					and self:getPinnedDictionaries()
+					or {}
+				if #pinned > 0 then
+					return T(_("Dictionaries & order (%1 pinned)"), #pinned)
+				end
+				return _("Dictionaries & order")
+			end,
+			help_text = has_doc
+				and _("Pin dictionaries for the current book or set the global fallback order for all books.")
+				or _("Set the global display order for installed dictionaries."),
 			keep_menu_open = true,
 			callback = function(touchmenu_instance)
 				self:invalidateInstalledDictionariesCache()
-				self:showDictionaryOrderPopup(touchmenu_instance)
+				self:showDictionariesPopup(touchmenu_instance)
 			end,
 			separator = true,
-		},
-		{
-			text_func = function()
-				if self:isFastDictEnabled() then
-					return _("Fast lookups (FastDict): on")
-				end
-				return _("Fast lookups (FastDict): off")
-			end,
-			sub_item_table_func = function()
-				return self:genFastDictMenu()
-			end,
-			separator = true,
-		},
-		{
-			text_func = function()
-				if not self:isXRayPluginAvailable() then
-					return _("X-Ray integration: unavailable")
-				elseif self:isXRayIntegrationEnabled() then
-					return _("X-Ray integration: on")
-				end
-				return _("X-Ray integration: off")
-			end,
-			help_text = _("Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."),
-			sub_item_table_func = function()
-				return self:genXRayIntegrationMenu()
-			end,
 		},
 	}
+	table.insert(items, {
+		text_func = function()
+			if self:isFastDictEnabled() then
+				return _("Fast lookups (FastDict): on")
+			end
+			return _("Fast lookups (FastDict): off")
+		end,
+		sub_item_table_func = function()
+			return self:genFastDictMenu()
+		end,
+		separator = true,
+	})
+	table.insert(items, {
+		text_func = function()
+			if not self:isXRayPluginAvailable() then
+				return _("X-Ray integration: unavailable")
+			elseif self:isXRayIntegrationEnabled() then
+				return _("X-Ray integration: on")
+			end
+			return _("X-Ray integration: off")
+		end,
+		help_text = _("Show matching entities from xray.koplugin as an \"X-Ray\" card alongside dictionary entries."),
+		sub_item_table_func = function()
+			return self:genXRayIntegrationMenu()
+		end,
+	})
+	return items
 end
 
 function FloatingDictionary:isXRayPluginAvailable()
