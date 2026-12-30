@@ -307,17 +307,18 @@ do
     local _, thick_idx = findAppearanceRow(live_menu, "Popup border thickness")
     local _, dark_idx = findAppearanceRow(live_menu, "Popup border darkness")
     local _, anim_idx = findAppearanceRow(live_menu, "Enable card transition animations")
+    local _, bc_idx = findAppearanceRow(live_menu, "Show cascade breadcrumbs")
     T.check(findAppearanceRow(live_menu, "Kindle options") == nil,
         "No nested Kindle options submenu in Appearance")
     T.check(custom_idx == 1 and live_menu[1].separator
         and pos_idx == 6 and card_idx == 7 and fixed_idx == 8 and font_idx == 9
-        and thick_idx == 10 and dark_idx == 11 and anim_idx == 12,
-        "Appearance puts Customize appearance at row 1 and keeps fixed page-1 rows 6-12 across styles")
+        and thick_idx == 10 and dark_idx == 11 and anim_idx == 12 and bc_idx == 13,
+        "Appearance puts Customize appearance at row 1 and keeps fixed rows 6-13 across styles")
     T.check(not live_menu[pos_idx].separator and live_menu[5].separator and live_menu[font_idx].separator
-        and live_menu[anim_idx].separator,
+        and live_menu[bc_idx].separator,
         "Appearance separates Customize appearance and sections 1, 2, 3, and conditional section 4 cleanly")
     T.check(header_row and header_row.enabled == false
-        and header_idx > anim_idx
+        and header_idx > bc_idx
         and toggle_row == nil and dict_row == nil
         and top_row and bottom_row
         and top_idx == header_idx + 1 and bottom_idx == top_idx + 1,

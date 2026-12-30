@@ -352,6 +352,8 @@ function FloatingDictionaryPopup:init()
 	local has_kindle_tabs = not self.custom_title
 		and type(self.kindle_tabs) == "table"
 		and #self.kindle_tabs > 0
+	self._inline_breadcrumb = false
+	local prebuilt_header_widget = nil
 	local has_top_bar = (self.custom_title ~= nil) or has_breadcrumb or has_kindle_tabs
 
 	local close_gap = Screen:scaleBySize(8)
@@ -379,6 +381,30 @@ function FloatingDictionaryPopup:init()
 		pinned_close_custom_icon = pinned_close_entry.pinned_icon_file
 	end
 	self._pinned_close_custom_icon = pinned_close_custom_icon
+
+	-- Kobo Compact (buttons_in_header): try fitting the full cascade
+	-- breadcrumb inline in the center slot of the header row so short trails
+	-- save a full vertical row. When the trail or buttons leave too little
+	-- space, fall back cleanly to the separate top bar row below.
+	if buttons_in_header and has_breadcrumb and not self.custom_title and not has_kindle_tabs then
+		local candidate_header, used_inline = self:makeHeaderWithButtons(content_width, has_close_button, true)
+		if used_inline then
+			self._inline_breadcrumb = true
+			prebuilt_header_widget = candidate_header
+			has_breadcrumb = false
+			has_top_bar = false
+		elseif has_close_button then
+			-- Auto-close belongs on the top breadcrumb row once the trail
+			-- overflows out of the header, so discard this probe and rebuild
+			-- the header without an inline auto-close below.
+			if candidate_header and type(candidate_header.free) == "function" then
+				pcall(candidate_header.free, candidate_header)
+			end
+			self._close_button = nil
+		else
+			prebuilt_header_widget = candidate_header
+		end
+	end
 	local has_pinned_kindle_close = not has_close_button
 		and not self.minimal
 		and self.style_id == C.POPUP_STYLE_KINDLE
@@ -457,7 +483,8 @@ function FloatingDictionaryPopup:init()
 	end
 
 	if buttons_in_header then
-		local header_widget = self:makeHeaderWithButtons(content_width, has_close_button and not has_top_bar)
+		local header_widget = prebuilt_header_widget
+			or self:makeHeaderWithButtons(content_width, has_close_button and not has_top_bar, false)
 		local header_h = self:getWidgetHeight(header_widget, self.button_row_height or C.BUTTON_HEIGHT)
 		local sep_top = layout.header_separator_gap_top or Screen:scaleBySize(4)
 		local sep_h = layout.button_row_separator_width
@@ -841,12 +868,11 @@ end
 -- most recent lookup (always kept, always bold) is guaranteed to fit; older
 -- words are added while there's still room, and a leading "..." replaces
 -- whatever didn't fit. The whole thing never exceeds `width`.
-function FloatingDictionaryPopup:makeBreadcrumb(width)
+function FloatingDictionaryPopup:measureFullBreadcrumbWidth()
 	local labels = self.breadcrumb_labels
 	if type(labels) ~= "table" or #labels <= 1 then
 		return nil
 	end
-
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local face = Font:getFace("cfont", layout.breadcrumb_font_size)
 	local count = #labels
@@ -859,66 +885,113 @@ function FloatingDictionaryPopup:makeBreadcrumb(width)
 	end
 
 	local arrow_w = measure(C.BREADCRUMB_ARROW_TEXT, false)
-	local ellipsis_w = measure(C.BREADCRUMB_ELLIPSIS_TEXT, false)
+	local total_w = arrow_w * (count - 1)
+	for i = 1, count do
+		total_w = total_w + measure(labels[i], i == count)
+	end
+	return total_w
+end
 
-	-- Walk backwards from the last (current, bold) word, greedily including
-	-- older steps while they still fit alongside their arrow.
-	local included_from = count + 1 -- lowest index included so far (exclusive bound)
-	local used_width = 0
-
-	for i = count, 1, -1 do
-		local is_last = (i == count)
-		local word_w = measure(labels[i], is_last)
-		local arrow_cost = is_last and 0 or arrow_w
-		local candidate_width = used_width + word_w + arrow_cost
-
-		-- Reserve room for a leading "... -> " unless this is already word 1
-		-- (in which case there's nothing left to truncate, so no ellipsis
-		-- needed and the full trail is used as-is).
-		local reserve = (i > 1) and (ellipsis_w + arrow_w) or 0
-
-		if i < count and candidate_width + reserve > width then
-			break
-		end
-
-		used_width = candidate_width
-		included_from = i
+function FloatingDictionaryPopup:makeBreadcrumb(width, no_truncate, item_height)
+	local labels = self.breadcrumb_labels
+	if type(labels) ~= "table" or #labels <= 1 then
+		return nil
 	end
 
-	-- Degenerate case: even the single last word doesn't fit the width on its
-	-- own. Show just the word, bounded by `width` so it never overflows the
-	-- card frame (or pushes a top-right Close button off-edge).
-	if included_from > count then
-		included_from = count
+	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
+	local face = Font:getFace("cfont", layout.breadcrumb_font_size)
+	local count = #labels
+
+	local included_from = 1
+	if not no_truncate then
+		local function measure(text, bold)
+			local probe = TextWidget:new({ text = text, face = face, bold = bold })
+			local w = probe:getSize().w
+			probe:free()
+			return w
+		end
+
+		local arrow_w = measure(C.BREADCRUMB_ARROW_TEXT, false)
+		local ellipsis_w = measure(C.BREADCRUMB_ELLIPSIS_TEXT, false)
+
+		-- Walk backwards from the last (current, bold) word, greedily including
+		-- older steps while they still fit alongside their arrow.
+		included_from = count + 1 -- lowest index included so far (exclusive bound)
+		local used_width = 0
+
+		for i = count, 1, -1 do
+			local is_last = (i == count)
+			local word_w = measure(labels[i], is_last)
+			local arrow_cost = is_last and 0 or arrow_w
+			local candidate_width = used_width + word_w + arrow_cost
+
+			-- Reserve room for a leading "... -> " unless this is already word 1
+			-- (in which case there's nothing left to truncate, so no ellipsis
+			-- needed and the full trail is used as-is).
+			local reserve = (i > 1) and (ellipsis_w + arrow_w) or 0
+
+			if i < count and candidate_width + reserve > width then
+				break
+			end
+
+			used_width = candidate_width
+			included_from = i
+		end
+
+		-- Degenerate case: even the single last word doesn't fit the width on its
+		-- own. Show just the word, bounded by `width` so it never overflows the
+		-- card frame (or pushes a top-right Close button off-edge).
+		if included_from > count then
+			included_from = count
+		end
 	end
 
 	local widgets = {}
 	local truncated = included_from > 1
+	local arrow_color = (type(item_height) == "number" and item_height > 0)
+		and (Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_BLACK)
+		or nil
+
+	local function alignItem(w)
+		if type(item_height) == "number" and item_height > 0 then
+			local sz = w:getSize()
+			local h = (sz and sz.h) or 0
+			if h > 0 and h < item_height then
+				return centerVertically(w, h, item_height)
+			end
+		end
+		return w
+	end
 
 	if truncated then
-		table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ELLIPSIS_TEXT, face = face }))
-		table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ARROW_TEXT, face = face }))
+		table.insert(widgets, alignItem(TextWidget:new({ text = C.BREADCRUMB_ELLIPSIS_TEXT, face = face })))
+		table.insert(widgets, alignItem(TextWidget:new({ text = C.BREADCRUMB_ARROW_TEXT, face = face, fgcolor = arrow_color })))
 	end
 
 	for i = included_from, count do
 		local is_last = (i == count)
 		if is_last then
-			table.insert(widgets, TextWidget:new({
+			table.insert(widgets, alignItem(TextWidget:new({
 				text = labels[i],
 				face = face,
 				bold = true,
 				max_width = (not truncated and included_from == count) and width or nil,
-			}))
+			})))
 		else
 			table.insert(widgets, BreadcrumbWord:new({
 				text = labels[i],
 				face = face,
 				bold = false,
+				height = (type(item_height) == "number" and item_height > 0) and item_height or nil,
 				callback = self.breadcrumb_callback and function()
 					self.breadcrumb_callback(i)
 				end,
 			}))
-			table.insert(widgets, TextWidget:new({ text = C.BREADCRUMB_ARROW_TEXT, face = face }))
+			table.insert(widgets, alignItem(TextWidget:new({
+				text = C.BREADCRUMB_ARROW_TEXT,
+				face = face,
+				fgcolor = arrow_color,
+			})))
 		end
 	end
 
@@ -1224,7 +1297,7 @@ end
 -- `include_close_button` is true, the Close ("×") button stays pinned to the
 -- right edge of the headword row (row 1) even when action buttons wrap to
 -- row 2, aligned flush with the content's right margin.
-function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_close_button)
+function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_close_button, try_inline_breadcrumb)
 	local layout = self._layout or Styles.getPopupStyleLayout(self.style_id)
 	local button_height = self.button_row_height or C.BUTTON_HEIGHT
 	local icon_size = self.button_icon_size or C.KOREADER_ICON_SIZE
@@ -1486,12 +1559,62 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 			or 0
 		local right_w = buttons_w + right_gap + close_w
 		local spacer_w = math.max(0, content_width - left_w - right_w)
-		local row_h = math.max(left_h, buttons_h, close_h)
 
-		local row_items = {
-			centerVertically(left_group, left_h, row_h),
-			HorizontalSpan:new({ width = spacer_w }),
-		}
+		-- When requested (Kobo Compact with cascade breadcrumbs), place the
+		-- full trail in the center slot of the header row only when the
+		-- headword is untruncated and the trail keeps >=24dp (3x 8dp rhythm)
+		-- of clear breathing room on both sides so dense icon bars stay on
+		-- the top row instead of feeling cramped or causing tap conflicts.
+		-- Expanding BreadcrumbWord height to the header row height gives each
+		-- clickable trail word a full-height touch target with zero extra rows.
+		local base_row_h = math.max(left_h, buttons_h, close_h)
+		local inline_bc = nil
+		local inline_bc_w = 0
+		local inline_bc_h = 0
+		local inline_bc_gap = Screen:scaleBySize(24)
+		if try_inline_breadcrumb
+			and not self.custom_title
+			and word_natural_w <= word_max_w then
+			local full_bc_w = self:measureFullBreadcrumbWidth()
+			if full_bc_w and full_bc_w > 0 and (full_bc_w + 2 * inline_bc_gap <= spacer_w) then
+				inline_bc = self:makeBreadcrumb(full_bc_w, true, base_row_h)
+				if inline_bc then
+					local bsz = inline_bc:getSize()
+					inline_bc_w = (bsz and bsz.w) or full_bc_w
+					inline_bc_h = (bsz and bsz.h) or base_row_h
+					if inline_bc_w + 2 * inline_bc_gap > spacer_w then
+						if type(inline_bc.free) == "function" then
+							pcall(inline_bc.free, inline_bc)
+						end
+						inline_bc = nil
+						inline_bc_w = 0
+						inline_bc_h = 0
+					end
+				end
+			end
+		end
+
+		local row_h = math.max(base_row_h, inline_bc_h)
+		local row_items
+		if inline_bc then
+			-- Optically center the breadcrumb across the full header width,
+			-- clamped inside [inline_bc_gap, spacer_w - inline_bc_w - inline_bc_gap]
+			-- so it never collides with either the headword or the action icons.
+			local ideal_left_span = math.floor((content_width - inline_bc_w) / 2) - left_w
+			local left_span = math.max(inline_bc_gap, math.min(spacer_w - inline_bc_w - inline_bc_gap, ideal_left_span))
+			local right_span = math.max(0, spacer_w - inline_bc_w - left_span)
+			row_items = {
+				centerVertically(left_group, left_h, row_h),
+				HorizontalSpan:new({ width = left_span }),
+				centerVertically(inline_bc, inline_bc_h, row_h),
+				HorizontalSpan:new({ width = right_span }),
+			}
+		else
+			row_items = {
+				centerVertically(left_group, left_h, row_h),
+				HorizontalSpan:new({ width = spacer_w }),
+			}
+		end
 		if buttons_group then
 			table.insert(row_items, centerVertically(buttons_group, buttons_h, row_h))
 		end
@@ -1501,7 +1624,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 			end
 			table.insert(row_items, centerVertically(close_btn, close_h, row_h))
 		end
-		return HorizontalGroup:new(row_items)
+		return HorizontalGroup:new(row_items), inline_bc ~= nil
 	end
 
 	-- Overflow fallback: headword row on top (with Close pinned flush right
@@ -1550,7 +1673,7 @@ function FloatingDictionaryPopup:makeHeaderWithButtons(content_width, include_cl
 		row1_widget,
 		VerticalSpan:new({ width = Screen:scaleBySize(6) }),
 		HorizontalGroup:new(row2_items),
-	})
+	}), false
 end
 
 -- Builds the footer row of buttons.

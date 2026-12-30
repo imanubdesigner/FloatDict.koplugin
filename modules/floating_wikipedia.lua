@@ -132,6 +132,79 @@ function FloatingDictionary:setWikipediaImageSize(size)
 	end
 end
 
+function FloatingDictionary:getWikipediaCardHeightOverride()
+	local saved = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_CARD_HEIGHT_RATIO)
+	if type(saved) ~= "number" then
+		return nil
+	end
+	return math.max(C.CARD_HEIGHT_RATIO_MIN, math.min(C.CARD_HEIGHT_RATIO_MAX, saved))
+end
+
+function FloatingDictionary:getWikipediaCardHeightRatio()
+	local override = self:getWikipediaCardHeightOverride()
+	if override then
+		return override
+	end
+	if type(self.getCardHeightRatio) == "function" then
+		return self:getCardHeightRatio()
+	end
+	return C.PANEL_MAX_HEIGHT_RATIO
+end
+
+function FloatingDictionary:setWikipediaCardHeightRatio(ratio)
+	if ratio == nil then
+		if G_reader_settings.delSetting then
+			G_reader_settings:delSetting(C.SETTING_WIKIPEDIA_CARD_HEIGHT_RATIO)
+		else
+			G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_CARD_HEIGHT_RATIO, nil)
+		end
+		if G_reader_settings.flush then
+			G_reader_settings:flush()
+		end
+		return nil
+	end
+	ratio = math.max(C.CARD_HEIGHT_RATIO_MIN, math.min(C.CARD_HEIGHT_RATIO_MAX, ratio))
+	G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_CARD_HEIGHT_RATIO, ratio)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+	return ratio
+end
+
+function FloatingDictionary:showWikipediaCardHeightDialog(touchmenu_instance)
+	local SpinWidget = require("ui/widget/spinwidget")
+	local min_percent = math.floor(C.CARD_HEIGHT_RATIO_MIN * 100 + 0.5)
+	local max_percent = math.floor(C.CARD_HEIGHT_RATIO_MAX * 100 + 0.5)
+	local default_percent = math.floor(C.WIKIPEDIA_CARD_HEIGHT_DEFAULT_CUSTOM * 100 + 0.5)
+	local override = self:getWikipediaCardHeightOverride()
+	local current_percent = override and math.floor(override * 100 + 0.5) or default_percent
+	local is_fixed = type(self.isCardHeightFixed) == "function" and self:isCardHeightFixed()
+
+	UIManager:show(SpinWidget:new{
+		title_text = is_fixed and _("Wikipedia card height") or _("Wikipedia max card height"),
+		info_text = T(
+			is_fixed
+				and _("Percentage of the screen height used by Wikipedia cards (%1-%2).")
+				or _("Maximum percentage of the screen height for Wikipedia cards (%1-%2). Short summaries shrink to fit below this limit."),
+			min_percent, max_percent
+		),
+		value = current_percent,
+		value_min = min_percent,
+		value_max = max_percent,
+		value_step = 5,
+		value_hold_step = 10,
+		default_value = default_percent,
+		unit = "%",
+		ok_text = _("Set"),
+		callback = function(spin)
+			self:setWikipediaCardHeightRatio(spin.value / 100)
+			if touchmenu_instance and touchmenu_instance.updateItems then
+				touchmenu_instance:updateItems()
+			end
+		end,
+	})
+end
+
 function FloatingDictionary:cancelWikiImageTask()
 	self._wiki_image_gen = (self._wiki_image_gen or 0) + 1
 	local task = self._wiki_image_task
@@ -554,6 +627,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		local function buildPopup(thumb_widget, thumb_bb)
 			return CardRenderer.createPopup(plugin, payload, {
 				dialog = (wiki_self and wiki_self.dialog) or (plugin.ui and plugin.ui.dialog) or plugin.ui,
+				card_height_ratio = plugin:getWikipediaCardHeightRatio(),
 				thumbnail_widget = thumb_widget,
 				thumbnail_bb = thumb_bb,
 				result_count = total,
@@ -684,7 +758,8 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 					freeBb(bb)
 					return
 				end
-				local card_ratio = (type(plugin.getCardHeightRatio) == "function" and plugin:getCardHeightRatio())
+				local card_ratio = (type(plugin.getWikipediaCardHeightRatio) == "function" and plugin:getWikipediaCardHeightRatio())
+					or (type(plugin.getCardHeightRatio) == "function" and plugin:getCardHeightRatio())
 					or C.PANEL_MAX_HEIGHT_RATIO
 				local max_card_h = math.max(1, math.floor(Screen:getHeight() * card_ratio))
 				local layout = Styles.getPopupStyleLayout(payload.style_id)
@@ -859,6 +934,56 @@ function FloatingDictionary:genWikipediaMenu()
 					end,
 				},
 			},
+			separator = true,
+		},
+		{
+			text_func = function()
+				local is_fixed = type(self.isCardHeightFixed) == "function" and self:isCardHeightFixed()
+				local override = self:getWikipediaCardHeightOverride()
+				if override then
+					local pct = math.floor(override * 100 + 0.5)
+					if is_fixed then
+						return T(_("Card height: %1 % of screen"), pct)
+					end
+					return T(_("Max card height: %1 % (auto-fit)"), pct)
+				end
+				if is_fixed then
+					return _("Card height: Same as Dictionary")
+				end
+				return _("Max card height: Same as Dictionary")
+			end,
+			help_text = _("Set a separate height limit for Wikipedia cards (useful for articles with images) instead of using the Dictionary card height."),
+			sub_item_table_func = function()
+				return {
+					{
+						text_func = function() return _("Same as Dictionary") end,
+						radio = true,
+						checked_func = function()
+							return self:getWikipediaCardHeightOverride() == nil
+						end,
+						callback = function()
+							self:setWikipediaCardHeightRatio(nil)
+						end,
+					},
+					{
+						text_func = function()
+							local override = self:getWikipediaCardHeightOverride()
+							if override then
+								return T(_("Custom (%1 %)…"), math.floor(override * 100 + 0.5))
+							end
+							return _("Custom…")
+						end,
+						radio = true,
+						keep_menu_open = true,
+						checked_func = function()
+							return self:getWikipediaCardHeightOverride() ~= nil
+						end,
+						callback = function(touchmenu_instance)
+							self:showWikipediaCardHeightDialog(touchmenu_instance)
+						end,
+					},
+				}
+			end,
 		},
 	}
 end

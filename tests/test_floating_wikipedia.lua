@@ -338,8 +338,8 @@ plugin:setWikipediaShowFullButtonEnabled(true)
 
 -- Wikipedia submenu symmetry & live callbacks (no separate Buttons entry)
 local wiki_menu = plugin:genWikipediaMenu()
-T.check(#wiki_menu == 4, "genWikipediaMenu exposes 4 items (Floating Wikipedia, Show Full button, Show images, Image size)")
-for idx = 1, 4 do
+T.check(#wiki_menu == 5, "genWikipediaMenu exposes 5 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height)")
+for idx = 1, 5 do
     local item = wiki_menu[idx]
     T.check(type(item.text_func()) == "string" and item.text_func() ~= "", "wiki menu item " .. idx .. " has text_func")
     T.check(item.text_func() ~= "Buttons", "wiki menu omits separate Buttons entry")
@@ -1159,6 +1159,90 @@ do
     end
     T.check(closed_hl_dialog, "UIManager:close called with active highlight_dialog")
     uimanager_stub.close = orig_close
+end
+
+-- Separate Wikipedia max card height (inherits Dictionary by default, optional custom %)
+do
+    local shown_spins = {}
+    local prev_spin = package.loaded["ui/widget/spinwidget"]
+    package.loaded["ui/widget/spinwidget"] = {
+        new = function(_, o)
+            o._is_spin = true
+            return o
+        end,
+    }
+    local orig_show = uimanager_stub.show
+    uimanager_stub.show = function(self, w)
+        if w and w._is_spin then
+            table.insert(shown_spins, w)
+            return
+        end
+        return orig_show(self, w)
+    end
+
+    local dict_ratio = 0.34
+    local fixed_flag = false
+    local h_plugin = setmetatable({
+        ui = { dictionary = {}, wikipedia = plugin.ui.wikipedia },
+        getCardHeightRatio = function() return dict_ratio end,
+        isCardHeightFixed = function() return fixed_flag end,
+    }, { __index = plugin })
+    FW.attach(h_plugin)
+
+    -- Default: no override, inherits Dictionary ratio
+    h_plugin:setWikipediaCardHeightRatio(nil)
+    T.check(h_plugin:getWikipediaCardHeightOverride() == nil, "Wikipedia card height override defaults to nil")
+    T.check(h_plugin:getWikipediaCardHeightRatio() == 0.34, "Wikipedia card height inherits Dictionary height (34%)")
+    local wm = h_plugin:genWikipediaMenu()
+    T.check(wm[5].text_func() == "Max card height: Same as Dictionary",
+        "Wikipedia menu shows 'Max card height: Same as Dictionary' when auto-fit and unset")
+    fixed_flag = true
+    T.check(wm[5].text_func() == "Card height: Same as Dictionary",
+        "Wikipedia menu switches to 'Card height: Same as Dictionary' when Fixed height is ON")
+    fixed_flag = false
+
+    -- Custom height override via SpinWidget
+    local sub = wm[5].sub_item_table_func()
+    T.check(#sub == 2 and sub[1].checked_func() == true and sub[2].checked_func() == false,
+        "Wikipedia height submenu checks Same as Dictionary by default")
+    T.check(sub[2].text_func() == "Custom…", "Custom option shows 'Custom…' before an override is set")
+
+    local tm_updates = 0
+    sub[2].callback({ updateItems = function() tm_updates = tm_updates + 1 end })
+    T.check(#shown_spins == 1 and shown_spins[1].value == 75 and shown_spins[1].title_text == "Wikipedia max card height",
+        "SpinWidget opens seeded at 75% with Wikipedia max card height title")
+    shown_spins[1].callback({ value = 75 })
+    T.check(tm_updates == 1, "SpinWidget callback refreshes TouchMenu")
+    T.check(h_plugin:getWikipediaCardHeightOverride() == 0.75, "Wikipedia card height override saved as 0.75")
+    T.check(h_plugin:getWikipediaCardHeightRatio() == 0.75, "Wikipedia card height ratio uses 0.75 override")
+    T.check(dict_ratio == 0.34, "Dictionary card height stays untouched at 34%")
+    T.check(wm[5].text_func() == "Max card height: 75 % (auto-fit)",
+        "Wikipedia menu reflects 75% auto-fit override")
+    T.check(sub[1].checked_func() == false and sub[2].checked_func() == true
+        and sub[2].text_func() == "Custom (75 %)…",
+        "Submenu radio updates to Custom (75 %)…")
+
+    -- Clamping out-of-range values
+    h_plugin:setWikipediaCardHeightRatio(0.05)
+    T.check(h_plugin:getWikipediaCardHeightRatio() == C.CARD_HEIGHT_RATIO_MIN, "Wikipedia height clamps lower bound")
+    h_plugin:setWikipediaCardHeightRatio(1.50)
+    T.check(h_plugin:getWikipediaCardHeightRatio() == C.CARD_HEIGHT_RATIO_MAX, "Wikipedia height clamps upper bound")
+    h_plugin:setWikipediaCardHeightRatio(0.75)
+
+    -- buildPopup passes Wikipedia's card_height_ratio (0.75) instead of Dictionary's (0.34)
+    captured_popups = {}
+    h_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
+    T.check(captured_popups[1] and captured_popups[1].card_height_ratio == 0.75,
+        "showFloatingWikipedia passes Wikipedia card_height_ratio (0.75) to CardRenderer.createPopup")
+
+    -- Reset back to Same as Dictionary
+    sub[1].callback()
+    T.check(h_plugin:getWikipediaCardHeightOverride() == nil
+        and h_plugin:getWikipediaCardHeightRatio() == 0.34,
+        "Same as Dictionary clears override and restores Dictionary height")
+
+    uimanager_stub.show = orig_show
+    package.loaded["ui/widget/spinwidget"] = prev_spin
 end
 
 -- unpatch restores original

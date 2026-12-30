@@ -805,14 +805,14 @@ do
             "Appearance menu shows Close button icon when card height >= 85%")
         FD:setCardHeightRatio(1.00)
         local app_menu_100 = FD:genAppearanceMenu()
-        local anim_idx, close_idx
+        local bc_idx, close_idx
         for idx, it in ipairs(app_menu_100) do
             local txt = it.text or (it.text_func and it.text_func()) or ""
-            if txt == "Enable card transition animations" then anim_idx = idx end
+            if txt == "Show cascade breadcrumbs" then bc_idx = idx end
             if txt:find("Close button icon:", 1, true) then close_idx = idx end
         end
-        T.check(close_idx ~= nil and anim_idx ~= nil and close_idx == anim_idx + 1,
-            "Appearance menu places Close button icon in section 4 after Enable card transition animations when card height == 100%")
+        T.check(close_idx ~= nil and bc_idx ~= nil and close_idx == bc_idx + 1,
+            "Appearance menu places Close button icon in section 4 after Show cascade breadcrumbs when card height == 100%")
         G_reader_settings = prev_settings
 
         local p_custom_x = Popup:new({
@@ -2523,7 +2523,8 @@ do
             style_id .. " Minimal mode suppresses pinned and auto Close buttons")
     end
 
-    -- Kobo Compact >= 85% WITH breadcrumb: single Close on breadcrumb row, none inline in header
+    -- Kobo Compact >= 85% WITH short breadcrumb: breadcrumb fits inline in header,
+    -- deduplicating to 1 Close in header (custom icon inherited).
     local p_kc_crumb_tall = Popup:new({
         style_id = C.POPUP_STYLE_KOBO_COMPACT,
         border_thickness = 2,
@@ -2543,10 +2544,40 @@ do
         anchor_top = false,
         popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
     })
-    T.check(countCloseLike(p_kc_crumb_tall) == 1
-        and p_kc_crumb_tall._top_close_button == p_kc_crumb_tall._close_button
+    T.check(p_kc_crumb_tall._inline_breadcrumb == true
+        and countCloseLike(p_kc_crumb_tall) == 1
+        and p_kc_crumb_tall._top_close_button == nil
+        and p_kc_crumb_tall._close_button ~= nil
         and p_kc_crumb_tall._close_button.icon_file == "/custom/close-popup.svg",
-        "Kobo Compact >=85% with breadcrumb deduplicates to 1 Close on breadcrumb row")
+        "Kobo Compact >=85% with short breadcrumb puts breadcrumb inline and deduplicates to 1 Close in header")
+
+    -- Kobo Compact >= 85% WITH long breadcrumb that overflows header center:
+    -- falls back to separate top breadcrumb row with 1 deduplicated Close on top row.
+    local p_kc_crumb_long_tall = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>KC crumb long tall.</p>",
+        header_word = "incomprehensibility",
+        breadcrumb_labels = { "antidisestablishmentarianism", "electroencephalography", "incomprehensibility" },
+        breadcrumb_callback = noop,
+        close_icon_file = "/custom/auto-close.svg",
+        pin_close_right = true,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_WIKIPEDIA, spec = { text = "Wiki" }, callback = noop },
+            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+              pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
+              keep_open = true, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(p_kc_crumb_long_tall._inline_breadcrumb == false
+        and countCloseLike(p_kc_crumb_long_tall) == 1
+        and p_kc_crumb_long_tall._top_close_button == p_kc_crumb_long_tall._close_button
+        and p_kc_crumb_long_tall._close_button.icon_file == "/custom/close-popup.svg",
+        "Kobo Compact >=85% with long breadcrumb falls back to top row and deduplicates to 1 Close on breadcrumb row")
 
     -- Kindle >= 85%, pin_close_right = false, exact preview.lua shape:
     -- tab carries id only, actions carries pinned_icon_file/pinned_icon_custom.
@@ -3642,6 +3673,229 @@ do
     SCREEN_H, SCALE = orig_h, orig_s
     dev_screen.getHeight = orig_get_h
     dev_screen.scaleBySize = orig_scale
+end
+
+-- 17. Inline cascade breadcrumbs (Kobo Compact) + dynamic top-row fallback + toggle
+do
+    local clicked_idx = nil
+    local kc_icons = {}
+    for i = 1, 5 do
+        table.insert(kc_icons, {
+            id = "act_" .. i,
+            spec = { icon_file = "/fake/icon" .. i .. ".svg" },
+            callback = noop,
+        })
+    end
+
+    local p_kc_no_bc = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.34,
+        html_body = "<p>Definition of wail.</p>",
+        header_word = "wail",
+        header_counter = " · 1/3",
+        actions = kc_icons,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local p_kc_inline = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.34,
+        html_body = "<p>Definition of wail.</p>",
+        header_word = "wail",
+        header_counter = " · 1/3",
+        breadcrumb_labels = { "Bawling", "wail" },
+        breadcrumb_callback = function(idx) clicked_idx = idx end,
+        actions = kc_icons,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    local kc_layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT)
+    local expected_kc_w = SCREEN_W - 2 * kc_layout.card_outer_side_margin
+    T.check(p_kc_inline._inline_breadcrumb == true,
+        "Kobo Compact places short 'Bawling -> wail' trail inline in header alongside 5 icons")
+    T.check(p_kc_inline.height == p_kc_no_bc.height,
+        "inline breadcrumb adds zero extra vertical height compared to depth-1 Kobo Compact card")
+    T.check(p_kc_inline.container:getSize().w == expected_kc_w,
+        "inline breadcrumb does not widen Kobo Compact card frame")
+
+    -- Find the BreadcrumbWord inside the popup tree and verify tap fires callback(1)
+    local function findBreadcrumbWord(node, seen)
+        seen = seen or {}
+        if type(node) ~= "table" or seen[node] then return nil end
+        seen[node] = true
+        if node.text == "Bawling" and type(node.onTapBreadcrumbWord) == "function" then
+            return node
+        end
+        for i = 1, #node do
+            local hit = findBreadcrumbWord(node[i], seen)
+            if hit then return hit end
+        end
+        return nil
+    end
+    local bc_word = findBreadcrumbWord(p_kc_inline.container)
+    T.check(bc_word ~= nil, "inline breadcrumb keeps tappable BreadcrumbWord widget")
+    T.check(bc_word and bc_word.dimen and bc_word.dimen.h >= 34,
+        "inline BreadcrumbWord expands vertical touch target to header row height")
+    if bc_word then
+        bc_word:onTapBreadcrumbWord()
+    end
+    T.check(clicked_idx == 1, "tapping inline BreadcrumbWord invokes breadcrumb_callback(1)")
+
+    -- 24dp anti-crowding guard: dense 9-icon header on a narrow 600px screen
+    -- refuses inline even for a short 2-word trail and moves cleanly to top row.
+    do
+        local orig_w = SCREEN_W
+        local dev_screen = package.loaded["device"].screen
+        local orig_get_w = dev_screen.getWidth
+        SCREEN_W = 600
+        dev_screen.getWidth = function() return 600 end
+        local dense_icons = {}
+        for i = 1, 9 do
+            table.insert(dense_icons, {
+                id = "d_act_" .. i,
+                spec = { icon_file = "/fake/dicon" .. i .. ".svg" },
+                callback = noop,
+            })
+        end
+        local p_dense = Popup:new({
+            style_id = C.POPUP_STYLE_KOBO_COMPACT,
+            border_thickness = 2,
+            card_height_ratio = 0.40,
+            html_body = "<p>Dense setup.</p>",
+            header_word = "legge",
+            header_counter = " · 1/5",
+            breadcrumb_labels = { "soprannaturali", "legge" },
+            breadcrumb_callback = noop,
+            actions = dense_icons,
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+        })
+        T.check(p_dense._inline_breadcrumb == false,
+            "dense 9-icon Kobo Compact header rejects cramped inline breadcrumb (24dp guard) and uses top row")
+        SCREEN_W = orig_w
+        dev_screen.getWidth = orig_get_w
+    end
+
+    -- Dynamic fallback: long trail overflows header center slot and moves to separate top row
+    local p_kc_fallback = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.50,
+        html_body = "<p>Definition of wail.</p>",
+        header_word = "wail",
+        header_counter = " · 1/3",
+        breadcrumb_labels = {
+            "antidisestablishmentarianism",
+            "electroencephalography",
+            "counterrevolutionary",
+            "disproportionately",
+            "unquestionably",
+            "incomprehensibility",
+            "wail",
+        },
+        breadcrumb_callback = noop,
+        actions = kc_icons,
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_NEAR_WORD,
+    })
+    T.check(p_kc_fallback._inline_breadcrumb == false,
+        "Kobo Compact falls back to separate top row when breadcrumb trail is too wide for header center")
+    T.check(p_kc_fallback.height > p_kc_inline.height,
+        "fallback top-row breadcrumb adds top-bar height as expected")
+
+    -- Non-Kobo-Compact styles keep breadcrumbs in the top bar (never inline)
+    for _, style_id in ipairs({ C.POPUP_STYLE_CLASSIC, C.POPUP_STYLE_KOBO, C.POPUP_STYLE_KINDLE }) do
+        local p_other = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.45,
+            html_body = "<p>Definition.</p>",
+            breadcrumb_labels = { "alpha", "beta" },
+            breadcrumb_callback = noop,
+            actions = { { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop } },
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(p_other._inline_breadcrumb == false,
+            style_id .. " keeps breadcrumbs in top bar instead of inline")
+    end
+
+    -- Toggle Show cascade breadcrumbs in AppearanceSettings + Preview.renderCascadeFrame
+    local AppearanceSettings = package.loaded["floatingdictionary._require"]("modules/appearance_settings")
+    local Preview = package.loaded["floatingdictionary._require"]("modules/preview")
+    local prev_settings = G_reader_settings
+    local store = {}
+    G_reader_settings = {
+        readSetting = function(_, k) return store[k] end,
+        saveSetting = function(_, k, v) store[k] = v end,
+        isTrue = function(_, k) return store[k] == true end,
+        nilOrTrue = function(_, k) return store[k] ~= false end,
+    }
+    local bc_owner = setmetatable({
+        popup_stack = {},
+        cascade_history = {
+            { word = "Bawling", results = { { word = "Bawling", dict = "D", definition = "crying" } } },
+            { word = "wail", results = { { word = "wail", dict = "D", definition = "loud cry" } } },
+        },
+        cascade_anchor_top = false,
+        cascade_dict_self = {},
+        getPopupStyle = function() return C.POPUP_STYLE_KOBO_COMPACT end,
+        getCardHeightRatio = function() return 0.34 end,
+        isCardHeightFixed = function() return false end,
+        getPopupPositionMode = function() return C.POPUP_POSITION_NEAR_WORD end,
+        getPopupFontSize = function() return C.POPUP_FONT_SIZE_DEFAULT end,
+        getInterfaceFontSize = function() return C.UI_FONT_SIZE end,
+        getPopupBorderThickness = function() return 2 end,
+        getPopupBorderColor = function() return 0 end,
+        getFontFamilyOverride = function() return nil end,
+        isMinimalModeEnabled = function() return false end,
+        isKindleTabIconsEnabled = function() return false end,
+        isPinCloseRightEnabled = function() return true end,
+        getKindleTopBarHeight = function() return C.KINDLE_TOP_BAR_HEIGHT_DEFAULT end,
+        getKindleBottomBarHeight = function() return C.KINDLE_BOTTOM_BAR_HEIGHT_DEFAULT end,
+        getDictionaryRankMap = function() return nil end,
+        getSearchText = function(_, w) return w end,
+        getVisibleActions = function() return {} end,
+        getActionCustomIcon = function() return nil end,
+        getActionIconSpec = function() return { text = "x" } end,
+        keepActionMenuOnTop = function() end,
+    }, { __index = setmetatable({}, { __index = Preview }) })
+    AppearanceSettings.attach(bc_owner)
+    Preview.attach(bc_owner)
+
+    T.check(bc_owner:isBreadcrumbsEnabled() == true, "isBreadcrumbsEnabled defaults to true")
+    bc_owner:renderCascadeFrame(false, false)
+    T.check(bc_owner.current_popup and bc_owner.current_popup.breadcrumb_labels ~= nil
+        and #bc_owner.current_popup.breadcrumb_labels == 2,
+        "renderCascadeFrame passes breadcrumb_labels when breadcrumbs are enabled")
+
+    bc_owner:setBreadcrumbsEnabled(false)
+    T.check(bc_owner:isBreadcrumbsEnabled() == false, "setBreadcrumbsEnabled(false) disables breadcrumbs")
+    bc_owner:renderCascadeFrame(false, false)
+    T.check(bc_owner.current_popup and bc_owner.current_popup.breadcrumb_labels == nil
+        and bc_owner.current_popup._inline_breadcrumb == false,
+        "renderCascadeFrame omits breadcrumb_labels when breadcrumbs are disabled")
+
+    -- CardRenderer.createPopup re-evaluates position availability for custom card_height_ratio
+    local CardRenderer = dofile(T.plugin .. "/modules/card_renderer.lua")
+    local payload = {
+        html_body = "<p>Wiki summary</p>",
+        css = "",
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        minimal = false,
+        header_word = "Rome",
+    }
+    local p_wiki_75 = CardRenderer.createPopup(bc_owner, payload, { card_height_ratio = 0.75 })
+    T.check(p_wiki_75.card_height_ratio == 0.75
+        and p_wiki_75.popup_position_mode == C.POPUP_POSITION_SCREEN_EDGE,
+        "CardRenderer.createPopup downgrades near_word to screen_edge when Wikipedia card height is 75% (>50%)")
+    local p_wiki_34 = CardRenderer.createPopup(bc_owner, payload, { card_height_ratio = 0.34 })
+    T.check(p_wiki_34.popup_position_mode == C.POPUP_POSITION_NEAR_WORD,
+        "CardRenderer.createPopup keeps near_word when Wikipedia card height is 34% (<=50%)")
+
+    G_reader_settings = prev_settings
 end
 
 T.finish("test_popup_layout")

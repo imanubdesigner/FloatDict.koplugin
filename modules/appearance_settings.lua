@@ -338,6 +338,16 @@ function FloatingDictionary:genAppearanceMenu()
 				self:setAnimationsEnabled(not self:areAnimationsEnabled())
 			end,
 		},
+		{
+			text = _("Show cascade breadcrumbs"),
+			help_text = _("Show the word trail when looking up words inside definitions. In Kobo Compact, fits inline in the header when space allows."),
+			checked_func = function()
+				return self:isBreadcrumbsEnabled()
+			end,
+			callback = function()
+				self:setBreadcrumbsEnabled(not self:isBreadcrumbsEnabled())
+			end,
+		},
 	}
 
 	-- Section 4: Conditional options (always at the end, never pushing page 1)
@@ -575,6 +585,14 @@ end
 
 function FloatingDictionary:setAnimationsEnabled(enabled)
 	G_reader_settings:saveSetting(C.SETTING_ANIMATIONS_ENABLED, enabled and true or false)
+end
+
+function FloatingDictionary:isBreadcrumbsEnabled()
+	return G_reader_settings:nilOrTrue(C.SETTING_SHOW_BREADCRUMBS)
+end
+
+function FloatingDictionary:setBreadcrumbsEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_SHOW_BREADCRUMBS, enabled and true or false)
 end
 
 function FloatingDictionary:isPreviewEnabled()
@@ -1033,6 +1051,8 @@ function FloatingDictionary:showPopupAppearanceEditor(touchmenu_instance)
 		set_fixed_height = function(v) self:setCardHeightFixed(v) end,
 		is_animations_enabled = function() return self:areAnimationsEnabled() end,
 		set_animations_enabled = function(v) self:setAnimationsEnabled(v) end,
+		is_breadcrumbs_enabled = function() return self:isBreadcrumbsEnabled() end,
+		set_breadcrumbs_enabled = function(v) self:setBreadcrumbsEnabled(v) end,
 		get_card_height = function() return self:getCardHeightRatio() end,
 		set_card_height = function(r) self:setCardHeightRatio(r) end,
 		get_font_size = function() return self:getPopupFontSize() end,

@@ -617,9 +617,10 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		return true
 	end
 
-	-- Only from the 2nd step onward.
+	-- Only from the 2nd step onward (and only while breadcrumbs are enabled).
+	local show_breadcrumbs = type(self.isBreadcrumbsEnabled) ~= "function" or self:isBreadcrumbsEnabled()
 	local breadcrumb_labels = nil
-	if depth > 1 then
+	if show_breadcrumbs and depth > 1 then
 		breadcrumb_labels = {}
 		for _, cascade_frame in ipairs(self.cascade_history) do
 			table.insert(breadcrumb_labels, cascade_frame.word or "")
