@@ -113,6 +113,11 @@ function FloatingDictionary:init()
 		self:patchHighlightMenu()
 		self:patchHoldRelease()
 		self:patchVocabBuilder()
+		if type(self.ui.registerPostInitCallback) == "function" then
+			self.ui:registerPostInitCallback(function()
+				self:patchVocabBuilder()
+			end)
+		end
 		self:patchTranslator()
 		self:patchWikipedia()
 	end
@@ -680,7 +685,11 @@ function FloatingDictionary:destroy()
 
 	if self.patched_vocabbuilder then
 		if self.original_vocab_onWordLookedUp and self.patched_vocabbuilder._floatingdictionary_vocab_patched then
-			self.patched_vocabbuilder.onWordLookedUp = self.original_vocab_onWordLookedUp
+			if self.original_vocab_onWordLookedUp_was_own then
+				self.patched_vocabbuilder.onWordLookedUp = self.original_vocab_onWordLookedUp
+			else
+				self.patched_vocabbuilder.onWordLookedUp = nil
+			end
 			self.patched_vocabbuilder._floatingdictionary_vocab_patched = nil
 		end
 	end
@@ -692,6 +701,7 @@ function FloatingDictionary:destroy()
 	self.original_resetHoldTimer = nil
 	self.patched_highlight = nil
 	self.original_vocab_onWordLookedUp = nil
+	self.original_vocab_onWordLookedUp_was_own = nil
 	self.patched_vocabbuilder = nil
 	self.selection_snapshot = nil
 	self.plugin_icon_cache = nil

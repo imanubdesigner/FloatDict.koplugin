@@ -565,6 +565,64 @@ do
     vb:onWordLookedUp("dos palabras", "GEB", nil)
     T.check(#saved_calls == 3 and saved_calls[3].word == "dos palabras",
         "multi-word auto-add passes through untouched when FloatDict is disabled")
+
+    -- KOReader PluginLoader wraps every plugin's on* handler in a callable
+    -- HandlerSandbox table on the prototype (type == "table", metatable __call).
+    local sandbox_calls = {}
+    local sandbox_handler = setmetatable({
+        f = function(vb_self, word, title, is_manual)
+            table.insert(sandbox_calls, {
+                vb_self = vb_self,
+                word = word,
+                title = title,
+                is_manual = is_manual,
+            })
+            return true
+        end,
+    }, {
+        __call = function(sb, module, ...)
+            return sb.f(module, ...)
+        end,
+    })
+    local VocabProto = { onWordLookedUp = sandbox_handler }
+    local vb_sandboxed = setmetatable({}, { __index = VocabProto })
+    preview_enabled = true
+    local fd_sb = {
+        ui = { vocabbuilder = vb_sandboxed },
+        isPreviewEnabled = function() return preview_enabled end,
+    }
+    ReaderPatches.attach(fd_sb)
+    fd_sb:patchVocabBuilder()
+    T.check(vb_sandboxed._floatingdictionary_vocab_patched == true,
+        "patchVocabBuilder patches HandlerSandbox callable-table handlers from KOReader PluginLoader")
+    T.check(fd_sb.original_vocab_onWordLookedUp_was_own == false,
+        "patchVocabBuilder tracks prototype-inherited onWordLookedUp cleanly")
+
+    local ret_single = vb_sandboxed:onWordLookedUp("Bucle", "Gödel, Escher, Bach", nil)
+    T.check(ret_single == true and #sandbox_calls == 1 and sandbox_calls[1].vb_self == vb_sandboxed
+        and sandbox_calls[1].word == "Bucle",
+        "single-word lookup delegates through HandlerSandbox with vb_self intact")
+
+    local ret_phrase = vb_sandboxed:onWordLookedUp(
+        "Gödel, de un Bucle Extraño en los sistemas matemáticos tiene su origen en intuiciones simples",
+        "Gödel, Escher, Bach", nil)
+    T.check(ret_phrase == nil and #sandbox_calls == 1,
+        "multi-word sentence auto-add is skipped even when onWordLookedUp is a HandlerSandbox table")
+
+    local ret_manual = vb_sandboxed:onWordLookedUp("Bucles Extraños", "Gödel, Escher, Bach", true)
+    T.check(ret_manual == true and #sandbox_calls == 2 and sandbox_calls[2].is_manual == true,
+        "manual multi-word save still delegates through HandlerSandbox")
+
+    -- Non-callable table without __call is safely ignored
+    local vb_bad = { onWordLookedUp = {} }
+    local fd_bad = {
+        ui = { vocabbuilder = vb_bad },
+        isPreviewEnabled = function() return true end,
+    }
+    ReaderPatches.attach(fd_bad)
+    fd_bad:patchVocabBuilder()
+    T.check(vb_bad._floatingdictionary_vocab_patched == nil,
+        "non-callable table onWordLookedUp is ignored safely")
 end
 
 T.finish("test_wordreview")
