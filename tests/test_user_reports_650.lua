@@ -1184,4 +1184,213 @@ do
     end
 end
 
+-- ============================================================================
+-- 8. Regression tests for Save/snapshot & releaseSavedSelection fixes (#0037)
+-- ============================================================================
+do
+    local WordReview = requireLocal("wordreview")
+    local orig_record = WordReview.recordLookup
+    WordReview.recordLookup = noop
+
+    -- 8a. Bug 1: cross-reference link cascade (link ~= nil, pending_cascade_step = false)
+    -- through patched ReaderDictionary:showDict after Save preserves root selection_snapshot.
+    do
+        local p = makePlugin()
+        p.enabled = true
+        p.isPreviewEnabled = function() return true end
+        p.isSmallMenuEnabled = function() return false end
+        p.isMinimalModeEnabled = function() return false end
+        local hl = {
+            hold_pos = { page = 1, x = 10, y = 20 },
+            selected_text = { text = "ephemeral", pos0 = "/p/1", pos1 = "/p/2" },
+            clear = function(self_h)
+                if self_h.hold_pos then
+                    self_h.hold_pos = nil
+                    self_h.selected_text = nil
+                    return true
+                end
+            end,
+        }
+        local dict = {
+            highlight = hl,
+            showDict = noop,
+        }
+        p.ui = {
+            dictionary = dict,
+            highlight = hl,
+            document = {
+                getSelectedWordContext = function() return "prev", "next" end,
+            },
+            handleEvent = noop,
+        }
+        p:patchDictionary()
+
+        -- Initial root lookup captures snapshot
+        dict:showDict("ephemeral", { { word = "ephemeral", dict = "Dict", definition = "short-lived" } }, nil, nil, nil)
+        T.check(p.selection_snapshot ~= nil and p.selection_snapshot.selected_text.text == "ephemeral",
+            "#0037 Bug 1 setup: root lookup captures selection_snapshot")
+
+        -- Save clears live highlight immediately while keeping selection_snapshot
+        p:addSelectionToWordReview("ephemeral", "short-lived")
+        T.check(hl.hold_pos == nil and hl.selected_text == nil and p.selection_snapshot ~= nil,
+            "#0037 Bug 1 setup: Save clears live highlight and keeps selection_snapshot")
+
+        -- Follow-up lookup via cross-reference link (link ~= nil, pending_cascade_step = false)
+        p.pending_cascade_step = false
+        dict:showDict("transitory", { { word = "transitory", dict = "Dict", definition = "brief" } }, nil, { url = "ref" }, nil)
+        T.check(p.selection_snapshot ~= nil
+            and p.selection_snapshot.selected_text ~= nil
+            and p.selection_snapshot.selected_text.text == "ephemeral",
+            "#0037 Bug 1: cross-ref link cascade after Save preserves root selection_snapshot")
+    end
+
+    -- 8b. Bug 2: External plugin on Translate/Wikipedia (opts.before_callback = seedSelection)
+    -- after Save restores active_hl.selected_text before invoking external callback.
+    do
+        local p = makePlugin()
+        local hl = {
+            hold_pos = { page = 1, x = 10, y = 20 },
+            selected_text = { text = "ephemeral", pos0 = "/p/1", pos1 = "/p/2" },
+            clear = function(self_h)
+                if self_h.hold_pos then
+                    self_h.hold_pos = nil
+                    self_h.selected_text = nil
+                    return true
+                end
+            end,
+        }
+        local dict = { highlight = hl }
+        p.ui = {
+            dictionary = dict,
+            highlight = hl,
+            document = { getSelectedWordContext = function() return "prev", "next" end },
+            handleEvent = noop,
+        }
+        p:rememberSelection(dict)
+        p:addSelectionToWordReview("ephemeral", "short-lived")
+
+        local ext_saw_text = nil
+        p:runExternalButtonCallback(dict, {
+            callback = function()
+                ext_saw_text = hl.selected_text and hl.selected_text.text or nil
+            end,
+        }, false, true, {
+            before_callback = function()
+                p:seedSelectionSnapshot(hl)
+            end,
+        })
+        T.check(ext_saw_text == "ephemeral",
+            "#0037 Bug 2: runExternalButtonCallback restores selected_text even when before_callback is provided")
+    end
+
+    -- 8c. Bug 3: Direct Translate/Wikipedia Save (selection_snapshot == nil) captures
+    -- live selected_text before releaseSavedSelection(), so Highlight & second Save work;
+    -- also falls back to selected_text_backup when live selected_text is nil.
+    do
+        local p = makePlugin()
+        local saved_highlights = {}
+        local hl = {
+            hold_pos = { page = 2, x = 30, y = 40 },
+            selected_text = { text = "serendipity", pos0 = "/p/3", pos1 = "/p/4" },
+            clear = function(self_h)
+                if self_h.hold_pos then
+                    self_h.hold_pos = nil
+                    self_h.selected_text = nil
+                    return true
+                end
+            end,
+            showHighlightPrompt = function(self_h, cb)
+                if self_h.selected_text and self_h.selected_text.pos0 and self_h.selected_text.pos1 then
+                    table.insert(saved_highlights, self_h.selected_text.text)
+                    self_h:clear()
+                    if cb then cb(#saved_highlights) end
+                end
+            end,
+        }
+        local ctx_captured = nil
+        WordReview.recordLookup = function(_, _, _, ctx)
+            ctx_captured = ctx
+        end
+        p.ui = {
+            highlight = hl,
+            document = { getSelectedWordContext = function() return "before", "after" end },
+            handleEvent = noop,
+        }
+        p.selection_snapshot = nil
+
+        p:addSelectionToWordReview("serendipity", "happy chance")
+        T.check(p.selection_snapshot ~= nil
+            and p.selection_snapshot.selected_text ~= nil
+            and p.selection_snapshot.selected_text.text == "serendipity",
+            "#0037 Bug 3a: Save with nil snapshot snapshots live selected_text before clearing")
+        T.check(ctx_captured ~= nil and ctx_captured:find("before", 1, true) ~= nil,
+            "#0037 Bug 3a: Save with nil snapshot captures WordReview context from live selection")
+        T.check(hl.hold_pos == nil and hl.selected_text == nil,
+            "#0037 Bug 3a: Save clears live highlight immediately")
+
+        scheduled = {}
+        p:highlightSelection(nil, nil)
+        for _, item in ipairs(scheduled) do item.fn() end
+        T.check(#saved_highlights == 1 and saved_highlights[1] == "serendipity",
+            "#0037 Bug 3a: Highlight after direct Save succeeds using captured snapshot")
+
+        -- Bug 3b: fallback to selected_text_backup when selected_text was already cleared
+        local hl_b = {
+            hold_pos = nil,
+            selected_text = nil,
+            selected_text_backup = { text = "lucid", pos0 = "/p/5", pos1 = "/p/6" },
+            clear = function() return nil end,
+        }
+        ctx_captured = nil
+        p.ui.highlight = hl_b
+        p.selection_snapshot = nil
+        p:addSelectionToWordReview("lucid", "clear")
+        T.check(p.selection_snapshot ~= nil
+            and p.selection_snapshot.selected_text ~= nil
+            and p.selection_snapshot.selected_text.text == "lucid"
+            and ctx_captured ~= nil,
+            "#0037 Bug 3b: Save with nil snapshot falls back to selected_text_backup when live selected_text is nil")
+
+        WordReview.recordLookup = noop
+    end
+
+    -- 8d. Hardening 4: releaseSavedSelection() clears selected_text and calls setDirty
+    -- even when highlight.hold_pos is nil (so KOReader ReaderHighlight:clear returns nil).
+    do
+        local p = makePlugin()
+        local dirty_calls = 0
+        local orig_setDirty = UIManager.setDirty
+        UIManager.setDirty = function(_, target, mode)
+            if target and mode == "ui" then
+                dirty_calls = dirty_calls + 1
+            end
+        end
+        local hl = {
+            dialog = { id = "reader_dialog" },
+            hold_pos = nil,
+            selected_text = { text = "orphan", pos0 = "/p/7", pos1 = "/p/8" },
+            clear = function(self_h)
+                -- Matches KOReader ReaderHighlight:clear when hold_pos == nil
+                if self_h.hold_pos then
+                    self_h.hold_pos = nil
+                    self_h.selected_text = nil
+                    UIManager:setDirty(self_h.dialog, "ui")
+                    return true
+                end
+                return nil
+            end,
+        }
+        p.ui = { highlight = hl, dialog = hl.dialog }
+        p.selection_snapshot = { highlight = hl, selected_text = { text = "orphan" } }
+
+        p:releaseSavedSelection()
+        UIManager.setDirty = orig_setDirty
+
+        T.check(hl.selected_text == nil and dirty_calls == 1,
+            "#0037 Hardening 4: releaseSavedSelection clears selected_text and marks dirty when clear() returns falsy")
+    end
+
+    WordReview.recordLookup = orig_record
+end
+
 T.finish("test_user_reports_650")

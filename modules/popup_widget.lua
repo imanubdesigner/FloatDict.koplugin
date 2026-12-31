@@ -279,6 +279,22 @@ function FloatingDictionaryPopup:init()
 	-- Close button: tapping outside, swiping or Back still dismiss it.
 	-- Titled review cards (Word to review) always offer a header Close button.
 	local has_close_button = (show_close_button or self.custom_title ~= nil) and not self.minimal
+	-- A "Close popup" button the user added to the bar always wins: it stays
+	-- where they put it at any card height, with no second automatic X on top.
+	-- Titled review cards keep their header Close button.
+	if has_close_button and not self.custom_title then
+		local user_has_close = type(self.kindle_pinned_close) == "table"
+		for _, list in ipairs({ self.actions or {}, self.kindle_tabs or {} }) do
+			for _, entry in ipairs(list) do
+				if entry.id == C.ACTION_CLOSE_POPUP then
+					user_has_close = true
+				end
+			end
+		end
+		if user_has_close then
+			has_close_button = false
+		end
+	end
 	self._has_auto_close = has_close_button
 	local max_available_height = math.max(1, screen_height - top_margin - bottom_margin)
 	local max_popup_height = math.min(

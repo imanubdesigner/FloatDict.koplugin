@@ -619,13 +619,12 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate, is_h
 
 	if type(opts.before_callback) == "function" then
 		pcall(opts.before_callback)
-	else
-		local active_hl = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
-		if active_hl and not active_hl.selected_text
-			and self.selection_snapshot
-			and type(self.restoreSelection) == "function" then
-			pcall(self.restoreSelection, self, dict_self)
-		end
+	end
+	local active_hl = (dict_self and dict_self.highlight) or (self.ui and self.ui.highlight)
+	if active_hl and not active_hl.selected_text
+		and self.selection_snapshot
+		and type(self.restoreSelection) == "function" then
+		pcall(self.restoreSelection, self, dict_self)
 	end
 
 	-- Widgets already on screen: whatever appears after the callback and is
