@@ -539,14 +539,33 @@ end
 -- for review" button); which store(s) it actually reaches depends solely on
 -- that setting.
 --
--- Deliberately does not clear the selection/highlight or invoke
--- dict_close_callback: saving a word is a lightweight, non-destructive tag
--- that shouldn't end the current lookup session.
+-- Removes the on-page mark once saved (see releaseSavedSelection) but does not
+-- invoke dict_close_callback: saving shouldn't end the current lookup session.
 function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
 	word = U.trim(word or "")
 	if word == "" then
 		return self:notify(_("Nothing to save."))
 	end
+
+	-- If the card was opened without going through showDict (e.g. direct
+	-- Translate/Wikipedia from a selection), snapshot the live selection
+	-- before releaseSavedSelection() clears it so Highlight, Add Note,
+	-- external plugins, and a second Save keep working.
+	if not self.selection_snapshot then
+		local live = self:getActiveHighlight()
+		if live and (live.selected_text or live.hold_pos) then
+			self:rememberSelection()
+		else
+			self:seedSelectionSnapshot()
+		end
+	end
+
+	-- A previous save already removed the on-screen mark (see
+	-- releaseSavedSelection below): put the selection back from the snapshot
+	-- so Vocabulary Builder still gets this word's surrounding context.
+	pcall(function()
+		self:restoreSelection()
+	end)
 
 	local destination = self:getSaveDestination()
 	local want_word_review = destination ~= C.SAVE_DESTINATION_VOCAB_BUILDER
@@ -582,6 +601,9 @@ function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
 		saved_to_vocab_builder = self:mirrorWordToVocabBuilder(word)
 	end
 
+	-- Both destinations have read the selection by now.
+	self:releaseSavedSelection()
+
 	if not saved_to_word_review and not saved_to_vocab_builder then
 		return self:notify(_("Could not save word for review."))
 	end
@@ -595,6 +617,31 @@ function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
 	end
 
 	return self:notify(T(_("Added \"%1\" to Word Review."), word))
+end
+
+-- Removes the temporary mark from the page as soon as a word has been saved,
+-- however the card (or Vocabulary Builder's own dialog) is dismissed later.
+-- A selection left alive keeps hold_pos set, so the next tap on the page
+-- re-runs the lookup instead of doing nothing. selection_snapshot is kept:
+-- Highlight and Add Note restore the selection from it.
+function FloatingDictionary:releaseSavedSelection()
+	local snapshot = self.selection_snapshot
+	local highlight = (snapshot and snapshot.highlight) or (self.ui and self.ui.highlight)
+	if not highlight then
+		return
+	end
+	local cleared = false
+	if type(highlight.clear) == "function" then
+		local ok, res = pcall(highlight.clear, highlight)
+		cleared = ok and res == true
+	end
+	if not cleared then
+		highlight.selected_text = nil
+		local dirty_target = highlight.dialog or (self.ui and self.ui.dialog) or self.ui
+		if dirty_target and type(UIManager.setDirty) == "function" then
+			pcall(UIManager.setDirty, UIManager, dirty_target, "ui")
+		end
+	end
 end
 
 -- Silently records a real dictionary lookup into Word Review when the user has
@@ -921,13 +968,16 @@ end
 -- editNote on first invocation or if addNote() raises an error.
 function FloatingDictionary:seedSelectionSnapshot(ui_highlight)
 	local hl = (type(ui_highlight) == "table" and ui_highlight) or (self.ui and self.ui.highlight)
-	if not self.selection_snapshot and hl and hl.selected_text_backup then
-		self.selection_snapshot = {
-			highlight = hl,
-			selected_text = U.copyTable(hl.selected_text_backup),
-			hold_pos = U.copyTable(hl.hold_pos),
-			is_word_selection = false,
-		}
+	if not self.selection_snapshot and hl then
+		local sel = hl.selected_text or hl.selected_text_backup
+		if sel then
+			self.selection_snapshot = {
+				highlight = hl,
+				selected_text = U.copyTable(sel),
+				hold_pos = U.copyTable(hl.hold_pos),
+				is_word_selection = false,
+			}
+		end
 	end
 end
 
@@ -1227,7 +1277,16 @@ function FloatingDictionary:getActiveHighlight(dict_self)
 	return fallback
 end
 
-function FloatingDictionary:rememberSelection(dict_self)
+function FloatingDictionary:rememberSelection(dict_self, is_cascade_step)
+	-- A lookup made from inside a card (selected word or cross-reference link)
+	-- has no page selection of its own. If Save already cleared the root one,
+	-- keep its snapshot.
+	local live = self:getActiveHighlight(dict_self)
+	if (is_cascade_step or self.pending_cascade_step) and self.selection_snapshot
+		and (not live or (not live.selected_text and not live.hold_pos)) then
+		return self.selection_snapshot
+	end
+
 	local highlight = self:getActiveHighlight(dict_self)
 	if not highlight then
 		self.selection_snapshot = nil

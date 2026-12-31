@@ -1993,7 +1993,7 @@ do
         and p_unpinned.kindle_tabs[2].label == "Close popup",
         "Kindle pin_close_right=false keeps Close popup inline right after Dictionary")
 
-    -- >= 85% card: automatic top-right Close wins, no duplicate button
+    -- >= 85% card: user's pinned Close wins with no duplicate automatic Close button
     local p_tall_dup = Popup:new({
         style_id = C.POPUP_STYLE_KINDLE,
         border_thickness = 2,
@@ -2012,8 +2012,10 @@ do
         popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
         actions = {},
     })
-    T.check(p_tall_dup._close_button ~= nil and p_tall_dup._close_button.icon_file == "/custom/auto-close.svg",
-        "Kindle >= 85% keeps single automatic Close button without duplicating pinned Close")
+    T.check(p_tall_dup._has_auto_close == false
+        and p_tall_dup._close_button ~= nil
+        and p_tall_dup._close_button.icon_file == "/custom/pinned-close.svg",
+        "Kindle >= 85% keeps single user pinned Close button without adding automatic Close")
 
     -- Cascade breadcrumb (row 1) + Kindle tabs (row 2): pinned Close sits on row 1
     pinned_calls = 0
@@ -2407,6 +2409,12 @@ do
                         or lw.file:match("auto%-close%.svg$")
                     ))
             end
+            if w.icon_file ~= nil and type(w.icon_file) == "string"
+                and (w.icon_file:match("close%-popup%.svg$")
+                    or w.icon_file:match("Close%.svg$")
+                    or w.icon_file:match("auto%-close%.svg$")) then
+                return true
+            end
             return w.onTapBreadcrumbWord ~= nil and w.text == "Close popup"
         end)
     end
@@ -2447,11 +2455,12 @@ do
             and p_dedup_custom._close_button.icon_file == "/custom/close-popup.svg",
             style_id .. " >=85% pinned=true deduplicates to 1 Close using custom ACTION_CLOSE_POPUP icon")
 
-        local p_dedup_fallback = Popup:new({
+        local is_classic_or_kobo = (style_id == C.POPUP_STYLE_CLASSIC or style_id == C.POPUP_STYLE_KOBO)
+        local p_dedup_user_bar = Popup:new({
             style_id = style_id,
             border_thickness = 2,
             card_height_ratio = 0.90,
-            html_body = "<p>Tall fallback.</p>",
+            html_body = "<p>Tall user bar.</p>",
             header_word = "Word",
             close_icon_file = "/custom/auto-close.svg",
             pin_close_right = true,
@@ -2472,9 +2481,33 @@ do
             anchor_top = false,
             popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
         })
-        T.check(countCloseLike(p_dedup_fallback) == 1
-            and p_dedup_fallback._close_button.icon_file == "/custom/auto-close.svg",
-            style_id .. " >=85% pinned=true falls back to close_icon_file when ACTION_CLOSE_POPUP is not custom")
+        T.check(countCloseLike(p_dedup_user_bar) == 1
+            and p_dedup_user_bar._has_auto_close == false
+            and p_dedup_user_bar._close_button ~= nil
+            and p_dedup_user_bar._close_button.icon_file == "/bundled/Close.svg"
+            and (not is_classic_or_kobo or p_dedup_user_bar._top_close_button == nil),
+            style_id .. " >=85% pinned=true keeps single user bar Close icon without automatic top Close")
+
+        local p_auto_only = Popup:new({
+            style_id = style_id,
+            border_thickness = 2,
+            card_height_ratio = 0.90,
+            html_body = "<p>Tall auto only.</p>",
+            header_word = "Word",
+            close_icon_file = "/custom/auto-close.svg",
+            pin_close_right = true,
+            kindle_tabs = is_kindle and { { label = "Dictionary", active = true } } or nil,
+            actions = (not is_kindle) and {
+                { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            } or {},
+            anchor_top = false,
+            popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+        })
+        T.check(countCloseLike(p_auto_only) == 1
+            and p_auto_only._has_auto_close == true
+            and p_auto_only._close_button ~= nil
+            and p_auto_only._close_button.icon_file == "/custom/auto-close.svg",
+            style_id .. " >=85% without ACTION_CLOSE_POPUP renders automatic Close using custom close_icon_file")
 
         local p_unpin_tall = Popup:new({
             style_id = style_id,
@@ -2491,17 +2524,23 @@ do
             } or nil,
             actions = (not is_kindle) and {
                 { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
-                { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
+                { id = C.ACTION_CLOSE_POPUP, spec = { icon_file = "/custom/close-popup.svg" },
                   pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
                   keep_open = true, callback = noop },
             } or {},
             anchor_top = false,
             popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
         })
+        local inline_custom_icon_count = countWidgetsByPredicate(p_unpin_tall.container, function(w)
+            return (w.label_widget ~= nil and w.label_widget.file == "/custom/close-popup.svg")
+                or w.icon_file == "/custom/close-popup.svg"
+        end)
         T.check(countCloseLike(p_unpin_tall) == 1
-            and p_unpin_tall._close_button ~= nil
-            and p_unpin_tall._close_button.icon_file == "/custom/close-popup.svg",
-            style_id .. " >=85% pinned=false deduplicates to 1 Close using custom ACTION_CLOSE_POPUP icon")
+            and p_unpin_tall._has_auto_close == false
+            and p_unpin_tall._close_button == nil
+            and p_unpin_tall._top_close_button == nil
+            and inline_custom_icon_count == 1,
+            style_id .. " >=85% pinned=false keeps single inline Close with custom icon and no automatic top Close")
 
         local p_min_style = Popup:new({
             style_id = style_id,
@@ -2552,7 +2591,9 @@ do
         "Kobo Compact >=85% with short breadcrumb puts breadcrumb inline and deduplicates to 1 Close in header")
 
     -- Kobo Compact >= 85% WITH long breadcrumb that overflows header center:
-    -- falls back to separate top breadcrumb row with 1 deduplicated Close on top row.
+    -- with user ACTION_CLOSE_POPUP enabled, pinned Close stays on header row 1
+    -- (using its custom icon) without adding an automatic Close on the breadcrumb row;
+    -- when ACTION_CLOSE_POPUP is off, automatic Close sits on the breadcrumb row.
     local p_kc_crumb_long_tall = Popup:new({
         style_id = C.POPUP_STYLE_KOBO_COMPACT,
         border_thickness = 2,
@@ -2575,12 +2616,39 @@ do
     })
     T.check(p_kc_crumb_long_tall._inline_breadcrumb == false
         and countCloseLike(p_kc_crumb_long_tall) == 1
-        and p_kc_crumb_long_tall._top_close_button == p_kc_crumb_long_tall._close_button
+        and p_kc_crumb_long_tall._has_auto_close == false
+        and p_kc_crumb_long_tall._top_close_button == nil
+        and p_kc_crumb_long_tall._close_button ~= nil
         and p_kc_crumb_long_tall._close_button.icon_file == "/custom/close-popup.svg",
-        "Kobo Compact >=85% with long breadcrumb falls back to top row and deduplicates to 1 Close on breadcrumb row")
+        "Kobo Compact >=85% with long breadcrumb keeps single user Close on header row with custom icon")
+
+    local p_kc_crumb_long_auto = Popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>KC crumb long auto.</p>",
+        header_word = "incomprehensibility",
+        breadcrumb_labels = { "antidisestablishmentarianism", "electroencephalography", "incomprehensibility" },
+        breadcrumb_callback = noop,
+        close_icon_file = "/custom/auto-close.svg",
+        pin_close_right = true,
+        actions = {
+            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
+            { id = C.ACTION_WIKIPEDIA, spec = { text = "Wiki" }, callback = noop },
+        },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.check(p_kc_crumb_long_auto._inline_breadcrumb == false
+        and countCloseLike(p_kc_crumb_long_auto) == 1
+        and p_kc_crumb_long_auto._has_auto_close == true
+        and p_kc_crumb_long_auto._top_close_button == p_kc_crumb_long_auto._close_button
+        and p_kc_crumb_long_auto._close_button.icon_file == "/custom/auto-close.svg",
+        "Kobo Compact >=85% with long breadcrumb and Close popup off places automatic Close on breadcrumb row")
 
     -- Kindle >= 85%, pin_close_right = false, exact preview.lua shape:
-    -- tab carries id only, actions carries pinned_icon_file/pinned_icon_custom.
+    -- Close popup lives in kindle_tabs (never duplicated in actions) and stays
+    -- inline in kindle_tabs with no automatic top-right Close.
     local p_kindle_unpin_preview_shape = Popup:new({
         style_id = C.POPUP_STYLE_KINDLE,
         border_thickness = 2,
@@ -2593,19 +2661,15 @@ do
             { id = C.ACTION_CLOSE_POPUP, label = "Close popup", callback = noop },
             { label = "Highlight", callback = noop },
         },
-        actions = {
-            { id = C.ACTION_HIGHLIGHT, spec = { text = "Highlight" }, callback = noop },
-            { id = C.ACTION_CLOSE_POPUP, spec = { text = "Close popup" },
-              pinned_icon_file = "/custom/close-popup.svg", pinned_icon_custom = true,
-              keep_open = true, callback = noop },
-        },
+        actions = {},
         anchor_top = false,
         popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
     })
     T.check(countCloseLike(p_kindle_unpin_preview_shape) == 1
-        and p_kindle_unpin_preview_shape._close_button ~= nil
-        and p_kindle_unpin_preview_shape._close_button.icon_file == "/custom/close-popup.svg",
-        "Kindle >=85% pinned=false inherits custom icon from actions when tab has id only")
+        and p_kindle_unpin_preview_shape._has_auto_close == false
+        and p_kindle_unpin_preview_shape._close_button == nil
+        and p_kindle_unpin_preview_shape._top_close_button == nil,
+        "Kindle >=85% pinned=false keeps Close popup inline in kindle_tabs with no automatic top Close")
 
     U_mod.fileExists = orig_file_exists
 end

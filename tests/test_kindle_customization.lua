@@ -471,11 +471,11 @@ do
     T.check(p_tall_custom._close_button.icon_file == "/icons/CustomClose.svg",
         "Kindle >=85% uses custom ACTION_CLOSE_POPUP icon when pinned")
 
-    local p_tall_fallback = Popup:new({
+    local p_tall_user_pinned = Popup:new({
         style_id = C.POPUP_STYLE_KINDLE,
         border_thickness = 2,
         card_height_ratio = 0.90,
-        html_body = "<p>Tall fallback.</p>",
+        html_body = "<p>Tall user pinned.</p>",
         close_icon_file = "/icons/AutoClose.svg",
         pin_close_right = true,
         kindle_tabs = { { label = "Dictionary", active = true } },
@@ -488,8 +488,24 @@ do
         },
         actions = {},
     })
-    T.check(p_tall_fallback._close_button.icon_file == "/icons/AutoClose.svg",
-        "Kindle >=85% falls back to close_icon_file when ACTION_CLOSE_POPUP icon is not custom")
+    T.check(p_tall_user_pinned._has_auto_close == false
+        and p_tall_user_pinned._close_button.icon_file == "/icons/Close.svg",
+        "Kindle >=85% keeps user pinned ACTION_CLOSE_POPUP icon instead of auto close")
+
+    local p_tall_auto = Popup:new({
+        style_id = C.POPUP_STYLE_KINDLE,
+        border_thickness = 2,
+        card_height_ratio = 0.90,
+        html_body = "<p>Tall auto.</p>",
+        close_icon_file = "/icons/AutoClose.svg",
+        pin_close_right = true,
+        kindle_tabs = { { label = "Dictionary", active = true } },
+        kindle_pinned_close = nil,
+        actions = {},
+    })
+    T.check(p_tall_auto._has_auto_close == true
+        and p_tall_auto._close_button.icon_file == "/icons/AutoClose.svg",
+        "Kindle >=85% without ACTION_CLOSE_POPUP uses custom close_icon_file on auto close")
 end
 
 -- 6. Mixed Kindle tabs (Dictionary text + icon tabs) keep identical visual

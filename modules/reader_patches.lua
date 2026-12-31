@@ -217,7 +217,7 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
 		end
 
-		plugin:rememberSelection(dict_self)
+		plugin:rememberSelection(dict_self, not is_root_selection)
 		-- Auto-save only receives original dictionary results (never X-Ray).
 		if results and results[1] then
 			plugin:maybeAutoSaveLookup(word, results, is_root_selection)
