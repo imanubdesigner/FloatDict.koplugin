@@ -126,6 +126,43 @@ function M.extractArticleIntro(definition, fallback_title)
 	return truncateUtf8Boundary(intro, INTRO_MAX_CHARS)
 end
 
+-- Computes the outer frame and inner content dimensions for Square (full-screen,
+-- radius 0, no margin/border) and Rounded (equal margins on all 4 sides, using
+-- FloatDict's configured border thickness).
+function M.computeFrameGeometry(sw, sh, style_id, corner_mode, border_thickness)
+	local layout = Styles.getPopupStyleLayout(style_id)
+	local radius = Styles.resolveCardRadius(style_id, corner_mode)
+	local is_rounded = (radius > 0)
+	local side_margin = 0
+	local vert_margin = 0
+	local effective_border = 0
+	if is_rounded then
+		effective_border = math.max(0, tonumber(border_thickness) or C.POPUP_BORDER_THICKNESS_DEFAULT)
+		local margin = math.max(
+			Screen:scaleBySize(6),
+			layout.card_outer_side_margin or 0,
+			layout.card_outer_bottom_margin or 0
+		)
+		side_margin = margin
+		vert_margin = margin
+	end
+	local card_w = math.max(1, sw - 2 * side_margin)
+	local card_h = math.max(1, sh - 2 * vert_margin)
+	local inner_w = math.max(1, card_w - 2 * effective_border)
+	local inner_h = math.max(1, card_h - 2 * effective_border)
+	return {
+		is_rounded = is_rounded,
+		radius = radius,
+		bordersize = effective_border,
+		side_margin = side_margin,
+		vert_margin = vert_margin,
+		card_w = card_w,
+		card_h = card_h,
+		inner_w = inner_w,
+		inner_h = inner_h,
+	}
+end
+
 -- Packs item widths left-to-right into rows whose total width (including
 -- inter-item `gap`) never exceeds `max_w`. An item wider than `max_w` gets
 -- its own row so callers can clamp it without overflowing.
@@ -1024,7 +1061,7 @@ local function getWidgetClass()
 			+ footer:getSize().h
 			+ pad_bottom:getSize().h
 
-		local body_h = math.max(Screen:scaleBySize(100), inner_h - fixed_h)
+		local body_h = math.max(1, inner_h - fixed_h)
 		self.text_widget = makeScrollBody(self, content_w, body_h, font_size)
 		local actual_body_h = self.text_widget:getSize().h
 		local slack = math.max(0, inner_h - fixed_h - actual_body_h)
@@ -1087,29 +1124,24 @@ local function getWidgetClass()
 		self.style_id = style_id
 		self.corner_mode = corner_mode
 
-		local layout = Styles.getPopupStyleLayout(style_id)
-		local radius = Styles.resolveCardRadius(style_id, corner_mode)
-		local is_rounded = (radius > 0)
+		local raw_border_thickness = (type(plugin.getPopupBorderThickness) == "function" and plugin:getPopupBorderThickness())
+			or C.POPUP_BORDER_THICKNESS_DEFAULT
+		local geom = M.computeFrameGeometry(sw, sh, style_id, corner_mode, raw_border_thickness)
+		local is_rounded = geom.is_rounded
+		local radius = geom.radius
+		local border_thickness = geom.bordersize
 		self.covers_fullscreen = not is_rounded
 		self.resolved_radius = radius
+		self.frame_geom = geom
 
-		local border_thickness = 0
 		local border_color = Blitbuffer.COLOR_BLACK
-		local side_margin = 0
-		local vert_margin = 0
 		if is_rounded then
-			border_thickness = (type(plugin.getPopupBorderThickness) == "function" and plugin:getPopupBorderThickness())
-				or C.POPUP_BORDER_THICKNESS_DEFAULT
 			border_color = (type(plugin.getPopupBorderColor) == "function" and plugin:getPopupBorderColor())
 				or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
-			side_margin = math.max(Screen:scaleBySize(6), layout.card_outer_side_margin or 0)
-			vert_margin = math.max(Screen:scaleBySize(6), layout.card_outer_bottom_margin or 0)
 		end
 
-		local card_w = math.max(1, sw - 2 * side_margin)
-		local card_h = math.max(1, sh - 2 * vert_margin)
-		local inner_w = math.max(1, card_w - 2 * border_thickness)
-		local inner_h = math.max(1, card_h - 2 * border_thickness)
+		local inner_w = geom.inner_w
+		local inner_h = geom.inner_h
 
 		local font_size = (type(plugin.getPopupFontSize) == "function" and plugin:getPopupFontSize())
 			or G_reader_settings:readSetting("dict_font_size")
@@ -1135,9 +1167,10 @@ local function getWidgetClass()
 		-- Step 1 implements Kobo layout (Classic, Kobo Compact, Kindle follow in Steps 2-4).
 		local content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 
+		-- Leave FrameContainer width/height nil so paintTo uses getSize() (which
+		-- equals card_w x card_h), keeping CenterContainer and painted bounds in
+		-- exact lockstep on all 4 edges.
 		self.frame = FrameContainer:new({
-			width = is_rounded and nil or sw,
-			height = is_rounded and nil or sh,
 			background = Blitbuffer.COLOR_WHITE,
 			bordersize = border_thickness,
 			color = border_color,

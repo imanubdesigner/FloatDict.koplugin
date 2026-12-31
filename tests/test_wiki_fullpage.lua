@@ -289,6 +289,60 @@ T.case("full-screen style and corners settings are independent and Kindle stays 
     T.check(Styles.resolveCardRadius(C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_ROUNDED) > 0, "Kobo rounded radius > 0")
 end)
 
+T.case("frame geometry fits strictly inside 1236x1648 screen and menu corner choice applies on reopen", function()
+    local C = requireLocal("modules/constants")
+    local sw, sh = 1236, 1648
+
+    -- Square: full screen, radius 0, no margin, no border
+    local g_sq = WF.computeFrameGeometry(sw, sh, C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_SQUARE, 3)
+    T.eq(g_sq.is_rounded, false, "square is_rounded false")
+    T.eq(g_sq.radius, 0, "square radius 0")
+    T.eq(g_sq.bordersize, 0, "square bordersize 0")
+    T.eq(g_sq.side_margin, 0, "square side_margin 0")
+    T.eq(g_sq.vert_margin, 0, "square vert_margin 0")
+    T.eq(g_sq.card_w, sw, "square card_w equals screen width")
+    T.eq(g_sq.card_h, sh, "square card_h equals screen height")
+    T.eq(g_sq.inner_w, sw, "square inner_w equals screen width")
+    T.eq(g_sq.inner_h, sh, "square inner_h equals screen height")
+
+    -- Rounded: equal margins on all 4 sides, card strictly inside screen
+    local g_rd = WF.computeFrameGeometry(sw, sh, C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_ROUNDED, 2)
+    T.eq(g_rd.is_rounded, true, "rounded is_rounded true")
+    T.check(g_rd.radius > 0, "rounded radius > 0")
+    T.eq(g_rd.bordersize, 2, "rounded preserves configured border thickness")
+    T.check(g_rd.side_margin > 0, "rounded has outer margin")
+    T.eq(g_rd.side_margin, g_rd.vert_margin, "rounded margin equal on all 4 sides")
+    T.eq(g_rd.card_w + 2 * g_rd.side_margin, sw, "left + card_w + right == sw")
+    T.eq(g_rd.card_h + 2 * g_rd.vert_margin, sh, "top + card_h + bottom == sh")
+    T.eq(g_rd.inner_w + 2 * g_rd.bordersize, g_rd.card_w, "inner_w + 2*border == card_w")
+    T.eq(g_rd.inner_h + 2 * g_rd.bordersize, g_rd.card_h, "inner_h + 2*border == card_h")
+    T.check(g_rd.side_margin + g_rd.card_w <= sw, "right edge inside screen")
+    T.check(g_rd.vert_margin + g_rd.card_h <= sh, "bottom edge inside screen")
+
+    -- Kindle stays square even when Rounded is configured
+    local g_kd = WF.computeFrameGeometry(sw, sh, C.POPUP_STYLE_KINDLE, C.POPUP_CORNERS_ROUNDED, 2)
+    T.eq(g_kd.is_rounded, false, "Kindle forces square")
+    T.eq(g_kd.radius, 0, "Kindle radius 0")
+    T.eq(g_kd.bordersize, 0, "Kindle bordersize 0")
+    T.eq(g_kd.card_w, sw, "Kindle full width")
+    T.eq(g_kd.card_h, sh, "Kindle full height")
+
+    -- Menu callbacks persist and apply when reopening articles
+    plugin:setWikipediaFullpageStyle(C.POPUP_STYLE_KOBO)
+    local menu = plugin:genWikipediaMenu()
+    local corners_sub = menu[8].sub_item_table
+    corners_sub[2].callback() -- Rounded
+    local base = #fake_widgets
+    plugin.ui.wikipedia:showDict("Rome", article())
+    T.eq(fake_widgets[base + 1].opts.corner_mode, C.POPUP_CORNERS_ROUNDED, "reopen applies Rounded from menu")
+    fake_widgets[base + 1]:onClose()
+
+    corners_sub[1].callback() -- Square
+    plugin.ui.wikipedia:showDict("Rome", article())
+    T.eq(fake_widgets[base + 2].opts.corner_mode, C.POPUP_CORNERS_SQUARE, "reopen applies Square from menu")
+    fake_widgets[base + 2]:onClose()
+end)
+
 T.case("extractArticleIntro returns only lead paragraph or title fallback", function()
     T.eq(WF.extractArticleIntro("First intro paragraph.\n\n== History ==\n\nLong body text.", "Rome"),
         "First intro paragraph.", "keeps only first paragraph")
