@@ -1584,3 +1584,6 @@ msgstr "O salvamento do artigo da Wikipédia falhou ou foi interrompido."
 
 msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
 msgstr "Artigo salvo em:\n%1\n\nQuer ler agora o artigo baixado?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "Nenhum resumo disponível. Abra o artigo completo para lê-lo."

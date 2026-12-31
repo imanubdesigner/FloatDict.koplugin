@@ -1498,6 +1498,44 @@ do
     package.loaded["ui/widget/inputdialog"] = prev_id
 end
 
+-- Empty summary fallback (e.g. Heart on Italian Wikipedia where extract is "")
+do
+    captured_popups = {}
+    translated_arg = nil
+    plugin.ui.wikipedia:showDict("Heart", {
+        {
+            dict = "Wikipedia IT",
+            word = "Heart",
+            definition = "\n(articolo completo : 12 kB, = 12288 x la lunghezza di questa introduzione)",
+            lang = "it",
+        },
+    })
+    T.check(#captured_popups == 1, "Heart empty-intro summary opens floating card")
+    T.check(
+        T.contains(captured_popups[1].html_body, "No summary available. Open the full article to read it."),
+        "empty-intro summary renders translated fallback inviting to open full article"
+    )
+    local translate_act
+    for _, act in ipairs(captured_popups[1].actions or {}) do
+        if act.id == C.ACTION_TRANSLATE then
+            translate_act = act
+            break
+        end
+    end
+    T.check(translate_act ~= nil, "empty-intro summary keeps Translate action")
+    translate_act.callback()
+    T.check(translated_arg == "Heart", "Translate on empty-intro summary translates title, not fallback text")
+
+    captured_popups = {}
+    plugin.ui.wikipedia:showDict("Empty", {
+        { dict = "Wikipedia EN", word = "Empty", definition = "(full article : 4 kB, = 4096 x this intro length)", lang = "en" },
+    })
+    T.check(
+        T.contains(captured_popups[1].html_body, "No summary available. Open the full article to read it."),
+        "standalone kB hint without leading newline also renders fallback"
+    )
+end
+
 -- unpatch restores original
 plugin:unpatchWikipedia()
 T.check(plugin.ui.wikipedia.showDict == orig_wiki_showDict, "unpatchWikipedia restores original showDict")

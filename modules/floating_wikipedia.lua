@@ -44,6 +44,7 @@ function M.stripFullArticleHint(text)
 		return ""
 	end
 	local cleaned = text:gsub("\n+%([^()\n]-%d+%s*kB[^()\n]-%)%s*$", "")
+	cleaned = cleaned:gsub("^%s*%([^()\n]-%d+%s*kB[^()\n]-%)%s*$", "")
 	return U.trim(cleaned)
 end
 
@@ -663,15 +664,21 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		local can_open_wiki_menu = (total > 1)
 		local meta_text = result.dict or _("Wikipedia")
 		local definition = tostring(result.definition or "")
-		local display_definition = M.stripFullArticleHint(definition)
-		local is_body_rtl = (result.rtl_lang == true) or FloatingTranslate.isRtlText(display_definition)
+		local clean_definition = M.stripFullArticleHint(definition)
+		local has_summary = (clean_definition ~= "")
+		local display_definition = has_summary
+			and clean_definition
+			or _("No summary available. Open the full article to read it.")
+		local is_body_rtl = (has_summary and result.rtl_lang == true) or FloatingTranslate.isRtlText(display_definition)
 		local is_header_rtl = (result.rtl_lang == true) or FloatingTranslate.isRtlText(title)
 		local counter_text = (total > 1) and string.format(" \xC2\xB7 %d/%d", current_index, total) or nil
 
-		local wiki_justify = (not is_body_rtl)
+		local wiki_justify = has_summary and (not is_body_rtl)
 			and (not G_reader_settings or G_reader_settings:nilOrTrue("dict_justify"))
 		local wiki_extra_css = (wiki_justify and ".floatingdictionary-wiki-body {\n    text-align: justify;\n}\n" or "")
-			.. ".floatingdictionary-wiki-body p {\n    margin: 0 0 0.5em 0;\n    text-indent: 1.2em;\n}\n"
+			.. (has_summary
+				and ".floatingdictionary-wiki-body p {\n    margin: 0 0 0.5em 0;\n    text-indent: 1.2em;\n}\n"
+				or ".floatingdictionary-wiki-body p {\n    margin: 0;\n    font-style: italic;\n}\n")
 			.. ".floatingdictionary-wiki-body p:last-child {\n    margin-bottom: 0;\n}\n"
 		local payload = CardRenderer.buildStyledPayload(plugin, {
 			header_text = title,
@@ -811,7 +818,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				if type(plugin.discoverContextExternalButtons) == "function" then
 					ext_specs = plugin:discoverContextExternalButtons("wikipedia", {
 						word = title,
-						definition = display_definition,
+						definition = clean_definition,
 						result = result,
 						results = results,
 						result_index = current_index,

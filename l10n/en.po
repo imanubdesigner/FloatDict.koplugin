@@ -1584,3 +1584,6 @@ msgstr "Saving Wikipedia article failed or interrupted."
 
 msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
 msgstr "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "No summary available. Open the full article to read it."
