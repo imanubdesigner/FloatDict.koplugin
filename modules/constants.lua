@@ -235,6 +235,14 @@ Constants.SETTING_TRANSLATE_BUTTONS_ORDER = "floatingdictionary_translate_button
 Constants.SETTING_TRANSLATE_VISIBLE_BUTTONS = "floatingdictionary_translate_visible_buttons"
 Constants.SETTING_FLOATING_WIKIPEDIA_ENABLED = "floatingdictionary_floating_wikipedia_enabled"
 Constants.SETTING_WIKIPEDIA_FULLPAGE_ENABLED = "floatingdictionary_wikipedia_fullpage_enabled"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_STYLE = "floatingdictionary_wikipedia_fullpage_style"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_CORNERS = "floatingdictionary_wikipedia_fullpage_corners"
+Constants.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT = "kobo"
+Constants.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT = Constants.POPUP_CORNERS_SQUARE
+Constants.VALID_WIKIPEDIA_FULLPAGE_CORNERS = {
+	[Constants.POPUP_CORNERS_SQUARE] = true,
+	[Constants.POPUP_CORNERS_ROUNDED] = true,
+}
 Constants.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON = "floatingdictionary_wikipedia_show_full_button"
 Constants.SETTING_WIKIPEDIA_SHOW_IMAGES = "floatingdictionary_wikipedia_show_images"
 Constants.SETTING_WIKIPEDIA_IMAGE_SIZE = "floatingdictionary_wikipedia_image_size"
@@ -434,6 +442,25 @@ Constants.WIKIPEDIA_DEFAULT_BUTTONS = {
 	Constants.ACTION_VOCABULARY,
 	Constants.ACTION_NAV_NEXT,
 	Constants.ACTION_CLOSE_POPUP,
+}
+
+Constants.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS = {
+	[Constants.ACTION_HIGHLIGHT] = true,
+	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = true,
+	[Constants.ACTION_SEARCH_BOOK] = true,
+	[Constants.ACTION_VOCABULARY] = true,
+	[Constants.ACTION_TRANSLATE] = true,
+	[Constants.ACTION_EDIT_WORD] = true,
+	[Constants.ACTION_SEARCH_DICT] = true,
+	[Constants.ACTION_LOOKUP_HISTORY] = true,
+	[Constants.ACTION_OPEN_VOCAB] = true,
+	[Constants.ACTION_SETTINGS] = true,
+}
+
+Constants.WIKIPEDIA_FULLPAGE_DEFAULT_BUTTONS = {
+	Constants.ACTION_SEARCH_DICT,
+	Constants.ACTION_TRANSLATE,
+	Constants.ACTION_VOCABULARY,
 }
 
 -- How much surrounding text to capture as "context" when the user saves a

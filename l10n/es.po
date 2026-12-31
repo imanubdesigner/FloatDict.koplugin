@@ -1587,3 +1587,24 @@ msgstr "Artículo guardado en:\n%1\n\n¿Quieres leer ahora el artículo descarga
 
 msgid "No summary available. Open the full article to read it."
 msgstr "No hay resumen disponible. Abre el artículo completo para leerlo."
+
+msgid "EPUB"
+msgstr "EPUB"
+
+msgid "Full-screen style: %1"
+msgstr "Estilo a pantalla completa: %1"
+
+msgid "Full-screen style"
+msgstr "Estilo a pantalla completa"
+
+msgid "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+msgstr "Elige el estilo de diseño para los artículos de Wikipedia a pantalla completa, independiente del estilo del diccionario."
+
+msgid "Full-screen corners: %1 (%2)"
+msgstr "Esquinas a pantalla completa: %1 (%2)"
+
+msgid "Full-screen corners: %1"
+msgstr "Esquinas a pantalla completa: %1"
+
+msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+msgstr "Elige esquinas cuadradas (predeterminadas) o redondeadas para los artículos de Wikipedia a pantalla completa. Las esquinas redondeadas no se aplican al estilo Kindle."

@@ -3,8 +3,10 @@
 -- KOReader's native full article window (DictQuickLookup with
 -- is_wiki_fullpage) is intercepted in FloatingDictionary:patchWikipedia()
 -- and shown with this standalone widget instead: a plain-text
--- ScrollTextWidget with the article images, a header row (other languages,
--- close), a word row with a search lens, and an EPUB button.
+-- ScrollTextWidget with the article images, a header with other languages
+-- and an always-visible close icon, an article title row with a search lens,
+-- FloatDict's configurable action buttons (shared across the 4 styles), and
+-- an always-reachable EPUB save button.
 --
 -- The widgets stack like native DictQuickLookup windows: a new article (other
 -- language, article found with the lens) opens on top of the current one and
@@ -28,29 +30,385 @@ local function requireLocal(name)
 	return package.loaded[key]
 end
 
+local C = requireLocal("modules/constants")
 local L10n = requireLocal("l10n")
 local _ = L10n.gettext
 local U = requireLocal("modules/utils")
+local Styles = requireLocal("modules/styles")
 local CardRenderer = requireLocal("modules/card_renderer")
 local Screen = Device.screen
 
 local M = {}
 
--- Widget ----------------------------------------------------------------------
+local BUNDLED_ICONS_DIR = ((debug.getinfo(1, "S").source or ""):match("^@(.*/)modules/[^/]+$") or "")
+	.. C.CUSTOM_ICONS_DIR_NAME
+local INTRO_MAX_CHARS = 1000
+local INTRO_MIN_BREAK = 200
 
-local function iconPath(plugin, name)
-	local root = plugin and plugin.path
-	if type(root) ~= "string" then
-		return nil
+-- Pure helpers (shared by all 4 layouts and unit-tested directly) -------------
+
+-- Truncates a UTF-8 string to at most `max_bytes` without splitting a
+-- multi-byte sequence, preferring a sentence or word boundary.
+local function truncateUtf8Boundary(text, max_bytes)
+	if #text <= max_bytes then
+		return text
 	end
-	local path = root .. "/floatingdictionary-images/" .. name
-	local fh = io.open(path, "rb")
-	if not fh then
-		return nil
+	local cut = max_bytes
+	-- Step back over UTF-8 continuation bytes (0x80..0xBF) so `cut` lands on
+	-- a clean character boundary (just before the character starting at cut+1).
+	while cut > 1 do
+		local next_byte = text:byte(cut + 1)
+		if next_byte and next_byte >= 128 and next_byte < 192 then
+			cut = cut - 1
+		else
+			break
+		end
 	end
-	fh:close()
-	return path
+	local slice = text:sub(1, cut)
+	-- Prefer the last sentence ending after INTRO_MIN_BREAK.
+	local best_end = nil
+	for _, pat in ipairs({ "%.%s+", "!%s+", "%?%s+", "\xE3\x80\x82" }) do
+		local pos = 1
+		while true do
+			local s, e = slice:find(pat, pos)
+			if not s then
+				break
+			end
+			local end_pos = (pat == "\xE3\x80\x82") and e or s
+			if end_pos >= INTRO_MIN_BREAK and (not best_end or end_pos > best_end) then
+				best_end = end_pos
+			end
+			pos = e + 1
+		end
+	end
+	if best_end then
+		return U.trim(slice:sub(1, best_end))
+	end
+	local last_space = slice:match("^.*()%s+")
+	if last_space and last_space >= INTRO_MIN_BREAK then
+		return U.trim(slice:sub(1, last_space - 1)) .. "\xE2\x80\xA6"
+	end
+	return U.trim(slice) .. "\xE2\x80\xA6"
 end
+
+-- Extracts only the introductory paragraph of a full Wikipedia article (never
+-- the whole article) for Translate and Save. Falls back to `fallback_title`
+-- when the article body has no usable lead paragraph.
+function M.extractArticleIntro(definition, fallback_title)
+	local title = type(fallback_title) == "string" and U.trim(fallback_title) or ""
+	if type(definition) ~= "string" then
+		return title
+	end
+	local normalized = definition:gsub("\r\n", "\n"):gsub("\r", "\n")
+	local pos = 1
+	local len = #normalized
+	local intro = ""
+	while pos <= len do
+		local sep_s, sep_e = normalized:find("\n%s*\n", pos)
+		local chunk
+		if sep_s then
+			chunk = normalized:sub(pos, sep_s - 1)
+			pos = sep_e + 1
+		else
+			chunk = normalized:sub(pos)
+			pos = len + 1
+		end
+		local cleaned = U.trim(chunk)
+		-- Skip pure MediaWiki section headings ("== History ==").
+		if cleaned ~= "" and not cleaned:match("^=+.+=+$") then
+			intro = cleaned
+			break
+		end
+	end
+	if intro == "" then
+		return title
+	end
+	return truncateUtf8Boundary(intro, INTRO_MAX_CHARS)
+end
+
+-- Packs item widths left-to-right into rows whose total width (including
+-- inter-item `gap`) never exceeds `max_w`. An item wider than `max_w` gets
+-- its own row so callers can clamp it without overflowing.
+function M.wrapButtonWidths(widths, max_w, gap)
+	local rows = {}
+	if type(widths) ~= "table" or #widths == 0 then
+		return rows
+	end
+	gap = math.max(0, tonumber(gap) or 0)
+	max_w = math.max(1, tonumber(max_w) or 1)
+	local cur_row = nil
+	local cur_w = 0
+	for idx, w in ipairs(widths) do
+		local item_w = math.max(0, tonumber(w) or 0)
+		if not cur_row then
+			cur_row = { idx }
+			cur_w = item_w
+		elseif cur_w + gap + item_w <= max_w then
+			table.insert(cur_row, idx)
+			cur_w = cur_w + gap + item_w
+		else
+			table.insert(rows, cur_row)
+			cur_row = { idx }
+			cur_w = item_w
+		end
+	end
+	if cur_row then
+		table.insert(rows, cur_row)
+	end
+	return rows
+end
+
+local function resolveBundledIcon(plugin, base_name)
+	local dir = (plugin and type(plugin.path) == "string" and plugin.path ~= "")
+		and (plugin.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
+		or BUNDLED_ICONS_DIR
+	local icon_set = G_reader_settings and G_reader_settings:readSetting(C.SETTING_ICON_SET) or nil
+	local candidates = icon_set == C.ICON_SET_DUOTONE
+		and { base_name .. " (Duotone).svg", base_name .. ".svg" }
+		or { base_name .. ".svg" }
+	for _idx, filename in ipairs(candidates) do
+		local path = dir .. "/" .. filename
+		if U.fileExists(path) then
+			return path
+		end
+	end
+	return nil
+end
+
+local function isTranslateHeaderIcon(icon_file)
+	if type(icon_file) ~= "string" then
+		return false
+	end
+	local base = (icon_file:match("([^/\\]+)$") or icon_file):lower()
+	return base == "translate.svg" or base == "translate (duotone).svg"
+end
+
+-- Resolves an action's icon/text spec for full-wiki. Because the top-left
+-- other-languages button uses Translate.svg, if the configurable Translate
+-- button would resolve to that same Translate.svg, swap only in full-wiki to
+-- the visually distinct bundled Translator.svg (respecting Line/Duotone).
+function M.resolveActionSpec(plugin, action_id, fallback_text)
+	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
+	if action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
+		local alt = resolveBundledIcon(plugin, "Translator")
+		if alt then
+			local copy = {}
+			for k, v in pairs(spec) do
+				copy[k] = v
+			end
+			copy.icon_file = alt
+			return copy
+		end
+	end
+	return spec
+end
+
+-- Shared action builder used by all 4 full-wiki layouts.
+-- Returns (actions, epub_action) where every entry has:
+--   { id, label, spec, needs_network, callback, hold_callback }
+function M.buildActions(plugin, ctx)
+	ctx = ctx or {}
+	local result = ctx.result or {}
+	local title = U.trim(result.word or "")
+	local intro = M.extractArticleIntro(result.definition, title)
+	local meta_text = result.dict or _("Wikipedia")
+	local dict_self = plugin.ui and plugin.ui.dictionary
+	local ui_highlight = plugin.ui and plugin.ui.highlight
+	local can_highlight = CardRenderer.hasSelectionPositions(plugin, ui_highlight)
+	local boxes = ctx.boxes
+	local close_all = ctx.close_all or function() end
+
+	local function seedSelection()
+		if type(plugin.seedSelectionSnapshot) == "function" then
+			plugin:seedSelectionSnapshot(ui_highlight)
+		elseif not plugin.selection_snapshot and ui_highlight and ui_highlight.selected_text_backup then
+			plugin.selection_snapshot = {
+				highlight = ui_highlight,
+				selected_text = U.copyTable(ui_highlight.selected_text_backup),
+				hold_pos = U.copyTable(ui_highlight.hold_pos),
+				is_word_selection = false,
+			}
+		end
+	end
+
+	local spec_by_id = {
+		[C.ACTION_SEARCH_DICT] = {
+			label = _("Dict"),
+			callback = function()
+				return plugin:lookupSelectedWord(dict_self, title)
+			end,
+		},
+		[C.ACTION_TRANSLATE] = {
+			label = _("Translate"),
+			needs_network = true,
+			callback = function()
+				return plugin:translateText(intro)
+			end,
+		},
+		[C.ACTION_VOCABULARY] = {
+			label = _("Save"),
+			callback = function()
+				return plugin:addSelectionToWordReview(title, intro)
+			end,
+		},
+		[C.ACTION_HIGHLIGHT] = can_highlight and {
+			label = _("Highlight"),
+			callback = function()
+				close_all(true)
+				seedSelection()
+				return plugin:highlightSelection(nil, nil)
+			end,
+		} or nil,
+		[C.SMALL_MENU_ACTION_ADD_NOTE] = can_highlight and {
+			label = _("Note"),
+			callback = function()
+				close_all(true)
+				seedSelection()
+				return plugin:addNoteForSelection(nil, nil)
+			end,
+		} or nil,
+		[C.ACTION_SEARCH_BOOK] = {
+			label = _("Search"),
+			callback = function()
+				close_all(false)
+				return plugin:showSearchDialog(title)
+			end,
+		},
+		[C.ACTION_EDIT_WORD] = {
+			label = _("Edit"),
+			callback = function()
+				return plugin:showEditWordDialog(dict_self, title)
+			end,
+		},
+		[C.ACTION_LOOKUP_HISTORY] = {
+			label = _("History"),
+			callback = function()
+				return plugin:showLookupHistory(dict_self, nil)
+			end,
+		},
+		[C.ACTION_OPEN_VOCAB] = {
+			label = _("Vocab"),
+			callback = function()
+				close_all(false)
+				return plugin:openVocabBuilder()
+			end,
+		},
+		[C.ACTION_SETTINGS] = {
+			label = _("Settings"),
+			callback = function()
+				close_all(false)
+				return plugin:onFloatDictOpenMenu()
+			end,
+		},
+	}
+
+	local ext_specs
+	local function getExternalCandidate(action_id)
+		if type(action_id) ~= "string" or action_id:sub(1, 4) ~= "ext:" then
+			return nil
+		end
+		if not ext_specs then
+			if type(plugin.discoverContextExternalButtons) == "function" then
+				ext_specs = plugin:discoverContextExternalButtons("wikipedia", {
+					word = title,
+					definition = intro,
+					result = result,
+					results = { result },
+					result_index = 1,
+					dictionary = meta_text,
+					lang = result.lang,
+					dict_self = dict_self,
+					boxes = boxes,
+					ui_highlight = ui_highlight,
+					popup = ctx.widget,
+				})
+			else
+				ext_specs = {}
+			end
+		end
+		return CardRenderer.findExternalCandidate(plugin, ext_specs, action_id)
+	end
+
+	local function runExternal(candidate, is_hold)
+		if type(plugin.runExternalButtonCallback) == "function" then
+			return plugin:runExternalButtonCallback(dict_self, candidate, is_hold, false, {
+				before_callback = seedSelection,
+				close_card = function()
+					close_all(true)
+				end,
+				notify_on_error = true,
+				keep_card_on_error = true,
+			})
+		end
+		return true
+	end
+
+	local visible_ids = CardRenderer.getCardVisibleActionIds(
+		plugin,
+		C.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS,
+		C.WIKIPEDIA_FULLPAGE_DEFAULT_BUTTONS,
+		"wikipedia"
+	)
+
+	local actions = {}
+	for _idx, action_id in ipairs(visible_ids) do
+		if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+			local candidate = getExternalCandidate(action_id)
+			if candidate then
+				local entry = CardRenderer.buildExternalButtonEntry(plugin, action_id, candidate, runExternal)
+				entry.label = (entry.spec and entry.spec.text) or candidate.menu_text or candidate.text or action_id:sub(5)
+				table.insert(actions, entry)
+			end
+		else
+			local def = spec_by_id[action_id]
+			if def then
+				table.insert(actions, {
+					id = action_id,
+					label = def.label,
+					spec = M.resolveActionSpec(plugin, action_id, def.label),
+					needs_network = def.needs_network or nil,
+					callback = def.callback,
+				})
+			end
+		end
+	end
+
+	local epub_action = {
+		id = "wiki_epub",
+		label = _("EPUB"),
+		spec = { text = _("EPUB") },
+		callback = ctx.save_epub,
+	}
+
+	return actions, epub_action
+end
+
+local function invokeAction(entry, is_hold)
+	if not entry then
+		return true
+	end
+	if is_hold then
+		if entry.hold_callback then
+			return entry.hold_callback()
+		end
+		return true
+	end
+	if entry.needs_network then
+		local NetworkMgr = require("ui/network/manager")
+		NetworkMgr:runWhenOnline(function()
+			if entry.callback then
+				entry.callback()
+			end
+		end)
+		return true
+	end
+	if entry.callback then
+		return entry.callback()
+	end
+	return true
+end
+
+-- Widget helpers --------------------------------------------------------------
 
 local function freeImages(images)
 	if type(images) ~= "table" then
@@ -238,7 +596,6 @@ local function getWidgetClass()
 		return widget_class
 	end
 	local Blitbuffer = require("ffi/blitbuffer")
-	local ButtonTable = require("ui/widget/buttontable")
 	local CenterContainer = require("ui/widget/container/centercontainer")
 	local Font = require("ui/font")
 	local FrameContainer = require("ui/widget/container/framecontainer")
@@ -256,140 +613,50 @@ local function getWidgetClass()
 	local VerticalSpan = require("ui/widget/verticalspan")
 	local time = require("ui/time")
 	local ButtonWidgets = requireLocal("modules/button_widgets")
-	local Styles = requireLocal("modules/styles")
 	local PreviewButton = ButtonWidgets.PreviewButton
 
-	local Fullpage = InputContainer:extend({
-		name = "FloatDictWikiFullpage",
-		covers_fullscreen = true,
-		-- Supplied by FloatingDictionary:showWikiFullpage():
-		plugin = nil,
-		result = nil, -- ReaderWikipedia result: word, dict, definition, lang, rtl_lang, images, lang_links
-		on_language = nil, -- function(lang, page)
-		on_search = nil, -- function(query)
-		on_select = nil, -- function(selected_text, switch_domain, clear_cb)
-		on_close = nil, -- function(widget, no_clear)
-		close_all = nil, -- function(no_clear)
-	})
-
-	function Fullpage:init()
-		local plugin, result = self.plugin, self.result
-		local sw, sh = Screen:getWidth(), Screen:getHeight()
-		self.dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh })
-
-		local pad = Size.padding.large
-		local btn = Screen:scaleBySize(48)
-		local icon = Screen:scaleBySize(28)
-		local font_size = (type(plugin.getPopupFontSize) == "function" and plugin:getPopupFontSize())
-			or G_reader_settings:readSetting("dict_font_size")
-			or 20
-		local line_h = Size.line.thin
-
-		local function headerButton(icon_name, fallback_icon, callback, hold_callback)
-			local icon_file = iconPath(plugin, icon_name)
-			return PreviewButton:new({
-				icon_file = icon_file,
-				icon = (not icon_file) and fallback_icon or nil,
-				icon_width = icon,
-				icon_height = icon,
-				width = btn,
-				height = btn,
-				callback = callback,
-				hold_callback = hold_callback,
-				show_parent = self,
-			})
+	local function centerVertically(widget, widget_h, target_h)
+		local extra = target_h - widget_h
+		if extra <= 0 then
+			return widget
 		end
-
-		-- Header: other languages (left), source name, close (right).
-		local lang_button = headerButton("Translate.svg", "appbar.menu", function()
-			return showOtherLanguagesMenu(self)
-		end)
-		local close_button = headerButton("Close.svg", "close", function()
-			return self:onClose()
-		end, function()
-			return self:onHoldClose()
-		end)
-		local title_w = sw - 2 * btn
-		local header = HorizontalGroup:new({
-			lang_button,
-			CenterContainer:new({
-				dimen = Geom:new({ w = title_w, h = btn }),
-				TextWidget:new({
-					text = result.dict or _("Wikipedia"),
-					face = Font:getFace("x_smalltfont", 20),
-					bold = true,
-					max_width = title_w - 2 * pad,
-				}),
-			}),
-			close_button,
+		local pad_top = math.floor(extra / 2)
+		local pad_bottom = extra - pad_top
+		return VerticalGroup:new({
+			align = "left",
+			VerticalSpan:new({ width = pad_top }),
+			widget,
+			VerticalSpan:new({ width = pad_bottom }),
 		})
+	end
 
-		-- Word row: article title with the search lens on the right.
-		local word_w = sw - btn - 2 * pad
-		local word_row = HorizontalGroup:new({
-			HorizontalSpan:new({ width = pad }),
-			LeftContainer:new({
-				dimen = Geom:new({ w = word_w, h = btn }),
-				TextWidget:new({
-					text = result.word or "",
-					face = Font:getFace("tfont", math.max(22, font_size)),
-					bold = true,
-					max_width = word_w,
-				}),
-			}),
-			headerButton("Search.svg", "appbar.search", function()
-				return showSearchDialog(self)
-			end),
-		})
-
-		-- Footer.
-		local buttons = ButtonTable:new({
-			width = sw,
+	local function makeHeaderIconButton(self, icon_file, fallback_icon, btn_w, btn_h, icon_size, align, pad_l, pad_r, callback, hold_callback)
+		return PreviewButton:new({
+			icon_file = icon_file,
+			icon = (not icon_file) and fallback_icon or nil,
+			icon_width = icon_size,
+			icon_height = icon_size,
+			width = btn_w,
+			height = btn_h,
+			align = align or "center",
+			padding_left = pad_l,
+			padding_right = pad_r,
+			callback = callback,
+			hold_callback = hold_callback,
 			show_parent = self,
-			buttons = {
-				{
-					{
-						text = _("Save as EPUB"),
-						callback = function()
-							return saveAsEpub(self)
-						end,
-					},
-					{
-						text = _("Close"),
-						callback = function()
-							return self:onClose()
-						end,
-						hold_callback = function()
-							return self:onHoldClose()
-						end,
-					},
-				},
-			},
 		})
-		self.button_table = buttons
+	end
 
-		local function hline()
-			return LineWidget:new({
-				dimen = Geom:new({ w = sw, h = line_h }),
-				background = Blitbuffer.COLOR_BLACK,
-			})
-		end
-		local word_to_body_span = VerticalSpan:new({ width = pad })
-		local fixed_h = header:getSize().h
-			+ word_row:getSize().h
-			+ word_to_body_span:getSize().h
-			+ buttons:getSize().h
-			+ 3 * line_h
-		local body_h = math.max(Screen:scaleBySize(100), sh - fixed_h)
-
-		local face = (Styles.getDocFontFace and Styles.getDocFontFace(plugin, font_size))
+	local function makeScrollBody(self, content_w, body_h, font_size)
+		local result = self.result
+		local face = (Styles.getDocFontFace and Styles.getDocFontFace(self.plugin, font_size))
 			or Font:getFace("cfont", font_size)
 		local function buildText(height)
 			return ScrollTextWidget:new({
 				text = result.definition or "",
 				face = face,
 				image_alt_face = Font:getFace("cfont", math.max(8, font_size - 4)),
-				width = sw - 2 * pad,
+				width = content_w,
 				height = height,
 				dialog = self,
 				justified = (not result.rtl_lang) and G_reader_settings:nilOrTrue("dict_justify"),
@@ -399,41 +666,496 @@ local function getWidgetClass()
 				highlight_text_selection = true,
 			})
 		end
-		self.text_widget = buildText(body_h)
-		-- The widget can measure a few pixels taller than requested (scrollbar
-		-- and text box rounding): shrink once so the whole view fits the screen.
-		local excess = self.text_widget:getSize().h - body_h
+		local tw = buildText(body_h)
+		-- ScrollTextWidget can measure a few pixels taller than requested
+		-- (scrollbar and text box rounding): shrink once so the whole view fits.
+		local excess = tw:getSize().h - body_h
 		if excess > 0 then
-			self.text_widget:free()
-			self.text_widget = buildText(body_h - excess)
+			tw:free()
+			tw = buildText(math.max(Screen:scaleBySize(60), body_h - excess))
+		end
+		return tw
+	end
+
+	-- Kobo footer: natural-width action buttons packed left, EPUB flush-right.
+	-- When all active buttons exceed one row (e.g. 600x800 with all actions),
+	-- wraps cleanly onto multiple rows so nothing ever overflows `inner_w`.
+	local function buildKoboFooter(self, layout, inner_w, pad_l, pad_r, actions, epub_action, button_face, button_icon_size, button_row_height)
+		local content_w = math.max(1, inner_w - pad_l - pad_r)
+		local compact_icon_size = math.floor(button_icon_size * (layout.button_icon_scale or 1))
+		local min_touch = Screen:scaleBySize(44)
+		local compact_h = math.max(
+			min_touch,
+			math.floor(button_row_height * (layout.button_height_scale or 0.78)),
+			compact_icon_size + Screen:scaleBySize(4)
+		)
+		local compact_gap = layout.button_compact_gap or Screen:scaleBySize(12)
+		local min_gap = Screen:scaleBySize(4)
+		local min_epub_gap = Screen:scaleBySize(12)
+		local row_v_gap = Screen:scaleBySize(4)
+
+		local function makeActionBtn(entry, pad_left_override, width_override)
+			local spec = entry.spec or {}
+			local clamped = width_override ~= nil
+			return PreviewButton:new({
+				text = spec.text,
+				icon = spec.icon,
+				icon_file = spec.icon_file,
+				face = button_face,
+				disabled = spec.disabled,
+				width = width_override,
+				auto_width = not clamped,
+				no_truncate = not clamped,
+				height = compact_h,
+				icon_width = compact_icon_size,
+				icon_height = compact_icon_size,
+				padding_left = pad_left_override,
+				padding_right = clamped and 0 or nil,
+				show_parent = self,
+				callback = function()
+					return invokeAction(entry, false)
+				end,
+				hold_callback = entry.hold_callback and function()
+					return invokeAction(entry, true)
+				end or nil,
+			})
 		end
 
+		local function makeEpubBtn(width_override)
+			local clamped = width_override ~= nil
+			return PreviewButton:new({
+				text = epub_action.label,
+				face = button_face,
+				width = width_override,
+				auto_width = not clamped,
+				no_truncate = not clamped,
+				height = compact_h,
+				padding_right = 0,
+				show_parent = self,
+				callback = function()
+					return invokeAction(epub_action, false)
+				end,
+			})
+		end
+
+		local epub_btn = makeEpubBtn(nil)
+		local epub_sz = epub_btn:getSize()
+		local epub_w = (epub_sz and epub_sz.w) or 0
+		if epub_w > content_w then
+			epub_btn:free()
+			epub_btn = makeEpubBtn(content_w)
+			epub_sz = epub_btn:getSize()
+			epub_w = (epub_sz and epub_sz.w) or content_w
+		end
+
+		if #actions == 0 then
+			local filler = math.max(0, content_w - epub_w)
+			self._footer_row_count = 1
+			return HorizontalGroup:new({
+				HorizontalSpan:new({ width = pad_l }),
+				HorizontalSpan:new({ width = filler }),
+				epub_btn,
+				HorizontalSpan:new({ width = pad_r }),
+			})
+		end
+
+		-- Measure every action button once at its natural width.
+		local built = {}
+		local widths = {}
+		local sum_w = 0
+		for idx, entry in ipairs(actions) do
+			local btn = makeActionBtn(entry, idx == 1 and 0 or nil, nil)
+			local sz = btn:getSize()
+			local bw = (sz and sz.w) or 0
+			if bw > content_w then
+				btn:free()
+				btn = makeActionBtn(entry, 0, content_w)
+				sz = btn:getSize()
+				bw = (sz and sz.w) or content_w
+			end
+			built[idx] = btn
+			widths[idx] = bw
+			sum_w = sum_w + bw
+		end
+
+		local gap_count = math.max(0, #built - 1)
+		local max_actions_single = content_w - epub_w - min_epub_gap
+		local fits_single = false
+		local single_gap = compact_gap
+		if max_actions_single >= sum_w then
+			if gap_count == 0 then
+				fits_single = true
+			else
+				local avail_gap = math.floor((max_actions_single - sum_w) / gap_count)
+				if avail_gap >= min_gap then
+					single_gap = math.min(compact_gap, avail_gap)
+					fits_single = true
+				end
+			end
+		end
+
+		if fits_single then
+			local row_items = { HorizontalSpan:new({ width = pad_l }) }
+			for idx, btn in ipairs(built) do
+				if idx > 1 and single_gap > 0 then
+					table.insert(row_items, HorizontalSpan:new({ width = single_gap }))
+				end
+				table.insert(row_items, btn)
+			end
+			local actions_w = sum_w + single_gap * gap_count
+			local leftover = math.max(0, content_w - actions_w - epub_w)
+			table.insert(row_items, HorizontalSpan:new({ width = leftover }))
+			table.insert(row_items, epub_btn)
+			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
+			self._footer_row_count = 1
+			return HorizontalGroup:new(row_items)
+		end
+
+		-- Multi-row wrapping: pack left-to-right inside `content_w` with `compact_gap`.
+		local wrapped = M.wrapButtonWidths(widths, content_w, compact_gap)
+		local rows_vg = { align = "left" }
+		local epub_placed = false
+
+		for row_idx, indices in ipairs(wrapped) do
+			if row_idx > 1 then
+				table.insert(rows_vg, VerticalSpan:new({ width = row_v_gap }))
+			end
+			-- Align the first button of every wrapped row flush with pad_l.
+			local first_idx = indices[1]
+			if row_idx > 1 then
+				built[first_idx]:free()
+				local rebuilt = makeActionBtn(actions[first_idx], 0, nil)
+				local rsz = rebuilt:getSize()
+				if rsz and rsz.w and rsz.w > content_w then
+					rebuilt:free()
+					rebuilt = makeActionBtn(actions[first_idx], 0, content_w)
+					rsz = rebuilt:getSize()
+				end
+				built[first_idx] = rebuilt
+				widths[first_idx] = (rsz and rsz.w) or widths[first_idx]
+			end
+
+			local row_w = 0
+			local row_items = { HorizontalSpan:new({ width = pad_l }) }
+			for pos, idx in ipairs(indices) do
+				if pos > 1 and compact_gap > 0 then
+					table.insert(row_items, HorizontalSpan:new({ width = compact_gap }))
+					row_w = row_w + compact_gap
+				end
+				table.insert(row_items, built[idx])
+				row_w = row_w + widths[idx]
+			end
+
+			local is_last_row = (row_idx == #wrapped)
+			if is_last_row and (row_w + min_epub_gap + epub_w <= content_w) then
+				local leftover = math.max(0, content_w - row_w - epub_w)
+				table.insert(row_items, HorizontalSpan:new({ width = leftover }))
+				table.insert(row_items, epub_btn)
+				epub_placed = true
+			else
+				local filler = math.max(0, content_w - row_w)
+				if filler > 0 then
+					table.insert(row_items, HorizontalSpan:new({ width = filler }))
+				end
+			end
+			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
+			table.insert(rows_vg, HorizontalGroup:new(row_items))
+		end
+
+		local total_rows = #wrapped
+		if not epub_placed then
+			table.insert(rows_vg, VerticalSpan:new({ width = row_v_gap }))
+			local filler = math.max(0, content_w - epub_w)
+			table.insert(rows_vg, HorizontalGroup:new({
+				HorizontalSpan:new({ width = pad_l }),
+				HorizontalSpan:new({ width = filler }),
+				epub_btn,
+				HorizontalSpan:new({ width = pad_r }),
+			}))
+			total_rows = total_rows + 1
+		end
+		self._footer_row_count = total_rows
+		return VerticalGroup:new(rows_vg)
+	end
+
+	-- Layout 1: Kobo (independent full-wiki style).
+	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		local plugin, result = self.plugin, self.result
+		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
+		local pad_l = layout.content_padding_left
+		local pad_r = layout.content_padding_right
+		local content_w = math.max(C.MIN_CONTENT_WIDTH, inner_w - pad_l - pad_r)
+		local sep_h = layout.button_row_separator_width
+		local sep_color = layout.body_separator_color
+		local button_face, button_icon_size, button_row_height = CardRenderer.getButtonMetrics(plugin, font_size)
+
+		local min_touch = Screen:scaleBySize(44)
+		local chrome_icon = math.min(Screen:scaleBySize(26), button_icon_size)
+		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
+		local chrome_btn_h = min_touch
+
+		-- Top utility bar: Translate.svg (other languages) flush left, X flush right.
+		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_btn = PreviewButton:new({
+			icon_file = lang_icon,
+			icon = (not lang_icon) and "appbar.menu" or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = nil,
+			auto_width = true,
+			height = chrome_btn_h,
+			padding_left = 0,
+			padding_right = math.max(Size.padding.button, chrome_btn_w - chrome_icon),
+			callback = function() return showOtherLanguagesMenu(self) end,
+			show_parent = self,
+		})
+		local close_spec = CardRenderer.getPinnedCloseIconInfo(plugin)
+		local close_icon_file = (close_spec and close_spec.icon_file) or resolveBundledIcon(plugin, "Close")
+		local close_fallback = (close_spec and close_spec.icon) or C.ICON_CLOSE
+		local close_btn = makeHeaderIconButton(
+			self, close_icon_file, close_fallback, chrome_btn_w, chrome_btn_h, chrome_icon,
+			"right", nil, 0,
+			function() return self:onClose() end,
+			function() return self:onHoldClose() end
+		)
+		local lang_w = (lang_btn:getSize() and lang_btn:getSize().w) or chrome_btn_w
+		local close_w = (close_btn:getSize() and close_btn:getSize().w) or chrome_btn_w
+		local top_filler = math.max(0, content_w - lang_w - close_w)
+		local top_bar = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			lang_btn,
+			HorizontalSpan:new({ width = top_filler }),
+			close_btn,
+			HorizontalSpan:new({ width = pad_r }),
+		})
+
+		-- Kobo title row: bold-italic headword on the left, search lens on the right.
+		local lens_icon = resolveBundledIcon(plugin, "Search")
+		local lens_btn = makeHeaderIconButton(
+			self, lens_icon, "appbar.search", chrome_btn_w, chrome_btn_h, chrome_icon,
+			"right", nil, 0,
+			function() return showSearchDialog(self) end
+		)
+		local lens_sz = lens_btn:getSize()
+		local lens_w = (lens_sz and lens_sz.w) or chrome_btn_w
+		local lens_h = (lens_sz and lens_sz.h) or chrome_btn_h
+		local title_gap = Screen:scaleBySize(8)
+		local word_max_w = math.max(Screen:scaleBySize(60), content_w - lens_w - title_gap)
+		local title_size = math.max(20, math.floor(font_size * 1.35 + 0.5))
+		local title_face, title_is_bold = Styles.getDocFontFace(plugin, title_size, true, true)
+		local word_widget = TextWidget:new({
+			text = result.word or "",
+			face = title_face,
+			bold = not title_is_bold,
+			max_width = word_max_w,
+		})
+		local word_h = (word_widget:getSize() and word_widget:getSize().h) or lens_h
+		local title_row_h = math.max(word_h, lens_h)
+		local word_box = LeftContainer:new({
+			dimen = Geom:new({ w = word_max_w, h = title_row_h }),
+			word_widget,
+		})
+		local title_row = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			word_box,
+			HorizontalSpan:new({ width = title_gap }),
+			centerVertically(lens_btn, lens_h, title_row_h),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+
+		-- Kobo hairline under title (inset to content_w like Kobo dictionary CSS).
+		local title_sep_top = VerticalSpan:new({ width = Screen:scaleBySize(4) })
+		local title_sep = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			LineWidget:new({
+				dimen = Geom:new({ w = content_w, h = sep_h }),
+				background = sep_color,
+			}),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local word_to_body_span = VerticalSpan:new({ width = Size.padding.large })
+
+		-- Kobo source citation: small italic at the bottom of the reading area.
+		local meta_size = math.max(12, math.floor(font_size * 0.72 + 0.5))
+		local meta_face = Styles.getDocFontFace(plugin, meta_size, false, true)
+		local meta_text_w = TextWidget:new({
+			text = result.dict or _("Wikipedia"),
+			face = meta_face,
+			bold = false,
+			fgcolor = Blitbuffer.COLOR_BLACK,
+			max_width = content_w,
+		})
+		local meta_h = (meta_text_w:getSize() and meta_text_w:getSize().h) or Screen:scaleBySize(16)
+		local meta_row = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			LeftContainer:new({
+				dimen = Geom:new({ w = content_w, h = meta_h }),
+				meta_text_w,
+			}),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local meta_gap_top = VerticalSpan:new({ width = Screen:scaleBySize(4) })
+		local meta_gap_bottom = VerticalSpan:new({ width = layout.text_button_gap })
+
+		-- Kobo footer: flush hairline separator + compact_left wrapped buttons + EPUB.
+		local footer_sep = LineWidget:new({
+			dimen = Geom:new({ w = inner_w, h = sep_h }),
+			background = sep_color,
+		})
+		local footer = buildKoboFooter(
+			self, layout, inner_w, pad_l, pad_r,
+			actions, epub_action, button_face, button_icon_size, button_row_height
+		)
+		self.footer_widget = footer
+
+		local pad_top = VerticalSpan:new({ width = layout.panel_padding_top })
+		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
+
+		local fixed_h = pad_top:getSize().h
+			+ top_bar:getSize().h
+			+ title_row:getSize().h
+			+ title_sep_top:getSize().h
+			+ sep_h
+			+ word_to_body_span:getSize().h
+			+ meta_gap_top:getSize().h
+			+ meta_row:getSize().h
+			+ meta_gap_bottom:getSize().h
+			+ sep_h
+			+ footer:getSize().h
+			+ pad_bottom:getSize().h
+
+		local body_h = math.max(Screen:scaleBySize(100), inner_h - fixed_h)
+		self.text_widget = makeScrollBody(self, content_w, body_h, font_size)
+		local actual_body_h = self.text_widget:getSize().h
+		local slack = math.max(0, inner_h - fixed_h - actual_body_h)
+
+		local rows = {
+			align = "left",
+			pad_top,
+			top_bar,
+			title_row,
+			title_sep_top,
+			title_sep,
+			word_to_body_span,
+			FrameContainer:new({
+				bordersize = 0,
+				padding = 0,
+				padding_left = pad_l,
+				padding_right = pad_r,
+				self.text_widget,
+			}),
+		}
+		if slack > 0 then
+			table.insert(rows, VerticalSpan:new({ width = slack }))
+		end
+		table.insert(rows, meta_gap_top)
+		table.insert(rows, meta_row)
+		table.insert(rows, meta_gap_bottom)
+		table.insert(rows, footer_sep)
+		table.insert(rows, footer)
+		table.insert(rows, pad_bottom)
+		return VerticalGroup:new(rows)
+	end
+
+	local Fullpage = InputContainer:extend({
+		name = "FloatDictWikiFullpage",
+		covers_fullscreen = true,
+		-- Supplied by FloatingDictionary:showWikiFullpage():
+		plugin = nil,
+		result = nil, -- ReaderWikipedia result: word, dict, definition, lang, rtl_lang, images, lang_links
+		boxes = nil,
+		style_id = nil,
+		corner_mode = nil,
+		on_language = nil, -- function(lang, page)
+		on_search = nil, -- function(query)
+		on_select = nil, -- function(selected_text, switch_domain, clear_cb)
+		on_close = nil, -- function(widget, no_clear)
+		close_all = nil, -- function(no_clear)
+	})
+
+	function Fullpage:init()
+		local plugin = self.plugin
+		local sw, sh = Screen:getWidth(), Screen:getHeight()
+		self.dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh })
+
+		local style_id = self.style_id
+			or (type(plugin.getWikipediaFullpageStyle) == "function" and plugin:getWikipediaFullpageStyle())
+			or C.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT
+		local corner_mode = self.corner_mode
+			or (type(plugin.getWikipediaFullpageCorners) == "function" and plugin:getWikipediaFullpageCorners())
+			or C.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT
+		self.style_id = style_id
+		self.corner_mode = corner_mode
+
+		local layout = Styles.getPopupStyleLayout(style_id)
+		local radius = Styles.resolveCardRadius(style_id, corner_mode)
+		local is_rounded = (radius > 0)
+		self.covers_fullscreen = not is_rounded
+		self.resolved_radius = radius
+
+		local border_thickness = 0
+		local border_color = Blitbuffer.COLOR_BLACK
+		local side_margin = 0
+		local vert_margin = 0
+		if is_rounded then
+			border_thickness = (type(plugin.getPopupBorderThickness) == "function" and plugin:getPopupBorderThickness())
+				or C.POPUP_BORDER_THICKNESS_DEFAULT
+			border_color = (type(plugin.getPopupBorderColor) == "function" and plugin:getPopupBorderColor())
+				or Blitbuffer.Color8(math.floor((1 - C.POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
+			side_margin = math.max(Screen:scaleBySize(6), layout.card_outer_side_margin or 0)
+			vert_margin = math.max(Screen:scaleBySize(6), layout.card_outer_bottom_margin or 0)
+		end
+
+		local card_w = math.max(1, sw - 2 * side_margin)
+		local card_h = math.max(1, sh - 2 * vert_margin)
+		local inner_w = math.max(1, card_w - 2 * border_thickness)
+		local inner_h = math.max(1, card_h - 2 * border_thickness)
+
+		local font_size = (type(plugin.getPopupFontSize) == "function" and plugin:getPopupFontSize())
+			or G_reader_settings:readSetting("dict_font_size")
+			or 20
+
+		local actions, epub_action = M.buildActions(plugin, {
+			result = self.result,
+			boxes = self.boxes,
+			widget = self,
+			close_self = function(no_clear)
+				return self:onClose(no_clear)
+			end,
+			close_all = function(no_clear)
+				return self:onHoldClose(no_clear)
+			end,
+			save_epub = function()
+				return saveAsEpub(self)
+			end,
+		})
+		self.actions = actions
+		self.epub_action = epub_action
+
+		-- Step 1 implements Kobo layout (Classic, Kobo Compact, Kindle follow in Steps 2-4).
+		local content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+
 		self.frame = FrameContainer:new({
-			width = sw,
-			height = sh,
+			width = is_rounded and nil or sw,
+			height = is_rounded and nil or sh,
 			background = Blitbuffer.COLOR_WHITE,
-			bordersize = 0,
+			bordersize = border_thickness,
+			color = border_color,
+			radius = radius,
 			margin = 0,
 			padding = 0,
-			VerticalGroup:new({
-				align = "left",
-				header,
-				hline(),
-				word_row,
-				hline(),
-				word_to_body_span,
-				FrameContainer:new({
-					bordersize = 0,
-					padding = 0,
-					padding_left = pad,
-					padding_right = pad,
-					self.text_widget,
-				}),
-				hline(),
-				buttons,
-			}),
+			content_vg,
 		})
-		self[1] = self.frame
+
+		if is_rounded then
+			self[1] = CenterContainer:new({
+				dimen = Geom:new({ w = sw, h = sh }),
+				self.frame,
+			})
+		else
+			self[1] = self.frame
+		end
+
 		if Device:isTouchDevice() then
 			local range = Geom:new({ x = 0, y = 0, w = sw, h = sh })
 			local hold_pan_rate = G_reader_settings:readSetting("hold_pan_rate")
@@ -616,6 +1338,13 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 	local widget = M.newWidget({
 		plugin = plugin,
 		result = result,
+		boxes = boxes,
+		style_id = type(plugin.getWikipediaFullpageStyle) == "function"
+			and plugin:getWikipediaFullpageStyle()
+			or C.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT,
+		corner_mode = type(plugin.getWikipediaFullpageCorners) == "function"
+			and plugin:getWikipediaFullpageCorners()
+			or C.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT,
 		on_language = function(lang, page)
 			lookup(page, true, true, lang)
 		end,

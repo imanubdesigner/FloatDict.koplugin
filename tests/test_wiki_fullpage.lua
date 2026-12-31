@@ -256,5 +256,175 @@ T.case("closeWikiFullpages closes every window", function()
     T.check(fake_widgets[base + 1]._closed and fake_widgets[base + 2]._closed, "all closed")
 end)
 
+T.case("full-screen style and corners settings are independent and Kindle stays square", function()
+    local C = requireLocal("modules/constants")
+    local Styles = requireLocal("modules/styles")
+    T.eq(plugin:getWikipediaFullpageStyle(), C.POPUP_STYLE_KOBO, "default full-screen style is Kobo")
+    T.eq(plugin:getWikipediaFullpageCorners(), C.POPUP_CORNERS_SQUARE, "default full-screen corners are Square")
+
+    plugin:setWikipediaFullpageStyle(C.POPUP_STYLE_CLASSIC)
+    T.eq(plugin:getWikipediaFullpageStyle(), C.POPUP_STYLE_CLASSIC, "persists Classic style")
+    T.eq(settings[C.SETTING_POPUP_STYLE], nil, "dictionary popup style untouched")
+
+    plugin:setWikipediaFullpageStyle("invalid_style")
+    T.eq(plugin:getWikipediaFullpageStyle(), C.POPUP_STYLE_KOBO, "invalid style falls back to Kobo")
+
+    plugin:setWikipediaFullpageCorners(C.POPUP_CORNERS_ROUNDED)
+    T.eq(plugin:getWikipediaFullpageCorners(), C.POPUP_CORNERS_ROUNDED, "persists Rounded corners")
+    T.eq(settings[C.SETTING_POPUP_CORNERS], nil, "dictionary corners untouched")
+
+    local menu = plugin:genWikipediaMenu()
+    T.eq(menu[7].text_func(), "Full-screen style: Kobo", "style menu label reflects Kobo")
+    T.eq(menu[8].text_func(), "Full-screen corners: Rounded", "corners menu label reflects Rounded")
+    T.eq(menu[8].enabled_func(), true, "corners menu enabled for Kobo")
+
+    plugin:setWikipediaFullpageStyle(C.POPUP_STYLE_KINDLE)
+    T.eq(menu[8].text_func(), "Full-screen corners: Square (Kindle)", "Kindle indicates Square only in menu")
+    T.eq(menu[8].enabled_func(), false, "corners menu disabled for Kindle")
+    T.eq(Styles.resolveCardRadius(C.POPUP_STYLE_KINDLE, C.POPUP_CORNERS_ROUNDED), 0, "Kindle radius stays 0")
+
+    plugin:setWikipediaFullpageStyle(C.POPUP_STYLE_KOBO)
+    plugin:setWikipediaFullpageCorners(C.POPUP_CORNERS_SQUARE)
+    T.eq(Styles.resolveCardRadius(C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_SQUARE), 0, "Kobo square radius is 0")
+    T.check(Styles.resolveCardRadius(C.POPUP_STYLE_KOBO, C.POPUP_CORNERS_ROUNDED) > 0, "Kobo rounded radius > 0")
+end)
+
+T.case("extractArticleIntro returns only lead paragraph or title fallback", function()
+    T.eq(WF.extractArticleIntro("First intro paragraph.\n\n== History ==\n\nLong body text.", "Rome"),
+        "First intro paragraph.", "keeps only first paragraph")
+    T.eq(WF.extractArticleIntro("== Lead ==\n\nActual intro.\n\nSecond paragraph.", "Rome"),
+        "Actual intro.", "skips MediaWiki heading lines")
+    T.eq(WF.extractArticleIntro("", "Rome"), "Rome", "empty body falls back to title")
+    T.eq(WF.extractArticleIntro("   \n\n  ", "Rome"), "Rome", "whitespace body falls back to title")
+
+    local long_intro = string.rep("Roma è una città storica. ", 80)
+    local trimmed = WF.extractArticleIntro(long_intro .. "\n\nMore sections.", "Roma")
+    T.check(#trimmed <= 1000, "intro capped to safe length")
+    T.check(trimmed:sub(-1) == "." or trimmed:sub(-3) == "\xE2\x80\xA6", "cuts cleanly on sentence or word boundary")
+end)
+
+T.case("wrapButtonWidths packs rows without overflowing max_w", function()
+    local rows = WF.wrapButtonWidths({ 80, 80, 80, 80, 80, 80 }, 260, 10)
+    T.eq(#rows, 2, "6x80 with gap 10 into 260 wraps into 2 rows of 3")
+    T.eq(#rows[1], 3, "row 1 has 3 items (80+10+80+10+80=260)")
+    T.eq(#rows[2], 3, "row 2 has 3 items")
+
+    local single_wide = WF.wrapButtonWidths({ 50, 400, 50 }, 260, 10)
+    T.eq(#single_wide, 3, "oversized single button isolated on its own row")
+end)
+
+T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate icon, closes on Settings/Vocab", function()
+    local C = requireLocal("modules/constants")
+    local calls = {}
+    local closed_all_args = {}
+
+    local action_plugin = {
+        path = T.plugin,
+        ui = {
+            dictionary = { id = "dict" },
+            highlight = { selected_text = { pos0 = 1, pos1 = 2 } },
+        },
+        getContextVisibleActions = function()
+            return {
+                { id = C.ACTION_NAV_PREV },
+                { id = C.ACTION_WIKI_FULL },
+                { id = C.ACTION_WIKI_LANG },
+                { id = C.ACTION_SEARCH_DICT },
+                { id = C.ACTION_TRANSLATE },
+                { id = C.ACTION_VOCABULARY },
+                { id = C.ACTION_HIGHLIGHT },
+                { id = C.SMALL_MENU_ACTION_ADD_NOTE },
+                { id = C.ACTION_SEARCH_BOOK },
+                { id = C.ACTION_EDIT_WORD },
+                { id = C.ACTION_LOOKUP_HISTORY },
+                { id = C.ACTION_OPEN_VOCAB },
+                { id = C.ACTION_SETTINGS },
+                { id = C.ACTION_NAV_NEXT },
+                { id = C.ACTION_CLOSE_POPUP },
+            }
+        end,
+        getActionIconSpec = function(_, id)
+            if id == C.ACTION_TRANSLATE then
+                return { icon_file = T.plugin .. "/floatingdictionary-images/Translate.svg" }
+            end
+            return { text = id }
+        end,
+        lookupSelectedWord = function(_, _d, w) table.insert(calls, { "dict", w }) end,
+        translateText = function(_, txt) table.insert(calls, { "translate", txt }) end,
+        addSelectionToWordReview = function(_, w, def) table.insert(calls, { "save", w, def }) end,
+        highlightSelection = function() table.insert(calls, { "highlight" }) end,
+        addNoteForSelection = function() table.insert(calls, { "note" }) end,
+        showSearchDialog = function(_, w) table.insert(calls, { "search_book", w }) end,
+        showEditWordDialog = function(_, _d, w) table.insert(calls, { "edit", w }) end,
+        showLookupHistory = function() table.insert(calls, { "history" }) end,
+        openVocabBuilder = function() table.insert(calls, { "vocab" }) end,
+        onFloatDictOpenMenu = function() table.insert(calls, { "settings" }) end,
+    }
+
+    local actions, epub_action = WF.buildActions(action_plugin, {
+        result = {
+            word = "Rome",
+            dict = "Wikipedia EN",
+            definition = "Rome is the capital of Italy.\n\n== Geography ==\n\nVery long article body.",
+            lang = "en",
+        },
+        close_all = function(no_clear)
+            table.insert(closed_all_args, no_clear and true or false)
+        end,
+        save_epub = function()
+            table.insert(calls, { "epub" })
+        end,
+    })
+
+    local by_id = {}
+    for _, a in ipairs(actions) do
+        by_id[a.id] = a
+    end
+    T.eq(by_id[C.ACTION_WIKI_FULL], nil, "Full button excluded")
+    T.eq(by_id[C.ACTION_WIKI_LANG], nil, "Language button excluded (fixed in header)")
+    T.eq(by_id[C.ACTION_CLOSE_POPUP], nil, "Close button excluded (fixed X in header)")
+    T.eq(by_id[C.ACTION_NAV_PREV], nil, "Prev excluded")
+    T.eq(by_id[C.ACTION_NAV_NEXT], nil, "Next excluded")
+    T.eq(#actions, 10, "all 10 full-wiki actions present when enabled with selection")
+
+    T.eq(epub_action.label, "EPUB", "EPUB label distinct from Save")
+    T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")
+    T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Translator%.svg$") ~= nil,
+        "Translate bar icon swapped to distinct Translator.svg in full-wiki")
+
+    -- Translate sends ONLY intro (never full article) and does not close full-wiki
+    by_id[C.ACTION_TRANSLATE].callback()
+    T.eq(calls[#calls][1], "translate", "translate called")
+    T.eq(calls[#calls][2], "Rome is the capital of Italy.", "only intro translated")
+    T.eq(#closed_all_args, 0, "Translate keeps full-wiki open")
+
+    -- Save sends title + intro and keeps full-wiki open
+    by_id[C.ACTION_VOCABULARY].callback()
+    T.eq(calls[#calls][1], "save", "save called")
+    T.eq(calls[#calls][2], "Rome", "save word")
+    T.eq(calls[#calls][3], "Rome is the capital of Italy.", "save intro only")
+    T.eq(#closed_all_args, 0, "Save keeps full-wiki open")
+
+    -- Settings and Vocab close all full-wiki windows BEFORE opening
+    by_id[C.ACTION_OPEN_VOCAB].callback()
+    T.eq(#closed_all_args, 1, "Vocab closed full-wiki windows")
+    T.eq(closed_all_args[1], false, "Vocab clears session")
+    T.eq(calls[#calls][1], "vocab", "Vocab opened")
+
+    by_id[C.ACTION_SETTINGS].callback()
+    T.eq(#closed_all_args, 2, "Settings closed full-wiki windows")
+    T.eq(closed_all_args[2], false, "Settings clears session")
+    T.eq(calls[#calls][1], "settings", "Settings opened")
+
+    -- Highlight closes full-wiki with no_clear=true so selection survives
+    by_id[C.ACTION_HIGHLIGHT].callback()
+    T.eq(closed_all_args[3], true, "Highlight closes full-wiki with no_clear=true")
+    T.eq(calls[#calls][1], "highlight", "Highlight ran")
+
+    -- EPUB callback fires
+    epub_action.callback()
+    T.eq(calls[#calls][1], "epub", "EPUB callback ran")
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")

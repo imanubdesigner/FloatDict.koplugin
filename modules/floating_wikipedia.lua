@@ -72,6 +72,53 @@ function FloatingDictionary:setWikipediaFullpageEnabled(enabled)
 	end
 end
 
+function FloatingDictionary:getWikipediaFullpageStyle()
+	local saved = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_FULLPAGE_STYLE)
+	for _idx, style in ipairs(Styles.POPUP_STYLES) do
+		if style.id == saved then
+			return saved
+		end
+	end
+	return C.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT
+end
+
+function FloatingDictionary:setWikipediaFullpageStyle(style_id)
+	local valid = false
+	for _idx, style in ipairs(Styles.POPUP_STYLES) do
+		if style.id == style_id then
+			valid = true
+			break
+		end
+	end
+	if not valid then
+		style_id = C.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT
+	end
+	G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_FULLPAGE_STYLE, style_id)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+	return style_id
+end
+
+function FloatingDictionary:getWikipediaFullpageCorners()
+	local saved = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_FULLPAGE_CORNERS)
+	if type(saved) == "string" and C.VALID_WIKIPEDIA_FULLPAGE_CORNERS[saved] then
+		return saved
+	end
+	return C.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT
+end
+
+function FloatingDictionary:setWikipediaFullpageCorners(mode)
+	if not C.VALID_WIKIPEDIA_FULLPAGE_CORNERS[mode] then
+		mode = C.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT
+	end
+	G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_FULLPAGE_CORNERS, mode)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+	return mode
+end
+
 function FloatingDictionary:isWikipediaShowFullButtonEnabled()
 	local wiki_vis = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS)
 	if G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_INHERIT_BUTTONS) == false
@@ -1354,12 +1401,92 @@ function FloatingDictionary:genWikipediaMenu()
 		{
 			text_func = function() return _("Full-screen articles") end,
 			help_text = _("Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."),
+			keep_menu_open = true,
 			checked_func = function()
 				return self:isWikipediaFullpageEnabled()
 			end,
-			callback = function()
+			callback = function(touchmenu_instance)
 				self:setWikipediaFullpageEnabled(not self:isWikipediaFullpageEnabled())
+				if touchmenu_instance and touchmenu_instance.updateItems then
+					touchmenu_instance:updateItems()
+				end
 			end,
+		},
+		{
+			text_func = function()
+				local active = self:getWikipediaFullpageStyle()
+				for _idx, style in ipairs(Styles.POPUP_STYLES) do
+					if style.id == active then
+						return T(_("Full-screen style: %1"), style.text)
+					end
+				end
+				return _("Full-screen style")
+			end,
+			help_text = _("Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."),
+			enabled_func = function()
+				return self:isWikipediaFullpageEnabled()
+			end,
+			sub_item_table_func = function()
+				local items = {}
+				for _idx, style in ipairs(Styles.POPUP_STYLES) do
+					local sid = style.id
+					table.insert(items, {
+						text = style.text,
+						radio = true,
+						checked_func = function()
+							return self:getWikipediaFullpageStyle() == sid
+						end,
+						callback = function(touchmenu_instance)
+							self:setWikipediaFullpageStyle(sid)
+							local stack = touchmenu_instance and touchmenu_instance.item_table_stack
+							if type(stack) == "table" and #stack > 0 then
+								local parent = stack[#stack]
+								local updated = self:genWikipediaMenu()
+								updated.title = parent and parent.title or _("Wikipedia")
+								stack[#stack] = updated
+							end
+						end,
+					})
+				end
+				return items
+			end,
+		},
+		{
+			text_func = function()
+				if self:getWikipediaFullpageStyle() == C.POPUP_STYLE_KINDLE then
+					return T(_("Full-screen corners: %1 (%2)"), _("Square"), _("Kindle"))
+				end
+				local mode = self:getWikipediaFullpageCorners()
+				local label = mode == C.POPUP_CORNERS_ROUNDED and _("Rounded") or _("Square")
+				return T(_("Full-screen corners: %1"), label)
+			end,
+			help_text = _("Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."),
+			enabled_func = function()
+				return self:isWikipediaFullpageEnabled()
+					and self:getWikipediaFullpageStyle() ~= C.POPUP_STYLE_KINDLE
+			end,
+			sub_item_table = {
+				{
+					text_func = function() return _("Square") end,
+					radio = true,
+					checked_func = function()
+						return self:getWikipediaFullpageCorners() == C.POPUP_CORNERS_SQUARE
+					end,
+					callback = function()
+						self:setWikipediaFullpageCorners(C.POPUP_CORNERS_SQUARE)
+					end,
+				},
+				{
+					text_func = function() return _("Rounded") end,
+					radio = true,
+					checked_func = function()
+						return self:getWikipediaFullpageCorners() == C.POPUP_CORNERS_ROUNDED
+					end,
+					callback = function()
+						self:setWikipediaFullpageCorners(C.POPUP_CORNERS_ROUNDED)
+					end,
+				},
+			},
 		},
 	}
 end
