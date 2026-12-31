@@ -163,6 +163,58 @@ function M.computeFrameGeometry(sw, sh, style_id, corner_mode, border_thickness)
 	}
 end
 
+-- Uppercases a UTF-8 string using KOReader's utf8proc when available, falling
+-- back to Lua's string.upper (unit tests / ASCII).
+function M.toUpperUtf8(text)
+	local s = tostring(text or "")
+	if s == "" then
+		return ""
+	end
+	local ok, utf8proc = pcall(require, "ffi/utf8proc")
+	if ok and utf8proc and type(utf8proc.uppercase_dumb) == "function" then
+		local ok_u, upper = pcall(utf8proc.uppercase_dumb, s)
+		if ok_u and type(upper) == "string" then
+			return upper
+		end
+	end
+	return string.upper(s)
+end
+
+-- Distributes `total_w` across a single justified footer row separated by
+-- `sep_w` vertical dividers, keeping every button >= its measured minimum
+-- width when the row fits and spreading leftover pixels evenly.
+-- Returns (widths, fits_without_truncate).
+function M.distributeJustifyWidths(min_widths, total_w, sep_w)
+	local widths = {}
+	local count = type(min_widths) == "table" and #min_widths or 0
+	if count == 0 then
+		return widths, true
+	end
+	sep_w = math.max(0, tonumber(sep_w) or 0)
+	total_w = math.max(1, tonumber(total_w) or 1)
+	local avail = math.max(count, total_w - sep_w * math.max(0, count - 1))
+	local sum_min = 0
+	for i = 1, count do
+		sum_min = sum_min + math.max(1, tonumber(min_widths[i]) or 1)
+	end
+	if sum_min <= avail then
+		local extra = avail - sum_min
+		local per = math.floor(extra / count)
+		local rem = extra - per * count
+		for i = 1, count do
+			local mw = math.max(1, tonumber(min_widths[i]) or 1)
+			widths[i] = mw + per + (i <= rem and 1 or 0)
+		end
+		return widths, true
+	end
+	local base = math.floor(avail / count)
+	local rem = avail - base * count
+	for i = 1, count do
+		widths[i] = math.max(1, base + (i <= rem and 1 or 0))
+	end
+	return widths, false
+end
+
 -- Packs item widths left-to-right into rows whose total width (including
 -- inter-item `gap`) never exceeds `max_w`. An item wider than `max_w` gets
 -- its own row so callers can clamp it without overflowing.
@@ -919,23 +971,9 @@ local function getWidgetClass()
 		return VerticalGroup:new(rows_vg)
 	end
 
-	-- Layout 1: Kobo (independent full-wiki style).
-	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
-		local plugin, result = self.plugin, self.result
-		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
-		local pad_l = layout.content_padding_left
-		local pad_r = layout.content_padding_right
-		local content_w = math.max(C.MIN_CONTENT_WIDTH, inner_w - pad_l - pad_r)
-		local sep_h = layout.button_row_separator_width
-		local sep_color = layout.body_separator_color
-		local button_face, button_icon_size, button_row_height = CardRenderer.getButtonMetrics(plugin, font_size)
-
-		local min_touch = Screen:scaleBySize(44)
-		local chrome_icon = math.min(Screen:scaleBySize(26), button_icon_size)
-		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
-		local chrome_btn_h = min_touch
-
-		-- Top utility bar: Translate.svg (other languages) flush left, X flush right.
+	-- Shared top utility bar: Translate.svg (other languages) flush left, X flush right.
+	local function buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+		local plugin = self.plugin
 		local lang_icon = resolveBundledIcon(plugin, "Translate")
 		local lang_btn = PreviewButton:new({
 			icon_file = lang_icon,
@@ -962,21 +1000,277 @@ local function getWidgetClass()
 		local lang_w = (lang_btn:getSize() and lang_btn:getSize().w) or chrome_btn_w
 		local close_w = (close_btn:getSize() and close_btn:getSize().w) or chrome_btn_w
 		local top_filler = math.max(0, content_w - lang_w - close_w)
-		local top_bar = HorizontalGroup:new({
+		return HorizontalGroup:new({
 			HorizontalSpan:new({ width = pad_l }),
 			lang_btn,
 			HorizontalSpan:new({ width = top_filler }),
 			close_btn,
 			HorizontalSpan:new({ width = pad_r }),
 		})
+	end
 
-		-- Kobo title row: bold-italic headword on the left, search lens on the right.
-		local lens_icon = resolveBundledIcon(plugin, "Search")
-		local lens_btn = makeHeaderIconButton(
+	local function makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
+		local lens_icon = resolveBundledIcon(self.plugin, "Search")
+		return makeHeaderIconButton(
 			self, lens_icon, "appbar.search", chrome_btn_w, chrome_btn_h, chrome_icon,
 			"right", nil, 0,
 			function() return showSearchDialog(self) end
 		)
+	end
+
+	-- Classic footer: full-width justified rows with vertical dividers between
+	-- every button (including EPUB). Wraps onto multiple rows separated by a
+	-- full-width horizontal divider whenever all active buttons do not fit on
+	-- one row at their minimum width.
+	local function buildClassicFooter(self, layout, inner_w, actions, epub_action, button_face, button_icon_size, button_row_height)
+		local min_touch = Screen:scaleBySize(44)
+		local row_h = math.max(min_touch, button_row_height, button_icon_size + Screen:scaleBySize(4))
+		local sep_w = layout.button_row_separator_width
+		local sep_color = layout.body_separator_color
+		local probe_face = button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
+
+		local all_entries = {}
+		for _idx, entry in ipairs(actions) do
+			table.insert(all_entries, entry)
+		end
+		table.insert(all_entries, epub_action)
+
+		local min_widths = {}
+		for idx, entry in ipairs(all_entries) do
+			local spec = entry.spec or {}
+			local content_w
+			if spec.icon_file or spec.icon then
+				content_w = button_icon_size
+			else
+				local probe = TextWidget:new({
+					text = spec.text or entry.label or "",
+					face = probe_face,
+					bold = true,
+				})
+				local sz = probe:getSize()
+				probe:free()
+				content_w = (sz and sz.w) or 0
+			end
+			min_widths[idx] = math.max(min_touch, content_w + 2 * Size.padding.button)
+		end
+
+		local wrapped = M.wrapButtonWidths(min_widths, inner_w, sep_w)
+		local rows_vg = { align = "left" }
+		for row_idx, indices in ipairs(wrapped) do
+			if row_idx > 1 then
+				table.insert(rows_vg, LineWidget:new({
+					background = sep_color,
+					dimen = Geom:new({ w = inner_w, h = sep_w }),
+				}))
+			end
+			local row_mins = {}
+			for pos, entry_idx in ipairs(indices) do
+				row_mins[pos] = min_widths[entry_idx]
+			end
+			local row_widths, fits_row = M.distributeJustifyWidths(row_mins, inner_w, sep_w)
+			local row_items = {}
+			for pos, entry_idx in ipairs(indices) do
+				if pos > 1 then
+					table.insert(row_items, LineWidget:new({
+						background = sep_color,
+						dimen = Geom:new({ w = sep_w, h = row_h }),
+					}))
+				end
+				local entry = all_entries[entry_idx]
+				local spec = entry.spec or {}
+				table.insert(row_items, PreviewButton:new({
+					text = spec.text,
+					icon = spec.icon,
+					icon_file = spec.icon_file,
+					face = button_face,
+					disabled = spec.disabled,
+					width = row_widths[pos],
+					no_truncate = fits_row,
+					height = row_h,
+					icon_width = button_icon_size,
+					icon_height = button_icon_size,
+					align = "center",
+					show_parent = self,
+					callback = function()
+						return invokeAction(entry, false)
+					end,
+					hold_callback = entry.hold_callback and function()
+						return invokeAction(entry, true)
+					end or nil,
+				}))
+			end
+			table.insert(rows_vg, HorizontalGroup:new(row_items))
+		end
+
+		self._footer_row_count = #wrapped
+		if #wrapped == 1 then
+			return rows_vg[1]
+		end
+		return VerticalGroup:new(rows_vg)
+	end
+
+	-- Layout 2: Classic (independent full-wiki style).
+	local function buildClassicLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		local plugin, result = self.plugin, self.result
+		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC)
+		local pad_l = layout.content_padding_left
+		local pad_r = layout.content_padding_right
+		local content_w = math.max(C.MIN_CONTENT_WIDTH, inner_w - pad_l - pad_r)
+		local sep_h = layout.button_row_separator_width
+		local sep_color = layout.body_separator_color
+		local button_face, button_icon_size, button_row_height = CardRenderer.getButtonMetrics(plugin, font_size)
+
+		local min_touch = Screen:scaleBySize(44)
+		local chrome_icon = math.min(Screen:scaleBySize(26), button_icon_size)
+		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
+		local chrome_btn_h = min_touch
+
+		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+
+		-- Classic title row: bold upright title + uppercase italic source underneath on left, search lens on right.
+		local lens_btn = makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
+		local lens_sz = lens_btn:getSize()
+		local lens_w = (lens_sz and lens_sz.w) or chrome_btn_w
+		local lens_h = (lens_sz and lens_sz.h) or chrome_btn_h
+		local title_gap = Screen:scaleBySize(8)
+		local word_max_w = math.max(Screen:scaleBySize(60), content_w - lens_w - title_gap)
+
+		local title_size = math.max(18, math.floor(font_size * 1.18 + 0.5))
+		local title_face, title_is_bold = Styles.getDocFontFace(plugin, title_size, true, false)
+		local word_widget = TextWidget:new({
+			text = result.word or "",
+			face = title_face,
+			bold = not title_is_bold,
+			max_width = word_max_w,
+		})
+
+		local meta_text = M.toUpperUtf8(result.dict or _("Wikipedia"))
+		self._meta_text = meta_text
+		local meta_size = math.max(12, math.floor(font_size * 0.78 + 0.5))
+		local meta_face, meta_exact = Styles.getDocFontFace(plugin, meta_size, false, true)
+		if not meta_exact then
+			local ok_i, italic_face = pcall(Font.getFace, Font, "NotoSans-Italic.ttf", meta_size)
+			if ok_i and italic_face then
+				meta_face = italic_face
+			end
+		end
+		local meta_widget = TextWidget:new({
+			text = meta_text,
+			face = meta_face,
+			bold = false,
+			fgcolor = Blitbuffer.COLOR_BLACK,
+			max_width = word_max_w,
+		})
+
+		local title_stack = VerticalGroup:new({
+			align = "left",
+			word_widget,
+			VerticalSpan:new({ width = Screen:scaleBySize(2) }),
+			meta_widget,
+		})
+		local title_stack_h = (title_stack:getSize() and title_stack:getSize().h) or lens_h
+		local title_row_h = math.max(title_stack_h, lens_h)
+		local title_box = LeftContainer:new({
+			dimen = Geom:new({ w = word_max_w, h = title_row_h }),
+			title_stack,
+		})
+		local title_row = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			title_box,
+			HorizontalSpan:new({ width = title_gap }),
+			centerVertically(lens_btn, lens_h, title_row_h),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+
+		-- Classic gray divider under the title + source block.
+		local title_sep_top = VerticalSpan:new({ width = Screen:scaleBySize(6) })
+		local title_sep = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			LineWidget:new({
+				dimen = Geom:new({ w = content_w, h = sep_h }),
+				background = sep_color,
+			}),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local word_to_body_span = VerticalSpan:new({ width = Size.padding.large })
+
+		-- Classic full-width footer with vertical dividers between every button (including EPUB).
+		local body_to_footer_gap = VerticalSpan:new({ width = layout.text_button_gap })
+		local footer_sep = LineWidget:new({
+			dimen = Geom:new({ w = inner_w, h = sep_h }),
+			background = sep_color,
+		})
+		local footer = buildClassicFooter(
+			self, layout, inner_w,
+			actions, epub_action, button_face, button_icon_size, button_row_height
+		)
+		self.footer_widget = footer
+
+		local pad_top = VerticalSpan:new({ width = layout.panel_padding_top })
+		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
+
+		local fixed_h = pad_top:getSize().h
+			+ top_bar:getSize().h
+			+ title_row:getSize().h
+			+ title_sep_top:getSize().h
+			+ sep_h
+			+ word_to_body_span:getSize().h
+			+ body_to_footer_gap:getSize().h
+			+ sep_h
+			+ footer:getSize().h
+			+ pad_bottom:getSize().h
+
+		local body_h = math.max(1, inner_h - fixed_h)
+		self.text_widget = makeScrollBody(self, content_w, body_h, font_size)
+		local actual_body_h = self.text_widget:getSize().h
+		local slack = math.max(0, inner_h - fixed_h - actual_body_h)
+
+		local rows = {
+			align = "left",
+			pad_top,
+			top_bar,
+			title_row,
+			title_sep_top,
+			title_sep,
+			word_to_body_span,
+			FrameContainer:new({
+				bordersize = 0,
+				padding = 0,
+				padding_left = pad_l,
+				padding_right = pad_r,
+				self.text_widget,
+			}),
+		}
+		if slack > 0 then
+			table.insert(rows, VerticalSpan:new({ width = slack }))
+		end
+		table.insert(rows, body_to_footer_gap)
+		table.insert(rows, footer_sep)
+		table.insert(rows, footer)
+		table.insert(rows, pad_bottom)
+		return VerticalGroup:new(rows)
+	end
+
+	-- Layout 1: Kobo (independent full-wiki style).
+	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		local plugin, result = self.plugin, self.result
+		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
+		local pad_l = layout.content_padding_left
+		local pad_r = layout.content_padding_right
+		local content_w = math.max(C.MIN_CONTENT_WIDTH, inner_w - pad_l - pad_r)
+		local sep_h = layout.button_row_separator_width
+		local sep_color = layout.body_separator_color
+		local button_face, button_icon_size, button_row_height = CardRenderer.getButtonMetrics(plugin, font_size)
+
+		local min_touch = Screen:scaleBySize(44)
+		local chrome_icon = math.min(Screen:scaleBySize(26), button_icon_size)
+		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
+		local chrome_btn_h = min_touch
+
+		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+
+		-- Kobo title row: bold-italic headword on the left, search lens on the right.
+		local lens_btn = makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
 		local lens_sz = lens_btn:getSize()
 		local lens_w = (lens_sz and lens_sz.w) or chrome_btn_w
 		local lens_h = (lens_sz and lens_sz.h) or chrome_btn_h
@@ -1168,8 +1462,13 @@ local function getWidgetClass()
 		self.actions = actions
 		self.epub_action = epub_action
 
-		-- Step 1 implements Kobo layout (Classic, Kobo Compact, Kindle follow in Steps 2-4).
-		local content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		-- Steps 1-2 implement Kobo and Classic layouts (Kobo Compact, Kindle follow in Steps 3-4).
+		local content_vg
+		if style_id == C.POPUP_STYLE_CLASSIC then
+			content_vg = buildClassicLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		else
+			content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		end
 
 		-- Leave FrameContainer width/height nil so paintTo uses getSize() (which
 		-- equals card_w x card_h), keeping CenterContainer and painted bounds in

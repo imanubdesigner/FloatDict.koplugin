@@ -367,6 +367,46 @@ T.case("wrapButtonWidths packs rows without overflowing max_w", function()
     T.eq(#single_wide, 3, "oversized single button isolated on its own row")
 end)
 
+T.case("Classic justify width distribution, frame geometry and uppercase source helper", function()
+    local C = requireLocal("modules/constants")
+    -- Normal justified row: fills exact total_w including vertical dividers
+    local widths, fits = WF.distributeJustifyWidths({ 80, 100, 70 }, 600, 2)
+    T.eq(fits, true, "row fits without truncation")
+    T.eq(#widths, 3, "3 widths returned")
+    T.check(widths[1] >= 80 and widths[2] >= 100 and widths[3] >= 70, "each slot >= min_w")
+    T.eq(widths[1] + widths[2] + widths[3] + 2 * 2, 600, "exact full-width sum including dividers")
+
+    -- Single button fills entire width with zero dividers
+    local single_w, single_fits = WF.distributeJustifyWidths({ 90 }, 600, 2)
+    T.eq(single_fits, true, "single button fits")
+    T.eq(single_w[1], 600, "single button spans full inner_w")
+
+    -- Oversized single button clamps cleanly to total_w with fits=false
+    local clamped_w, clamped_fits = WF.distributeJustifyWidths({ 800 }, 600, 2)
+    T.eq(clamped_fits, false, "oversized button marks truncation needed")
+    T.eq(clamped_w[1], 600, "oversized button clamped to total_w")
+
+    -- Classic frame geometry: Square vs Rounded at 1236x1648
+    local g_sq = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_CLASSIC, C.POPUP_CORNERS_SQUARE, 2)
+    T.eq(g_sq.is_rounded, false, "Classic Square is_rounded false")
+    T.eq(g_sq.radius, 0, "Classic Square radius 0")
+    T.eq(g_sq.bordersize, 0, "Classic Square bordersize 0")
+    T.eq(g_sq.card_w, 1236, "Classic Square full width")
+    T.eq(g_sq.card_h, 1648, "Classic Square full height")
+
+    local g_rd = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_CLASSIC, C.POPUP_CORNERS_ROUNDED, 2)
+    T.eq(g_rd.is_rounded, true, "Classic Rounded is_rounded true")
+    T.check(g_rd.radius > 0, "Classic Rounded radius > 0")
+    T.eq(g_rd.bordersize, 2, "Classic Rounded border preserved")
+    T.eq(g_rd.side_margin, g_rd.vert_margin, "Classic Rounded equal margin on all 4 sides")
+    T.eq(g_rd.card_w + 2 * g_rd.side_margin, 1236, "Classic Rounded width inside screen")
+    T.eq(g_rd.card_h + 2 * g_rd.vert_margin, 1648, "Classic Rounded height inside screen")
+
+    -- Uppercase source helper
+    T.eq(WF.toUpperUtf8("Wikipedia IT"), "WIKIPEDIA IT", "ASCII uppercase")
+    T.eq(WF.toUpperUtf8(""), "", "empty string safe")
+end)
+
 T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate icon, closes on Settings/Vocab", function()
     local C = requireLocal("modules/constants")
     local calls = {}
