@@ -477,6 +477,8 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
         getActionIconSpec = function(_, id)
             if id == C.ACTION_TRANSLATE then
                 return { icon_file = T.plugin .. "/floatingdictionary-images/Translate.svg" }
+            elseif id == C.ACTION_SEARCH_BOOK then
+                return { icon_file = T.plugin .. "/floatingdictionary-images/Search.svg" }
             end
             return { text = id }
         end,
@@ -529,7 +531,28 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     local tr_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_TRANSLATE, "Translate")
     T.check(tr_duotone_spec.icon_file:match("Language %(Duotone%)%.svg$") ~= nil,
         "Translate bar icon in Duotone resolves to distinct Language (Duotone).svg globe")
+
+    -- Search-in-book uses distinct Fulltext Search.svg (Line and Duotone) across all layouts
+    T.check(by_id[C.ACTION_SEARCH_BOOK].spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
+        "Search-in-book icon in Line resolves to Fulltext Search.svg in full-wiki")
+    local sb_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_SEARCH_BOOK, "Search")
+    T.check(sb_duotone_spec.icon_file:match("Fulltext Search %(Duotone%)%.svg$") ~= nil,
+        "Search-in-book icon in Duotone resolves to Fulltext Search (Duotone).svg in full-wiki")
     settings[C.SETTING_ICON_SET] = saved_icon_set
+
+    -- KOReader icon fallback for Search-in-book also swaps to Fulltext Search.svg, while Text mode stays text
+    local sb_icon_fallback = WF.resolveActionSpec({
+        path = T.plugin,
+        getActionIconSpec = function() return { icon = "appbar.search" } end,
+    }, C.ACTION_SEARCH_BOOK, "Search")
+    T.check(sb_icon_fallback.icon_file:match("Fulltext Search%.svg$") ~= nil and sb_icon_fallback.icon == nil,
+        "Search-in-book KOReader icon fallback swaps to Fulltext Search.svg")
+    local sb_text_only = WF.resolveActionSpec({
+        path = T.plugin,
+        getActionIconSpec = function() return { text = "Search" } end,
+    }, C.ACTION_SEARCH_BOOK, "Search")
+    T.eq(sb_text_only.text, "Search", "Search-in-book keeps Text mode unchanged")
+    T.eq(sb_text_only.icon_file, nil, "Search-in-book Text mode does not force an icon")
 
     -- Translate sends ONLY intro (never full article) and does not close full-wiki
     by_id[C.ACTION_TRANSLATE].callback()

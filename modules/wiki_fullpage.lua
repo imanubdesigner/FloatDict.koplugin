@@ -302,9 +302,15 @@ end
 -- Duotone), if the configurable Translate button would resolve to that same
 -- motif (Translate or Translator), swap only in full-wiki to the visually
 -- distinct bundled Language.svg globe icon (respecting Line/Duotone).
+-- Likewise, because the header already shows Search.svg as the Wikipedia
+-- search lens, always use the distinct bundled Fulltext Search.svg (Line or
+-- Duotone) for Search-in-book when rendered as an icon across all layouts.
 function M.resolveActionSpec(plugin, action_id, fallback_text)
 	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
-	if action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
+	if type(spec) ~= "table" then
+		return spec
+	end
+	if action_id == C.ACTION_TRANSLATE and isTranslateHeaderIcon(spec.icon_file) then
 		local alt = resolveBundledIcon(plugin, "Language")
 		if alt then
 			local copy = {}
@@ -312,6 +318,18 @@ function M.resolveActionSpec(plugin, action_id, fallback_text)
 				copy[k] = v
 			end
 			copy.icon_file = alt
+			return copy
+		end
+	end
+	if action_id == C.ACTION_SEARCH_BOOK and (spec.icon_file or spec.icon) then
+		local alt = resolveBundledIcon(plugin, "Fulltext Search")
+		if alt then
+			local copy = {}
+			for k, v in pairs(spec) do
+				copy[k] = v
+			end
+			copy.icon_file = alt
+			copy.icon = nil
 			return copy
 		end
 	end
