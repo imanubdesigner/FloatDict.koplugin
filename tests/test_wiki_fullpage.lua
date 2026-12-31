@@ -86,6 +86,7 @@ end
 
 local events = {}
 local native_calls = {}
+local dismiss_calls = {}
 local session_cleared = 0
 local plugin = {
     ui = {
@@ -93,6 +94,12 @@ local plugin = {
         highlight = {},
         wikipedia = {
             showDict = function(_, word, results) table.insert(native_calls, { word = word, results = results }) end,
+            dismissLookupInfo = function(self)
+                table.insert(dismiss_calls, {
+                    no_refresh = self.lookup_progress_msg and self.lookup_progress_msg.no_refresh_on_close,
+                })
+                self.lookup_progress_msg = nil
+            end,
         },
         handleEvent = function(_, ev) table.insert(events, ev) end,
     },
@@ -120,10 +127,15 @@ end)
 
 plugin:patchWikipedia()
 
-T.case("real full article opens the full-screen widget", function()
+T.case("real full article opens the full-screen widget and dismisses lookup info", function()
     local closed_cb = 0
+    dismiss_calls = {}
+    plugin.ui.wikipedia.lookup_progress_msg = { text = "Retrieving Wikipedia IT article" }
     plugin.ui.wikipedia:showDict("Rome", article(), { { x = 1 } }, nil, function() closed_cb = closed_cb + 1 end)
     T.eq(#native_calls, 0, "native window not used")
+    T.eq(#dismiss_calls, 1, "dismissLookupInfo called for full-screen article")
+    T.eq(dismiss_calls[1].no_refresh, true, "no_refresh_on_close set before dismissing lookup progress")
+    T.eq(plugin.ui.wikipedia.lookup_progress_msg, nil, "lookup_progress_msg cleared")
     T.eq(#fake_widgets, 1, "one widget created")
     T.eq(fake_widgets[1].opts.result.word, "Rome", "result passed to widget")
     T.eq(shown[#shown], fake_widgets[1], "widget shown")
@@ -136,14 +148,20 @@ end)
 
 T.case("native fallbacks", function()
     local n = #native_calls
+    local d = #dismiss_calls
     plugin:setWikipediaFullpageEnabled(false)
+    plugin.ui.wikipedia.lookup_progress_msg = { text = "Retrieving" }
     plugin.ui.wikipedia:showDict("Rome", article())
     T.eq(#native_calls, n + 1, "toggle OFF stays native")
+    T.eq(#dismiss_calls, d, "native fallback leaves dismissLookupInfo to original showDict")
+    plugin.ui.wikipedia.lookup_progress_msg = nil
     plugin:setWikipediaFullpageEnabled(true)
     plugin.ui.wikipedia:showDict("Rome", article({ rtl_lang = false, lang_links = nil, definition = "x" }))
     T.eq(#native_calls, n + 1, "real article without lang_links still custom")
+    T.eq(#dismiss_calls, d + 1, "custom fullpage without lang_links still dismisses lookup info")
     plugin.ui.wikipedia:showDict("Rome", article({ dummy = true }))
     T.eq(#native_calls, n + 2, "dummy result (rtl_lang nil) stays native")
+    T.eq(#dismiss_calls, d + 1, "dummy result leaves dismissLookupInfo to original showDict")
     plugin:setFloatingWikipediaEnabled(false)
     plugin.ui.wikipedia:showDict("Rome", article())
     T.eq(#native_calls, n + 3, "Floating Wikipedia OFF stays native")

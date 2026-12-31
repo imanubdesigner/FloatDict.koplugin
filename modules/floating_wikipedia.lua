@@ -1185,6 +1185,14 @@ function FloatingDictionary:patchWikipedia()
 			-- "not found"/"request failed" dummy results keep the native window.
 			if type(plugin.showWikiFullpage) == "function" and plugin:isWikipediaFullpageEnabled()
 				and results[1].rtl_lang ~= nil then
+				if type(wiki_self.lookup_progress_msg) == "table" then
+					wiki_self.lookup_progress_msg.no_refresh_on_close = true
+				end
+				if wiki_self.dismissLookupInfo then
+					pcall(function()
+						wiki_self:dismissLookupInfo()
+					end)
+				end
 				return plugin:showWikiFullpage(wiki_self, word, results, boxes, dict_close_callback)
 			end
 			return plugin.original_wiki_showDict(wiki_self, word, results, boxes, link, dict_close_callback)
