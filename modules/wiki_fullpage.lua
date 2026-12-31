@@ -243,6 +243,7 @@ local function getWidgetClass()
 	local Font = require("ui/font")
 	local FrameContainer = require("ui/widget/container/framecontainer")
 	local Geom = require("ui/geometry")
+	local GestureRange = require("ui/gesturerange")
 	local HorizontalGroup = require("ui/widget/horizontalgroup")
 	local HorizontalSpan = require("ui/widget/horizontalspan")
 	local InputContainer = require("ui/widget/container/inputcontainer")
@@ -252,6 +253,7 @@ local function getWidgetClass()
 	local Size = require("ui/size")
 	local TextWidget = require("ui/widget/textwidget")
 	local VerticalGroup = require("ui/widget/verticalgroup")
+	local time = require("ui/time")
 	local ButtonWidgets = requireLocal("modules/button_widgets")
 	local Styles = requireLocal("modules/styles")
 	local PreviewButton = ButtonWidgets.PreviewButton
@@ -264,6 +266,7 @@ local function getWidgetClass()
 		result = nil, -- ReaderWikipedia result: word, dict, definition, lang, rtl_lang, images, lang_links
 		on_language = nil, -- function(lang, page)
 		on_search = nil, -- function(query)
+		on_select = nil, -- function(selected_text, switch_domain, clear_cb)
 		on_close = nil, -- function(widget, no_clear)
 		close_all = nil, -- function(no_clear)
 	})
@@ -424,7 +427,77 @@ local function getWidgetClass()
 			}),
 		})
 		self[1] = self.frame
+		if Device:isTouchDevice() then
+			local range = Geom:new({ x = 0, y = 0, w = sw, h = sh })
+			local hold_pan_rate = G_reader_settings:readSetting("hold_pan_rate")
+			if not hold_pan_rate then
+				hold_pan_rate = Screen.low_pan_rate and 5.0 or 30.0
+			end
+			self.ges_events = {
+				HoldStartText = {
+					GestureRange:new({
+						ges = "hold",
+						range = range,
+					}),
+				},
+				HoldPanText = {
+					GestureRange:new({
+						ges = "hold_pan",
+						range = range,
+						rate = hold_pan_rate,
+					}),
+				},
+				HoldReleaseText = {
+					GestureRange:new({
+						ges = "hold_release",
+						range = range,
+					}),
+					args = function(text, hold_duration, pos0, pos1)
+						local ui = self.plugin and self.plugin.ui
+						if ui and ui.languagesupport and ui.languagesupport:hasActiveLanguagePlugins() and pos0 and pos1 then
+							local textbox = self.text_widget and self.text_widget.text_widget
+							if textbox and textbox.charlist then
+								local improved = ui.languagesupport:improveWordSelection({
+									text = text,
+									pos0 = pos0,
+									pos1 = pos1,
+								}, textbox, self.result and self.result.lang)
+								if improved and improved.text then
+									text = improved.text
+								end
+							end
+						end
+						-- Short hold: same domain (Wikipedia); long hold (>= 3s): switch to Dictionary.
+						self:lookupSelection(text, hold_duration ~= nil and hold_duration >= time.s(3))
+					end,
+				},
+			}
+		end
 		self:registerKeyEvents()
+	end
+
+	function Fullpage:clearSelectionHighlight()
+		if self._closed then
+			return
+		end
+		local textbox = self.text_widget and self.text_widget.text_widget
+		if textbox and type(textbox.scheduleClearHighlightAndRedraw) == "function" then
+			textbox:scheduleClearHighlightAndRedraw()
+		end
+	end
+
+	function Fullpage:lookupSelection(selected_text, switch_domain)
+		if type(selected_text) ~= "string" or U.trim(selected_text) == "" then
+			return false
+		end
+		local close_cb = function()
+			self:clearSelectionHighlight()
+		end
+		if self.on_select then
+			self.on_select(selected_text, switch_domain and true or false, close_cb)
+			return true
+		end
+		return false
 	end
 
 	function Fullpage:registerKeyEvents()
@@ -468,6 +541,10 @@ local function getWidgetClass()
 	-- Images are blitbuffers owned by the lookup result (not by the widget tree):
 	-- free them exactly once when the window goes away.
 	function Fullpage:onCloseWidget()
+		local textbox = self.text_widget and self.text_widget.text_widget
+		if textbox and type(textbox.unscheduleClearHighlightAndRedraw) == "function" then
+			textbox:unscheduleClearHighlightAndRedraw()
+		end
 		if not self._images_freed then
 			self._images_freed = true
 			freeImages(self.result and self.result.images)
@@ -538,7 +615,17 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 		on_search = function(query)
 			lookup(query, false, false, result.lang)
 		end,
-		on_close = function(w, _no_clear)
+		on_select = function(selected_text, switch_domain, clear_cb)
+			if not (plugin.ui and plugin.ui.handleEvent) then
+				return
+			end
+			if switch_domain then
+				plugin.ui:handleEvent(Event:new("LookupWord", selected_text, nil, nil, nil, nil, clear_cb))
+			else
+				plugin.ui:handleEvent(Event:new("LookupWikipedia", selected_text, nil, boxes, false, result.lang, clear_cb))
+			end
+		end,
+		on_close = function(w, no_clear)
 			for i = #stack, 1, -1 do
 				if stack[i] == w then
 					table.remove(stack, i)
@@ -549,7 +636,7 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 				callback_done = true
 				pcall(dict_close_callback)
 			end
-			if #stack == 0 then
+			if #stack == 0 and not no_clear then
 				CardRenderer.clearSession(plugin, plugin.ui and plugin.ui.dictionary, plugin.ui and plugin.ui.highlight)
 			end
 		end,

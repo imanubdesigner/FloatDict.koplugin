@@ -214,6 +214,12 @@ end
 -- Translate or Wikipedia by user dismissal (X, tap outside, Back, swipe)
 -- clears cascade state, selection_snapshot, and the reader highlight.
 function CardRenderer.clearSession(plugin, dict_self, ui_highlight)
+	-- When a full-screen Wikipedia article is still open underneath a nested
+	-- summary or translate card, keep the book session intact until the last
+	-- full-screen article closes.
+	if type(plugin._wiki_fullpages) == "table" and #plugin._wiki_fullpages > 0 then
+		return
+	end
 	local target_dict_self = plugin.cascade_dict_self or dict_self
 	plugin.cascade_history = {}
 	plugin.cascade_dict_self = nil

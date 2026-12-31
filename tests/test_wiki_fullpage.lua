@@ -206,6 +206,47 @@ T.case("windows stack; callback once; session clears only when empty", function(
     T.eq(session_cleared, cleared_before + 1, "session cleared once stack empty")
 end)
 
+T.case("text selection fires Wikipedia on short hold and Dictionary on long hold", function()
+    plugin:closeWikiFullpages()
+    events = {}
+    local cleared_before = session_cleared
+    local base = #fake_widgets
+    plugin.ui.wikipedia:showDict("Rome", article({ lang = "it" }), { { x = 1 } })
+    local w = fake_widgets[base + 1]
+    T.check(type(w.opts.on_select) == "function", "on_select wired")
+
+    local highlight_cleared = 0
+    local clear_cb = function() highlight_cleared = highlight_cleared + 1 end
+
+    -- Short hold (< 3s): same domain (Wikipedia summary in article language)
+    w.opts.on_select("Tevere", false, clear_cb)
+    local ev = events[#events]
+    T.eq(ev.name, "LookupWikipedia", "short hold fires LookupWikipedia")
+    T.eq(ev.args[1], "Tevere", "selected text passed")
+    T.eq(ev.args[2], nil, "is_sane nil so ReaderWikipedia cleans selection")
+    T.eq(ev.args[4], false, "short hold opens summary card")
+    T.eq(ev.args[5], "it", "short hold keeps article language")
+    T.eq(ev.args[6], clear_cb, "dict_close_callback clears selection highlight")
+
+    -- Long hold (>= 3s): switch domain (Dictionary lookup)
+    w.opts.on_select("fiume", true, clear_cb)
+    ev = events[#events]
+    T.eq(ev.name, "LookupWord", "long hold fires LookupWord")
+    T.eq(ev.args[1], "fiume", "selected text passed to dictionary")
+    T.eq(ev.args[6], clear_cb, "dictionary dict_close_callback clears selection highlight")
+
+    -- Closing a nested summary/translate card while full-wiki is open keeps book session intact
+    local CardRenderer = requireLocal("modules/card_renderer")
+    CardRenderer.clearSession(plugin, plugin.ui.dictionary, plugin.ui.highlight)
+    T.eq(session_cleared, cleared_before, "CardRenderer.clearSession skipped while full-wiki is open")
+    ev.args[6]()
+    T.eq(highlight_cleared, 1, "closing child popup invokes clear_cb")
+
+    -- Closing the full-wiki article itself clears the root book session
+    w:onClose()
+    T.eq(session_cleared, cleared_before + 1, "closing last full-wiki clears root session")
+end)
+
 T.case("closeWikiFullpages closes every window", function()
     local base = #fake_widgets
     plugin.ui.wikipedia:showDict("A", article({ word = "A" }))

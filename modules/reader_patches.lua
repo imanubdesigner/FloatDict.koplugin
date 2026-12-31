@@ -160,13 +160,14 @@ function FloatingDictionary:patchDictionary()
 		-- screen. Scheduling it a tick later guarantees it runs after that
 		-- synchronous closeAllCards() has already happened.
 		local is_root_selection = link == nil and not plugin.pending_cascade_step
+		local in_wiki_fullpage = type(plugin._wiki_fullpages) == "table" and #plugin._wiki_fullpages > 0
 		-- Minimal mode shows the definition card alone. The small menu still
 		-- appears when there is no definition to show (e.g. a phrase), since
 		-- it is then the only way to act on the selection.
 		local card_only = plugin.enabled and plugin:isMinimalModeEnabled()
 			and not plugin.opening_original_popup and hasDefinition(results)
 		if plugin.enabled and is_root_selection and not plugin.native_dict_popup_active
-			and plugin:isSmallMenuEnabled() and not card_only then
+			and not in_wiki_fullpage and plugin:isSmallMenuEnabled() and not card_only then
 			local menu_token = (plugin._action_menu_token or 0) + 1
 			plugin._action_menu_token = menu_token
 			UIManager:scheduleIn(0.05, function()
@@ -217,7 +218,7 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
 		end
 
-		plugin:rememberSelection(dict_self, not is_root_selection)
+		plugin:rememberSelection(dict_self, not is_root_selection or in_wiki_fullpage)
 		-- Auto-save only receives original dictionary results (never X-Ray).
 		if results and results[1] then
 			plugin:maybeAutoSaveLookup(word, results, is_root_selection)
