@@ -217,17 +217,21 @@ local function isTranslateHeaderIcon(icon_file)
 		return false
 	end
 	local base = (icon_file:match("([^/\\]+)$") or icon_file):lower()
-	return base == "translate.svg" or base == "translate (duotone).svg"
+	return base == "translate.svg"
+		or base == "translate (duotone).svg"
+		or base == "translator.svg"
+		or base == "translator (duotone).svg"
 end
 
 -- Resolves an action's icon/text spec for full-wiki. Because the top-left
--- other-languages button uses Translate.svg, if the configurable Translate
--- button would resolve to that same Translate.svg, swap only in full-wiki to
--- the visually distinct bundled Translator.svg (respecting Line/Duotone).
+-- other-languages button uses Translate.svg (overlapping A/文 tiles in
+-- Duotone), if the configurable Translate button would resolve to that same
+-- motif (Translate or Translator), swap only in full-wiki to the visually
+-- distinct bundled Language.svg globe icon (respecting Line/Duotone).
 function M.resolveActionSpec(plugin, action_id, fallback_text)
 	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
 	if action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
-		local alt = resolveBundledIcon(plugin, "Translator")
+		local alt = resolveBundledIcon(plugin, "Language")
 		if alt then
 			local copy = {}
 			for k, v in pairs(spec) do

@@ -443,8 +443,16 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
 
     T.eq(epub_action.label, "EPUB", "EPUB label distinct from Save")
     T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")
-    T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Translator%.svg$") ~= nil,
-        "Translate bar icon swapped to distinct Translator.svg in full-wiki")
+    T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Language%.svg$") ~= nil,
+        "Translate bar icon swapped to distinct Language.svg globe in full-wiki")
+
+    -- Duotone also resolves to the distinct Language (Duotone).svg globe
+    local saved_icon_set = settings[C.SETTING_ICON_SET]
+    settings[C.SETTING_ICON_SET] = C.ICON_SET_DUOTONE
+    local tr_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_TRANSLATE, "Translate")
+    T.check(tr_duotone_spec.icon_file:match("Language %(Duotone%)%.svg$") ~= nil,
+        "Translate bar icon in Duotone resolves to distinct Language (Duotone).svg globe")
+    settings[C.SETTING_ICON_SET] = saved_icon_set
 
     -- Translate sends ONLY intro (never full article) and does not close full-wiki
     by_id[C.ACTION_TRANSLATE].callback()
