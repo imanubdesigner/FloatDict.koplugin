@@ -114,6 +114,7 @@ local stub_locals = {
     ["modules/preview"] = noop_attach,
     ["modules/floating_translate"] = noop_attach,
     ["modules/floating_wikipedia"] = noop_attach,
+    ["modules/wiki_fullpage"] = noop_attach,
 }
 
 local real_dofile = dofile

@@ -60,6 +60,17 @@ function FloatingDictionary:setFloatingWikipediaEnabled(enabled)
 	end
 end
 
+function FloatingDictionary:isWikipediaFullpageEnabled()
+	return G_reader_settings:nilOrTrue(C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED)
+end
+
+function FloatingDictionary:setWikipediaFullpageEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED, enabled and true or false)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
 function FloatingDictionary:isWikipediaShowFullButtonEnabled()
 	local wiki_vis = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS)
 	if G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_INHERIT_BUTTONS) == false
@@ -1170,6 +1181,12 @@ function FloatingDictionary:patchWikipedia()
 			return plugin.original_wiki_showDict(wiki_self, word, results, boxes, link, dict_close_callback)
 		end
 		if results[1].is_wiki_fullpage then
+			-- ReaderWikipedia sets rtl_lang (a boolean) only on real articles; the
+			-- "not found"/"request failed" dummy results keep the native window.
+			if type(plugin.showWikiFullpage) == "function" and plugin:isWikipediaFullpageEnabled()
+				and results[1].rtl_lang ~= nil then
+				return plugin:showWikiFullpage(wiki_self, word, results, boxes, dict_close_callback)
+			end
 			return plugin.original_wiki_showDict(wiki_self, word, results, boxes, link, dict_close_callback)
 		end
 		if wiki_self.dismissLookupInfo then
@@ -1317,6 +1334,16 @@ function FloatingDictionary:genWikipediaMenu()
 						end,
 					},
 				}
+			end,
+		},
+		{
+			text_func = function() return _("Full-screen articles") end,
+			help_text = _("Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."),
+			checked_func = function()
+				return self:isWikipediaFullpageEnabled()
+			end,
+			callback = function()
+				self:setWikipediaFullpageEnabled(not self:isWikipediaFullpageEnabled())
 			end,
 		},
 	}

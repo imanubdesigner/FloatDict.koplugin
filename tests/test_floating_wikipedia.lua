@@ -338,7 +338,7 @@ plugin:setWikipediaShowFullButtonEnabled(true)
 
 -- Wikipedia submenu symmetry & live callbacks (no separate Buttons entry)
 local wiki_menu = plugin:genWikipediaMenu()
-T.check(#wiki_menu == 5, "genWikipediaMenu exposes 5 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height)")
+T.check(#wiki_menu == 6, "genWikipediaMenu exposes 6 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height, Full-screen articles)")
 for idx = 1, 5 do
     local item = wiki_menu[idx]
     T.check(type(item.text_func()) == "string" and item.text_func() ~= "", "wiki menu item " .. idx .. " has text_func")

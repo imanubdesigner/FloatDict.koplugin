@@ -59,6 +59,7 @@ requireLocal("modules/reader_patches").attach(FloatingDictionary)
 requireLocal("modules/preview").attach(FloatingDictionary)
 requireLocal("modules/floating_translate").attach(FloatingDictionary)
 requireLocal("modules/floating_wikipedia").attach(FloatingDictionary)
+requireLocal("modules/wiki_fullpage").attach(FloatingDictionary)
 
 -- Plugin lifecycle -----------------------------------------------------------
 
@@ -214,6 +215,9 @@ function FloatingDictionary:onSuspend()
 	end
 	if self.closeWikipediaPopup then
 		pcall(self.closeWikipediaPopup, self)
+	end
+	if self.closeWikiFullpages then
+		pcall(self.closeWikiFullpages, self, true)
 	end
 end
 
@@ -648,6 +652,7 @@ function FloatingDictionary:destroy()
 	self:closeAllCards(false)
 	self:closeTranslatePopup()
 	self:closeWikipediaPopup()
+	self:closeWikiFullpages(true)
 	self:unpatchTranslator()
 	self:unpatchWikipedia()
 	if self.pending_word_review_task then

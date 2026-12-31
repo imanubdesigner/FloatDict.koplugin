@@ -1560,3 +1560,27 @@ msgstr "Códigos de idioma separados por vírgulas (ex.: en, pt, de). Deixe vazi
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Introduza códigos de idioma válidos (ex.: en, pt, de)."
+
+msgid "Full-screen articles"
+msgstr "Artigos em ecrã inteiro"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Abre os artigos completos da Wikipédia na vista de ecrã inteiro do FloatDict. Desative para usar a janela nativa do KOReader."
+
+msgid "No article in any other language"
+msgstr "Nenhum artigo noutro idioma"
+
+msgid "Search Wikipedia"
+msgstr "Pesquisar na Wikipédia"
+
+msgid "Save as EPUB"
+msgstr "Guardar como EPUB"
+
+msgid "Save as %1?"
+msgstr "Guardar como %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "A gravação do artigo da Wikipédia falhou ou foi interrompida."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Artigo guardado em:\n%1\n\nQuer ler agora o artigo transferido?"

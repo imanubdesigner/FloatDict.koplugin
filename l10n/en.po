@@ -1560,3 +1560,27 @@ msgstr "Comma-separated language codes (e.g. en, it, de). Leave empty for KORead
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Enter valid language codes (e.g. en, it, de)."
+
+msgid "Full-screen articles"
+msgstr "Full-screen articles"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+
+msgid "No article in any other language"
+msgstr "No article in any other language"
+
+msgid "Search Wikipedia"
+msgstr "Search Wikipedia"
+
+msgid "Save as EPUB"
+msgstr "Save as EPUB"
+
+msgid "Save as %1?"
+msgstr "Save as %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "Saving Wikipedia article failed or interrupted."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
