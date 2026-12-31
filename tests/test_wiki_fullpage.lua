@@ -407,6 +407,43 @@ T.case("Classic justify width distribution, frame geometry and uppercase source 
     T.eq(WF.toUpperUtf8(""), "", "empty string safe")
 end)
 
+T.case("Kobo Compact single-row packing decision and Square/Rounded frame geometry", function()
+    local C = requireLocal("modules/constants")
+    -- Short title + compact buttons fit on one row with full gap
+    local fits1, gap1 = WF.shouldPackCompactHeaderSingleRow(120, 200, 3, 500, 8, 6)
+    T.eq(fits1, true, "short title + 4 buttons fit on 1 row")
+    T.eq(gap1, 6, "keeps full compact gap when room allows")
+
+    -- Tight fit compresses gap down to min_gap instead of wrapping prematurely
+    local fits2, gap2 = WF.shouldPackCompactHeaderSingleRow(120, 360, 3, 500, 8, 6)
+    T.eq(fits2, true, "tight row fits after compressing gap")
+    T.check(gap2 >= 4 and gap2 <= 6, "compressed gap stays within [min_gap, button_gap]")
+
+    -- Many/wide buttons wrap to Row 2+ instead of crushing the title
+    local fits3 = WF.shouldPackCompactHeaderSingleRow(160, 480, 9, 500, 8, 6)
+    T.eq(fits3, false, "wide button set wraps below title")
+
+    -- Long title caps desired_word_w at 60% of row1_avail_w
+    local fits4 = WF.shouldPackCompactHeaderSingleRow(800, 220, 3, 500, 8, 6)
+    T.eq(fits4, false, "long title triggers clean wrap to Row 2")
+
+    -- Kobo Compact frame geometry: Square vs Rounded at 1236x1648
+    local g_sq = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_SQUARE, 2)
+    T.eq(g_sq.is_rounded, false, "Kobo Compact Square is_rounded false")
+    T.eq(g_sq.radius, 0, "Kobo Compact Square radius 0")
+    T.eq(g_sq.bordersize, 0, "Kobo Compact Square bordersize 0")
+    T.eq(g_sq.card_w, 1236, "Kobo Compact Square full width")
+    T.eq(g_sq.card_h, 1648, "Kobo Compact Square full height")
+
+    local g_rd = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_ROUNDED, 2)
+    T.eq(g_rd.is_rounded, true, "Kobo Compact Rounded is_rounded true")
+    T.check(g_rd.radius > 0, "Kobo Compact Rounded radius > 0")
+    T.eq(g_rd.bordersize, 2, "Kobo Compact Rounded border preserved")
+    T.eq(g_rd.side_margin, g_rd.vert_margin, "Kobo Compact Rounded equal margin on all 4 sides")
+    T.eq(g_rd.card_w + 2 * g_rd.side_margin, 1236, "Kobo Compact Rounded width inside screen")
+    T.eq(g_rd.card_h + 2 * g_rd.vert_margin, 1648, "Kobo Compact Rounded height inside screen")
+end)
+
 T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate icon, closes on Settings/Vocab", function()
     local C = requireLocal("modules/constants")
     local calls = {}
