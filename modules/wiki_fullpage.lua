@@ -253,6 +253,7 @@ local function getWidgetClass()
 	local Size = require("ui/size")
 	local TextWidget = require("ui/widget/textwidget")
 	local VerticalGroup = require("ui/widget/verticalgroup")
+	local VerticalSpan = require("ui/widget/verticalspan")
 	local time = require("ui/time")
 	local ButtonWidgets = requireLocal("modules/button_widgets")
 	local Styles = requireLocal("modules/styles")
@@ -373,7 +374,12 @@ local function getWidgetClass()
 				background = Blitbuffer.COLOR_BLACK,
 			})
 		end
-		local fixed_h = header:getSize().h + word_row:getSize().h + buttons:getSize().h + 3 * line_h
+		local word_to_body_span = VerticalSpan:new({ width = pad })
+		local fixed_h = header:getSize().h
+			+ word_row:getSize().h
+			+ word_to_body_span:getSize().h
+			+ buttons:getSize().h
+			+ 3 * line_h
 		local body_h = math.max(Screen:scaleBySize(100), sh - fixed_h)
 
 		local face = (Styles.getDocFontFace and Styles.getDocFontFace(plugin, font_size))
@@ -415,6 +421,7 @@ local function getWidgetClass()
 				hline(),
 				word_row,
 				hline(),
+				word_to_body_span,
 				FrameContainer:new({
 					bordersize = 0,
 					padding = 0,
