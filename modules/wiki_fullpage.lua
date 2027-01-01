@@ -215,8 +215,10 @@ function M.distributeJustifyWidths(min_widths, total_w, sep_w)
 	return widths, false
 end
 
--- Decides whether Kobo Compact's action buttons fit on the same header row
--- beside the headword without crushing the title, returning (fits, used_gap).
+-- Decides whether Kobo Compact's action buttons + EPUB fit on Row 1 beside
+-- the FULL untruncated headword, returning (fits, used_gap). Whenever the
+-- whole title cannot fit beside the buttons, returns false so buttons + EPUB
+-- wrap below instead of truncating the title.
 function M.shouldPackCompactHeaderSingleRow(word_natural_w, buttons_sum_w, gap_count, row1_avail_w, header_gap, button_gap)
 	buttons_sum_w = math.max(0, tonumber(buttons_sum_w) or 0)
 	gap_count = math.max(0, tonumber(gap_count) or 0)
@@ -226,7 +228,7 @@ function M.shouldPackCompactHeaderSingleRow(word_natural_w, buttons_sum_w, gap_c
 	if buttons_sum_w <= 0 then
 		return true, button_gap
 	end
-	local desired_word_w = math.min(math.max(0, tonumber(word_natural_w) or 0), math.floor(row1_avail_w * 0.60))
+	local desired_word_w = math.max(0, tonumber(word_natural_w) or 0)
 	local min_gap = button_gap > 0 and math.max(Screen:scaleBySize(2), math.floor(button_gap / 2)) or 0
 	local used_gap = button_gap
 	if gap_count > 0 and (buttons_sum_w + used_gap * gap_count + header_gap + desired_word_w > row1_avail_w) then

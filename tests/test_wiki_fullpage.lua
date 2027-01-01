@@ -423,17 +423,20 @@ T.case("Kobo Compact single-row packing decision and Square/Rounded frame geomet
     local fits3 = WF.shouldPackCompactHeaderSingleRow(160, 480, 9, 500, 8, 6)
     T.eq(fits3, false, "wide button set wraps below title")
 
-    -- Long title caps desired_word_w at 60% of row1_avail_w
-    local fits4 = WF.shouldPackCompactHeaderSingleRow(800, 220, 3, 500, 8, 6)
-    T.eq(fits4, false, "long title triggers clean wrap to Row 2")
+    -- Full title that does not fit beside buttons + EPUB wraps buttons below instead of truncating
+    local fits4 = WF.shouldPackCompactHeaderSingleRow(360, 110, 1, 450, 8, 6)
+    T.eq(fits4, false, "title wider than remaining slot wraps buttons + EPUB below instead of truncating")
 
-    -- Unified Row-1 chrome budget (lang + title + buttons/EPUB + lens + X):
-    -- gap_count includes the gap between EPUB and lens; long title with small EPUB fits with room to truncate safely
-    local fits5, gap5 = WF.shouldPackCompactHeaderSingleRow(900, 110, 1, 450, 8, 6)
-    T.eq(fits5, true, "long title + EPUB only fits on unified single row with safe truncation budget")
-    T.eq(gap5, 6, "unified single row preserves full gap when room allows")
-    local word_slot_w = 450 - 110 - gap5 - 8
-    T.check(word_slot_w >= math.floor(450 * 0.60), "truncated title retains >= 60% of Row-1 space")
+    -- Very long title even with EPUB only also wraps EPUB below so title gets maximum Row-1 width
+    local fits5 = WF.shouldPackCompactHeaderSingleRow(900, 110, 1, 450, 8, 6)
+    T.eq(fits5, false, "very long title wraps EPUB below instead of sharing Row 1")
+
+    -- Full title that fits intact beside EPUB stays on single Row 1 with zero truncation
+    local fits6, gap6 = WF.shouldPackCompactHeaderSingleRow(320, 110, 1, 450, 8, 6)
+    T.eq(fits6, true, "full title + EPUB stays on single Row 1 when whole title fits")
+    T.eq(gap6, 6, "keeps full gap when whole title + EPUB fit")
+    local word_slot_w = 450 - 110 - gap6 - 8
+    T.check(word_slot_w >= 320, "Row-1 slot holds the entire untruncated title")
 
     -- Kobo Compact frame geometry: Square vs Rounded at 1236x1648
     local g_sq = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_SQUARE, 2)
