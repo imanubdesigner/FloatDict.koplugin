@@ -562,6 +562,26 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(sb_text_only.text, "Search", "Search-in-book keeps Text mode unchanged")
     T.eq(sb_text_only.icon_file, nil, "Search-in-book Text mode does not force an icon")
 
+    -- Bad plugin.path falls back to BUNDLED_ICONS_DIR and still resolves Fulltext Search.svg
+    local sb_bad_path = WF.resolveActionSpec({
+        path = "/nonexistent/floatdict/path",
+        getActionIconSpec = function() return { icon_file = "/custom/Search.svg" } end,
+    }, C.ACTION_SEARCH_BOOK, "Search")
+    T.check(sb_bad_path.icon_file:match("Fulltext Search%.svg$") ~= nil,
+        "Search-in-book falls back to BUNDLED_ICONS_DIR when plugin.path lacks icons")
+
+    -- External buttons (ext:) whose icon resolves to Search.svg / appbar.search also swap to Fulltext Search.svg
+    local ext_search_spec = WF.applyFullpageIconOverride({ path = T.plugin }, "ext:koassistant_cerca", {
+        icon_file = T.plugin .. "/floatingdictionary-images/Search.svg",
+    })
+    T.check(ext_search_spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
+        "External button using Search.svg swaps to Fulltext Search.svg in full-wiki")
+    local ext_icon_spec = WF.applyFullpageIconOverride({ path = T.plugin }, "ext:custom_search", {
+        icon = "appbar.search",
+    })
+    T.check(ext_icon_spec.icon_file:match("Fulltext Search%.svg$") ~= nil and ext_icon_spec.icon == nil,
+        "External button using appbar.search swaps to Fulltext Search.svg in full-wiki")
+
     -- Translate sends ONLY intro (never full article) and does not close full-wiki
     by_id[C.ACTION_TRANSLATE].callback()
     T.eq(calls[#calls][1], "translate", "translate called")

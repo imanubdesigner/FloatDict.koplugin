@@ -270,17 +270,32 @@ function M.wrapButtonWidths(widths, max_w, gap)
 end
 
 local function resolveBundledIcon(plugin, base_name)
-	local dir = (plugin and type(plugin.path) == "string" and plugin.path ~= "")
-		and (plugin.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME)
-		or BUNDLED_ICONS_DIR
+	local dirs = {}
+	if plugin and type(plugin.getDefaultCustomIconsDir) == "function" then
+		local ok_d, d = pcall(plugin.getDefaultCustomIconsDir, plugin)
+		if ok_d and type(d) == "string" and d ~= "" then
+			table.insert(dirs, d)
+		end
+	end
+	if plugin and type(plugin.path) == "string" and plugin.path ~= "" then
+		local d = plugin.path .. "/" .. C.CUSTOM_ICONS_DIR_NAME
+		if dirs[1] ~= d then
+			table.insert(dirs, d)
+		end
+	end
+	if BUNDLED_ICONS_DIR ~= "" and dirs[#dirs] ~= BUNDLED_ICONS_DIR then
+		table.insert(dirs, BUNDLED_ICONS_DIR)
+	end
 	local icon_set = G_reader_settings and G_reader_settings:readSetting(C.SETTING_ICON_SET) or nil
 	local candidates = icon_set == C.ICON_SET_DUOTONE
 		and { base_name .. " (Duotone).svg", base_name .. ".svg" }
 		or { base_name .. ".svg" }
-	for _idx, filename in ipairs(candidates) do
-		local path = dir .. "/" .. filename
-		if U.fileExists(path) then
-			return path
+	for _d, dir in ipairs(dirs) do
+		for _idx, filename in ipairs(candidates) do
+			local path = dir .. "/" .. filename
+			if U.fileExists(path) then
+				return path
+			end
 		end
 	end
 	return nil
@@ -297,16 +312,26 @@ local function isTranslateHeaderIcon(icon_file)
 		or base == "translator (duotone).svg"
 end
 
--- Resolves an action's icon/text spec for full-wiki. Because the top-left
--- other-languages button uses Translate.svg (overlapping A/文 tiles in
--- Duotone), if the configurable Translate button would resolve to that same
--- motif (Translate or Translator), swap only in full-wiki to the visually
--- distinct bundled Language.svg globe icon (respecting Line/Duotone).
--- Likewise, because the header already shows Search.svg as the Wikipedia
--- search lens, always use the distinct bundled Fulltext Search.svg (Line or
--- Duotone) for Search-in-book when rendered as an icon across all layouts.
-function M.resolveActionSpec(plugin, action_id, fallback_text)
-	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
+local function isSearchHeaderIcon(icon_file)
+	if type(icon_file) ~= "string" then
+		return false
+	end
+	local base = (icon_file:match("([^/\\]+)$") or icon_file):lower()
+	return base == "search.svg"
+		or base == "search (duotone).svg"
+		or base == "lupa.svg"
+		or base == "lupa (duotone).svg"
+end
+
+-- Applies full-wiki icon disambiguation to an already-resolved action spec
+-- (shared by built-in actions and external `ext:` buttons):
+-- 1. Top-left languages uses Translate.svg -> swap Translate/Translator on
+--    ACTION_TRANSLATE to Language.svg (globe).
+-- 2. Header Wikipedia-search lens uses Search.svg -> swap ACTION_SEARCH_BOOK
+--    (whenever rendered as an icon) and any action/external button whose icon
+--    resolves to the Search/LUPA/appbar.search lens to Fulltext Search.svg
+--    (respecting Line/Duotone), while leaving Text mode intact.
+function M.applyFullpageIconOverride(plugin, action_id, spec)
 	if type(spec) ~= "table" then
 		return spec
 	end
@@ -321,7 +346,9 @@ function M.resolveActionSpec(plugin, action_id, fallback_text)
 			return copy
 		end
 	end
-	if action_id == C.ACTION_SEARCH_BOOK and (spec.icon_file or spec.icon) then
+	local is_search_icon = (spec.icon_file ~= nil and isSearchHeaderIcon(spec.icon_file))
+		or (spec.icon == C.ICON_SEARCH)
+	if (action_id == C.ACTION_SEARCH_BOOK and (spec.icon_file or spec.icon)) or is_search_icon then
 		local alt = resolveBundledIcon(plugin, "Fulltext Search")
 		if alt then
 			local copy = {}
@@ -334,6 +361,11 @@ function M.resolveActionSpec(plugin, action_id, fallback_text)
 		end
 	end
 	return spec
+end
+
+function M.resolveActionSpec(plugin, action_id, fallback_text)
+	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
+	return M.applyFullpageIconOverride(plugin, action_id, spec)
 end
 
 -- Shared action builder used by all 4 full-wiki layouts.
@@ -489,6 +521,7 @@ function M.buildActions(plugin, ctx)
 			local candidate = getExternalCandidate(action_id)
 			if candidate then
 				local entry = CardRenderer.buildExternalButtonEntry(plugin, action_id, candidate, runExternal)
+				entry.spec = M.applyFullpageIconOverride(plugin, action_id, entry.spec)
 				entry.label = (entry.spec and entry.spec.text) or candidate.menu_text or candidate.text or action_id:sub(5)
 				table.insert(actions, entry)
 			end
