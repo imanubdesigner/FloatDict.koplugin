@@ -1292,9 +1292,11 @@ local function getWidgetClass()
 	end
 
 	-- Layout 3: Kobo Compact (independent full-wiki style).
-	-- Moves all action buttons + EPUB into the header row beside the bold-italic
-	-- title (wrapping cleanly onto a second header row under the title when the
-	-- title or buttons do not fit on one row) and omits the bottom footer bar.
+	-- Single unified header row with no separate top utility bar:
+	--   [languages] [bold-italic title] [action buttons] [EPUB] [lens] [X]
+	-- When the action buttons + EPUB do not fit beside the title on Row 1,
+	-- they wrap cleanly onto Row 2+ below while languages, title, lens and X
+	-- stay anchored on Row 1. Omits the bottom footer bar.
 	local function buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 		local plugin, result = self.plugin, self.result
 		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT)
@@ -1307,11 +1309,6 @@ local function getWidgetClass()
 
 		local min_touch = Screen:scaleBySize(44)
 		local chrome_icon = math.min(Screen:scaleBySize(26), button_icon_size)
-		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
-		local chrome_btn_h = min_touch
-
-		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
-
 		local compact_icon_size = math.floor(button_icon_size * (layout.button_icon_scale or 1))
 		local compact_h = math.max(
 			min_touch,
@@ -1319,13 +1316,67 @@ local function getWidgetClass()
 			compact_icon_size + Screen:scaleBySize(4)
 		)
 		local button_gap = layout.button_compact_gap or Screen:scaleBySize(6)
+		local lang_gap = Screen:scaleBySize(6)
 		local header_gap = Screen:scaleBySize(8)
+		local chrome_gap = button_gap
 		local row_v_gap = Screen:scaleBySize(4)
 
-		local lens_btn = makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
+		-- Fixed Row-1 chrome: languages flush left, lens + X flush right.
+		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_btn = PreviewButton:new({
+			icon_file = lang_icon,
+			icon = (not lang_icon) and "appbar.menu" or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = nil,
+			auto_width = true,
+			height = compact_h,
+			padding_left = 0,
+			padding_right = Size.padding.button,
+			callback = function() return showOtherLanguagesMenu(self) end,
+			show_parent = self,
+		})
+		local lens_icon = resolveBundledIcon(plugin, "Search")
+		local lens_btn = PreviewButton:new({
+			icon_file = lens_icon,
+			icon = (not lens_icon) and "appbar.search" or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = nil,
+			auto_width = true,
+			height = compact_h,
+			padding_left = Size.padding.button,
+			padding_right = Size.padding.button,
+			callback = function() return showSearchDialog(self) end,
+			show_parent = self,
+		})
+		local close_spec = CardRenderer.getPinnedCloseIconInfo(plugin)
+		local close_icon_file = (close_spec and close_spec.icon_file) or resolveBundledIcon(plugin, "Close")
+		local close_fallback = (close_spec and close_spec.icon) or C.ICON_CLOSE
+		local close_btn = PreviewButton:new({
+			icon_file = close_icon_file,
+			icon = (not close_icon_file) and close_fallback or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = nil,
+			auto_width = true,
+			height = compact_h,
+			padding_left = Size.padding.button,
+			padding_right = 0,
+			callback = function() return self:onClose() end,
+			hold_callback = function() return self:onHoldClose() end,
+			show_parent = self,
+		})
+
+		local lang_sz = lang_btn:getSize()
+		local lang_w = (lang_sz and lang_sz.w) or chrome_icon
+		local lang_h = (lang_sz and lang_sz.h) or compact_h
 		local lens_sz = lens_btn:getSize()
-		local lens_w = (lens_sz and lens_sz.w) or chrome_btn_w
-		local lens_h = (lens_sz and lens_sz.h) or chrome_btn_h
+		local lens_w = (lens_sz and lens_sz.w) or chrome_icon
+		local lens_h = (lens_sz and lens_sz.h) or compact_h
+		local close_sz = close_btn:getSize()
+		local close_w = (close_sz and close_sz.w) or chrome_icon
+		local close_h = (close_sz and close_sz.h) or compact_h
 
 		local header_entries = {}
 		for _idx, entry in ipairs(actions) do
@@ -1398,10 +1449,11 @@ local function getWidgetClass()
 		local word_natural_w = (word_probe_sz and word_probe_sz.w) or 0
 		word_probe:free()
 
-		local gap_count = math.max(0, #built - 1)
-		local lens_left_pad = math.max(0, lens_w - chrome_icon)
-		local lens_slot_gap = (#built > 0) and math.max(0, button_gap + Size.padding.button - lens_left_pad) or 0
-		local row1_avail_w = math.max(1, content_w - lens_w - lens_slot_gap)
+		local left_chrome_w = lang_w + lang_gap
+		local right_chrome_w = lens_w + chrome_gap + close_w
+		local row1_avail_w = math.max(1, content_w - left_chrome_w - right_chrome_w)
+		-- Include the gap between the last button (EPUB) and the lens button.
+		local gap_count = #built
 
 		local fits_single, single_gap = M.shouldPackCompactHeaderSingleRow(
 			word_natural_w, sum_btns_w, gap_count, row1_avail_w, header_gap, button_gap
@@ -1409,66 +1461,89 @@ local function getWidgetClass()
 
 		local header_block
 		if fits_single then
-			local packed = {}
-			for idx, btn in ipairs(built) do
-				if idx > 1 and single_gap > 0 then
-					table.insert(packed, HorizontalSpan:new({ width = single_gap }))
+			local btns_group = nil
+			local btns_w = 0
+			local btns_h = 0
+			local lens_slot_gap = 0
+			if #built > 0 then
+				local packed = {}
+				for idx, btn in ipairs(built) do
+					if idx > 1 and single_gap > 0 then
+						table.insert(packed, HorizontalSpan:new({ width = single_gap }))
+					end
+					table.insert(packed, btn)
 				end
-				table.insert(packed, btn)
+				btns_group = HorizontalGroup:new(packed)
+				local btns_sz = btns_group:getSize()
+				btns_w = (btns_sz and btns_sz.w) or (sum_btns_w + single_gap * math.max(0, #built - 1))
+				btns_h = (btns_sz and btns_sz.h) or compact_h
+				lens_slot_gap = single_gap
 			end
-			local btns_group = HorizontalGroup:new(packed)
-			local btns_sz = btns_group:getSize()
-			local btns_w = (btns_sz and btns_sz.w) or (sum_btns_w + single_gap * gap_count)
-			local btns_h = (btns_sz and btns_sz.h) or compact_h
 
-			local word_max_w = math.max(1, row1_avail_w - btns_w - header_gap)
+			local word_slot_w = math.max(0, row1_avail_w - btns_w - lens_slot_gap - header_gap)
 			local word_widget = TextWidget:new({
 				text = result.word or "",
 				face = title_face,
 				bold = not title_is_bold,
-				max_width = word_max_w,
+				max_width = math.max(1, word_slot_w),
 			})
-			local word_sz = word_widget:getSize()
-			local word_w = (word_sz and word_sz.w) or 0
-			local word_h = (word_sz and word_sz.h) or lens_h
-			local row_h = math.max(word_h, btns_h, lens_h)
-			local spacer_w = math.max(0, content_w - word_w - btns_w - lens_slot_gap - lens_w)
+			local word_h = (word_widget:getSize() and word_widget:getSize().h) or compact_h
+			local row_h = math.max(lang_h, word_h, btns_h, lens_h, close_h)
 
 			local row_items = {
 				HorizontalSpan:new({ width = pad_l }),
-				centerVertically(word_widget, word_h, row_h),
-				HorizontalSpan:new({ width = spacer_w }),
-				centerVertically(btns_group, btns_h, row_h),
+				centerVertically(lang_btn, lang_h, row_h),
+				HorizontalSpan:new({ width = lang_gap }),
+				LeftContainer:new({
+					dimen = Geom:new({ w = word_slot_w, h = row_h }),
+					word_widget,
+				}),
+				HorizontalSpan:new({ width = header_gap }),
 			}
-			if lens_slot_gap > 0 then
-				table.insert(row_items, HorizontalSpan:new({ width = lens_slot_gap }))
+			if btns_group then
+				table.insert(row_items, centerVertically(btns_group, btns_h, row_h))
+				if lens_slot_gap > 0 then
+					table.insert(row_items, HorizontalSpan:new({ width = lens_slot_gap }))
+				end
 			end
 			table.insert(row_items, centerVertically(lens_btn, lens_h, row_h))
+			if chrome_gap > 0 then
+				table.insert(row_items, HorizontalSpan:new({ width = chrome_gap }))
+			end
+			table.insert(row_items, centerVertically(close_btn, close_h, row_h))
 			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
 			header_block = HorizontalGroup:new(row_items)
 			self._header_button_rows = 1
 		else
-			-- Overflow: Row 1 keeps bold-italic title + flush-right lens; Row 2+
-			-- packs action buttons + EPUB left-aligned inside content_w.
-			local word_max_w = math.max(1, content_w - lens_w - header_gap)
+			-- Overflow: Row 1 keeps languages + bold-italic title (bounded so it
+			-- never overlaps) + lens + X; Row 2+ packs action buttons + EPUB
+			-- left-aligned inside content_w.
+			local word_max_w = math.max(1, row1_avail_w - header_gap)
 			local word_widget = TextWidget:new({
 				text = result.word or "",
 				face = title_face,
 				bold = not title_is_bold,
 				max_width = word_max_w,
 			})
-			local word_h = (word_widget:getSize() and word_widget:getSize().h) or lens_h
-			local row1_h = math.max(word_h, lens_h)
-			local row1 = HorizontalGroup:new({
+			local word_h = (word_widget:getSize() and word_widget:getSize().h) or compact_h
+			local row1_h = math.max(lang_h, word_h, lens_h, close_h)
+			local row1_items = {
 				HorizontalSpan:new({ width = pad_l }),
+				centerVertically(lang_btn, lang_h, row1_h),
+				HorizontalSpan:new({ width = lang_gap }),
 				LeftContainer:new({
 					dimen = Geom:new({ w = word_max_w, h = row1_h }),
 					word_widget,
 				}),
 				HorizontalSpan:new({ width = header_gap }),
 				centerVertically(lens_btn, lens_h, row1_h),
-				HorizontalSpan:new({ width = pad_r }),
-			})
+			}
+			if chrome_gap > 0 then
+				table.insert(row1_items, HorizontalSpan:new({ width = chrome_gap }))
+			end
+			table.insert(row1_items, centerVertically(close_btn, close_h, row1_h))
+			table.insert(row1_items, HorizontalSpan:new({ width = pad_r }))
+			local row1 = HorizontalGroup:new(row1_items)
 
 			local wrapped = M.wrapButtonWidths(widths, content_w, button_gap)
 			local header_vg = {
@@ -1509,6 +1584,8 @@ local function getWidgetClass()
 			header_block = VerticalGroup:new(header_vg)
 			self._header_button_rows = #wrapped
 		end
+		self._has_top_bar = false
+		self._header_single_row = fits_single
 		self.header_buttons_widget = header_block
 		self.footer_widget = nil
 		self._footer_row_count = 0
@@ -1556,7 +1633,6 @@ local function getWidgetClass()
 		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
 
 		local fixed_h = pad_top:getSize().h
-			+ top_bar:getSize().h
 			+ header_block:getSize().h
 			+ header_sep_top:getSize().h
 			+ sep_h
@@ -1573,7 +1649,6 @@ local function getWidgetClass()
 		local rows = {
 			align = "left",
 			pad_top,
-			top_bar,
 			header_block,
 			header_sep_top,
 			header_sep,

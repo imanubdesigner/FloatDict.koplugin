@@ -427,6 +427,14 @@ T.case("Kobo Compact single-row packing decision and Square/Rounded frame geomet
     local fits4 = WF.shouldPackCompactHeaderSingleRow(800, 220, 3, 500, 8, 6)
     T.eq(fits4, false, "long title triggers clean wrap to Row 2")
 
+    -- Unified Row-1 chrome budget (lang + title + buttons/EPUB + lens + X):
+    -- gap_count includes the gap between EPUB and lens; long title with small EPUB fits with room to truncate safely
+    local fits5, gap5 = WF.shouldPackCompactHeaderSingleRow(900, 110, 1, 450, 8, 6)
+    T.eq(fits5, true, "long title + EPUB only fits on unified single row with safe truncation budget")
+    T.eq(gap5, 6, "unified single row preserves full gap when room allows")
+    local word_slot_w = 450 - 110 - gap5 - 8
+    T.check(word_slot_w >= math.floor(450 * 0.60), "truncated title retains >= 60% of Row-1 space")
+
     -- Kobo Compact frame geometry: Square vs Rounded at 1236x1648
     local g_sq = WF.computeFrameGeometry(1236, 1648, C.POPUP_STYLE_KOBO_COMPACT, C.POPUP_CORNERS_SQUARE, 2)
     T.eq(g_sq.is_rounded, false, "Kobo Compact Square is_rounded false")
