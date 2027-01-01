@@ -239,6 +239,12 @@ function M.shouldPackCompactHeaderSingleRow(word_natural_w, buttons_sum_w, gap_c
 	return fits, used_gap
 end
 
+-- True when a text selection must open the Dictionary (else Wikipedia).
+function M.selectionGoesToDictionary(text, long_hold)
+	local multi = type(text) == "string" and U.trim(text):find("%s") ~= nil
+	return (long_hold and true or false) == multi
+end
+
 -- Packs item widths left-to-right into rows whose total width (including
 -- inter-item `gap`) never exceeds `max_w`. An item wider than `max_w` gets
 -- its own row so callers can clamp it without overflowing.
@@ -1930,8 +1936,10 @@ local function getWidgetClass()
 								end
 							end
 						end
-						-- Short hold: same domain (Wikipedia); long hold (>= 3s): switch to Dictionary.
-						self:lookupSelection(text, hold_duration ~= nil and hold_duration >= time.s(3))
+						-- One word: short hold Dictionary, long hold (>= 3s) Wikipedia.
+						-- Several words: short hold Wikipedia, long hold Dictionary.
+						local long_hold = hold_duration ~= nil and hold_duration >= time.s(3)
+						self:lookupSelection(text, M.selectionGoesToDictionary(text, long_hold))
 					end,
 				},
 			}

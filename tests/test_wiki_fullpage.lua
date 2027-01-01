@@ -206,6 +206,14 @@ T.case("windows stack; callback once; session clears only when empty", function(
     T.eq(session_cleared, cleared_before + 1, "session cleared once stack empty")
 end)
 
+T.case("selection routing: word short=Dictionary long=Wikipedia, phrase inverse", function()
+    T.eq(WF.selectionGoesToDictionary("fiume", false), true, "word short -> Dictionary")
+    T.eq(WF.selectionGoesToDictionary("fiume", true), false, "word long -> Wikipedia")
+    T.eq(WF.selectionGoesToDictionary("il fiume Tevere", false), false, "phrase short -> Wikipedia")
+    T.eq(WF.selectionGoesToDictionary("il fiume Tevere", true), true, "phrase long -> Dictionary")
+    T.eq(WF.selectionGoesToDictionary("  fiume ", false), true, "padding ignored")
+end)
+
 T.case("text selection fires Wikipedia on short hold and Dictionary on long hold", function()
     plugin:closeWikiFullpages()
     events = {}
