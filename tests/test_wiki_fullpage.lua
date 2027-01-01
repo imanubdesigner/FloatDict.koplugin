@@ -619,5 +619,74 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(calls[#calls][1], "epub", "EPUB callback ran")
 end)
 
+-- Bug: a button showing the Fulltext Search icon (built-in Search-in-book or an
+-- ext: button whose icon resolves to Search) left the article open behind the
+-- search. Every such button must close all full-wiki windows BEFORE searching.
+T.case("Fulltext Search buttons close every full-wiki window before the search runs", function()
+    local C = requireLocal("modules/constants")
+    local events = {}
+    local open_windows = 2
+
+    local ext_candidate = {
+        id = "koassistant_cerca",
+        text = "Search",
+        callback = function() table.insert(events, { "ext_search", open_windows }) end,
+        hold_callback = function() table.insert(events, { "ext_search_hold", open_windows }) end,
+    }
+    local search_plugin = {
+        path = T.plugin,
+        ui = { dictionary = {}, highlight = { selected_text = { pos0 = 1, pos1 = 2 } } },
+        getContextVisibleActions = function()
+            return { { id = C.ACTION_SEARCH_BOOK }, { id = "ext:koassistant_cerca" } }
+        end,
+        getActionIconSpec = function()
+            return { icon_file = T.plugin .. "/floatingdictionary-images/Search.svg" }
+        end,
+        getExternalButtonKey = function(_, c) return c.id end,
+        discoverContextExternalButtons = function() return { ext_candidate } end,
+        runExternalButtonCallback = function(_, _d, candidate, is_hold, _s, opts)
+            local cb = (is_hold and candidate.hold_callback) or candidate.callback
+            cb()
+            opts.close_card()
+            return true
+        end,
+        showSearchDialog = function(_, w) table.insert(events, { "search_book", open_windows, w }) end,
+    }
+
+    local actions = WF.buildActions(search_plugin, {
+        result = { word = "Rome", dict = "Wikipedia EN", definition = "Rome is a city.", lang = "en" },
+        close_all = function(no_clear)
+            open_windows = 0
+            table.insert(events, { "close_all", no_clear and true or false })
+        end,
+        save_epub = function() end,
+    })
+    local by_id = {}
+    for _, a in ipairs(actions) do
+        by_id[a.id] = a
+    end
+    T.check(by_id[C.ACTION_SEARCH_BOOK] ~= nil and by_id["ext:koassistant_cerca"] ~= nil, "both search buttons built")
+    T.check(by_id["ext:koassistant_cerca"].spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
+        "ext search button wears the Fulltext Search icon")
+
+    by_id[C.ACTION_SEARCH_BOOK].callback()
+    local found
+    for _, e in ipairs(events) do
+        if e[1] == "search_book" then found = e end
+    end
+    T.check(found ~= nil and found[2] == 0, "Search-in-book runs only after all full-wiki windows are closed")
+
+    open_windows, events = 2, {}
+    by_id["ext:koassistant_cerca"].callback()
+    T.eq(events[1][1], "close_all", "ext search: windows closed first")
+    T.eq(events[2][1], "ext_search", "ext search callback runs after close")
+    T.eq(events[2][2], 0, "ext search callback sees no open full-wiki window")
+
+    open_windows, events = 2, {}
+    by_id["ext:koassistant_cerca"].hold_callback()
+    T.eq(events[1][1], "close_all", "ext search hold: windows closed first")
+    T.eq(events[2][2], 0, "ext search hold callback sees no open full-wiki window")
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")

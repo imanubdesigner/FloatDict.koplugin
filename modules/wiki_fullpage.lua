@@ -359,6 +359,7 @@ function M.applyFullpageIconOverride(plugin, action_id, spec)
 			end
 			copy.icon_file = alt
 			copy.icon = nil
+			copy.is_fulltext_search = true
 			return copy
 		end
 	end
@@ -517,6 +518,24 @@ function M.buildActions(plugin, ctx)
 		"wikipedia"
 	)
 
+	-- A button wearing the Fulltext Search icon searches the book, not the
+	-- article: close every full-wiki window first (no_clear keeps the selection
+	-- that ext: callbacks read).
+	local function closeBeforeSearch(entry)
+		if not (entry.spec and entry.spec.is_fulltext_search) or entry.id == C.ACTION_SEARCH_BOOK then
+			return entry
+		end
+		local function wrap(fn)
+			return fn and function(...)
+				close_all(true)
+				return fn(...)
+			end or nil
+		end
+		entry.callback = wrap(entry.callback)
+		entry.hold_callback = wrap(entry.hold_callback)
+		return entry
+	end
+
 	local actions = {}
 	for _idx, action_id in ipairs(visible_ids) do
 		if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
@@ -525,18 +544,18 @@ function M.buildActions(plugin, ctx)
 				local entry = CardRenderer.buildExternalButtonEntry(plugin, action_id, candidate, runExternal)
 				entry.spec = M.applyFullpageIconOverride(plugin, action_id, entry.spec)
 				entry.label = (entry.spec and entry.spec.text) or candidate.menu_text or candidate.text or action_id:sub(5)
-				table.insert(actions, entry)
+				table.insert(actions, closeBeforeSearch(entry))
 			end
 		else
 			local def = spec_by_id[action_id]
 			if def then
-				table.insert(actions, {
+				table.insert(actions, closeBeforeSearch({
 					id = action_id,
 					label = def.label,
 					spec = M.resolveActionSpec(plugin, action_id, def.label),
 					needs_network = def.needs_network or nil,
 					callback = def.callback,
-				})
+				}))
 			end
 		end
 	end
