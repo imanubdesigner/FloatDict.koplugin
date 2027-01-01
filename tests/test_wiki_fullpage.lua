@@ -488,8 +488,6 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
         getActionIconSpec = function(_, id)
             if id == C.ACTION_TRANSLATE then
                 return { icon_file = T.plugin .. "/floatingdictionary-images/Translate.svg" }
-            elseif id == C.ACTION_SEARCH_BOOK then
-                return { icon_file = T.plugin .. "/floatingdictionary-images/Search.svg" }
             end
             return { text = id }
         end,
@@ -529,7 +527,8 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(by_id[C.ACTION_CLOSE_POPUP], nil, "Close button excluded (fixed X in header)")
     T.eq(by_id[C.ACTION_NAV_PREV], nil, "Prev excluded")
     T.eq(by_id[C.ACTION_NAV_NEXT], nil, "Next excluded")
-    T.eq(#actions, 10, "all 10 full-wiki actions present when enabled with selection")
+    T.eq(by_id[C.ACTION_SEARCH_BOOK], nil, "Search-in-book excluded (title lens searches Wikipedia)")
+    T.eq(#actions, 9, "all 9 full-wiki actions present when enabled with selection")
 
     T.eq(epub_action.label, "EPUB", "EPUB label distinct from Save")
     T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")
@@ -542,48 +541,7 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     local tr_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_TRANSLATE, "Translate")
     T.check(tr_duotone_spec.icon_file:match("Language %(Duotone%)%.svg$") ~= nil,
         "Translate bar icon in Duotone resolves to distinct Language (Duotone).svg globe")
-
-    -- Search-in-book uses distinct Fulltext Search.svg (Line and Duotone) across all layouts
-    T.check(by_id[C.ACTION_SEARCH_BOOK].spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
-        "Search-in-book icon in Line resolves to Fulltext Search.svg in full-wiki")
-    local sb_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_SEARCH_BOOK, "Search")
-    T.check(sb_duotone_spec.icon_file:match("Fulltext Search %(Duotone%)%.svg$") ~= nil,
-        "Search-in-book icon in Duotone resolves to Fulltext Search (Duotone).svg in full-wiki")
     settings[C.SETTING_ICON_SET] = saved_icon_set
-
-    -- KOReader icon fallback for Search-in-book also swaps to Fulltext Search.svg, while Text mode stays text
-    local sb_icon_fallback = WF.resolveActionSpec({
-        path = T.plugin,
-        getActionIconSpec = function() return { icon = "appbar.search" } end,
-    }, C.ACTION_SEARCH_BOOK, "Search")
-    T.check(sb_icon_fallback.icon_file:match("Fulltext Search%.svg$") ~= nil and sb_icon_fallback.icon == nil,
-        "Search-in-book KOReader icon fallback swaps to Fulltext Search.svg")
-    local sb_text_only = WF.resolveActionSpec({
-        path = T.plugin,
-        getActionIconSpec = function() return { text = "Search" } end,
-    }, C.ACTION_SEARCH_BOOK, "Search")
-    T.eq(sb_text_only.text, "Search", "Search-in-book keeps Text mode unchanged")
-    T.eq(sb_text_only.icon_file, nil, "Search-in-book Text mode does not force an icon")
-
-    -- Bad plugin.path falls back to BUNDLED_ICONS_DIR and still resolves Fulltext Search.svg
-    local sb_bad_path = WF.resolveActionSpec({
-        path = "/nonexistent/floatdict/path",
-        getActionIconSpec = function() return { icon_file = "/custom/Search.svg" } end,
-    }, C.ACTION_SEARCH_BOOK, "Search")
-    T.check(sb_bad_path.icon_file:match("Fulltext Search%.svg$") ~= nil,
-        "Search-in-book falls back to BUNDLED_ICONS_DIR when plugin.path lacks icons")
-
-    -- External buttons (ext:) whose icon resolves to Search.svg / appbar.search also swap to Fulltext Search.svg
-    local ext_search_spec = WF.applyFullpageIconOverride({ path = T.plugin }, "ext:koassistant_cerca", {
-        icon_file = T.plugin .. "/floatingdictionary-images/Search.svg",
-    })
-    T.check(ext_search_spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
-        "External button using Search.svg swaps to Fulltext Search.svg in full-wiki")
-    local ext_icon_spec = WF.applyFullpageIconOverride({ path = T.plugin }, "ext:custom_search", {
-        icon = "appbar.search",
-    })
-    T.check(ext_icon_spec.icon_file:match("Fulltext Search%.svg$") ~= nil and ext_icon_spec.icon == nil,
-        "External button using appbar.search swaps to Fulltext Search.svg in full-wiki")
 
     -- Translate sends ONLY intro (never full article) and does not close full-wiki
     by_id[C.ACTION_TRANSLATE].callback()
@@ -617,75 +575,6 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     -- EPUB callback fires
     epub_action.callback()
     T.eq(calls[#calls][1], "epub", "EPUB callback ran")
-end)
-
--- Bug: a button showing the Fulltext Search icon (built-in Search-in-book or an
--- ext: button whose icon resolves to Search) left the article open behind the
--- search. Every such button must close all full-wiki windows BEFORE searching.
-T.case("Fulltext Search buttons close every full-wiki window before the search runs", function()
-    local C = requireLocal("modules/constants")
-    local events = {}
-    local open_windows = 2
-
-    local ext_candidate = {
-        id = "koassistant_cerca",
-        text = "Search",
-        callback = function() table.insert(events, { "ext_search", open_windows }) end,
-        hold_callback = function() table.insert(events, { "ext_search_hold", open_windows }) end,
-    }
-    local search_plugin = {
-        path = T.plugin,
-        ui = { dictionary = {}, highlight = { selected_text = { pos0 = 1, pos1 = 2 } } },
-        getContextVisibleActions = function()
-            return { { id = C.ACTION_SEARCH_BOOK }, { id = "ext:koassistant_cerca" } }
-        end,
-        getActionIconSpec = function()
-            return { icon_file = T.plugin .. "/floatingdictionary-images/Search.svg" }
-        end,
-        getExternalButtonKey = function(_, c) return c.id end,
-        discoverContextExternalButtons = function() return { ext_candidate } end,
-        runExternalButtonCallback = function(_, _d, candidate, is_hold, _s, opts)
-            local cb = (is_hold and candidate.hold_callback) or candidate.callback
-            cb()
-            opts.close_card()
-            return true
-        end,
-        showSearchDialog = function(_, w) table.insert(events, { "search_book", open_windows, w }) end,
-    }
-
-    local actions = WF.buildActions(search_plugin, {
-        result = { word = "Rome", dict = "Wikipedia EN", definition = "Rome is a city.", lang = "en" },
-        close_all = function(no_clear)
-            open_windows = 0
-            table.insert(events, { "close_all", no_clear and true or false })
-        end,
-        save_epub = function() end,
-    })
-    local by_id = {}
-    for _, a in ipairs(actions) do
-        by_id[a.id] = a
-    end
-    T.check(by_id[C.ACTION_SEARCH_BOOK] ~= nil and by_id["ext:koassistant_cerca"] ~= nil, "both search buttons built")
-    T.check(by_id["ext:koassistant_cerca"].spec.icon_file:match("Fulltext Search%.svg$") ~= nil,
-        "ext search button wears the Fulltext Search icon")
-
-    by_id[C.ACTION_SEARCH_BOOK].callback()
-    local found
-    for _, e in ipairs(events) do
-        if e[1] == "search_book" then found = e end
-    end
-    T.check(found ~= nil and found[2] == 0, "Search-in-book runs only after all full-wiki windows are closed")
-
-    open_windows, events = 2, {}
-    by_id["ext:koassistant_cerca"].callback()
-    T.eq(events[1][1], "close_all", "ext search: windows closed first")
-    T.eq(events[2][1], "ext_search", "ext search callback runs after close")
-    T.eq(events[2][2], 0, "ext search callback sees no open full-wiki window")
-
-    open_windows, events = 2, {}
-    by_id["ext:koassistant_cerca"].hold_callback()
-    T.eq(events[1][1], "close_all", "ext search hold: windows closed first")
-    T.eq(events[2][2], 0, "ext search hold callback sees no open full-wiki window")
 end)
 
 plugin:unpatchWikipedia()
