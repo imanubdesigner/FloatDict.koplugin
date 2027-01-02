@@ -536,19 +536,20 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(by_id[C.ACTION_NAV_PREV], nil, "Prev excluded")
     T.eq(by_id[C.ACTION_NAV_NEXT], nil, "Next excluded")
     T.eq(by_id[C.ACTION_SEARCH_BOOK], nil, "Search-in-book excluded (title lens searches Wikipedia)")
-    T.eq(#actions, 9, "all 9 full-wiki actions present when enabled with selection")
+    T.eq(by_id[C.ACTION_SEARCH_DICT], nil, "Search-in-dictionary excluded (title lens already in header)")
+    T.eq(#actions, 8, "all 8 full-wiki actions present when enabled with selection")
 
     T.eq(epub_action.label, "EPUB", "EPUB label distinct from Save")
     T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")
-    T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Language%.svg$") ~= nil,
-        "Translate bar icon swapped to distinct Language.svg globe in full-wiki")
+    T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Translate Text%.svg$") ~= nil,
+        "Translate bar icon swapped to distinct Translate Text.svg in full-wiki")
 
-    -- Duotone also resolves to the distinct Language (Duotone).svg globe
+    -- Duotone also resolves to the distinct Translate Text (Duotone).svg icon
     local saved_icon_set = settings[C.SETTING_ICON_SET]
     settings[C.SETTING_ICON_SET] = C.ICON_SET_DUOTONE
     local tr_duotone_spec = WF.resolveActionSpec(action_plugin, C.ACTION_TRANSLATE, "Translate")
-    T.check(tr_duotone_spec.icon_file:match("Language %(Duotone%)%.svg$") ~= nil,
-        "Translate bar icon in Duotone resolves to distinct Language (Duotone).svg globe")
+    T.check(tr_duotone_spec.icon_file:match("Translate Text %(Duotone%)%.svg$") ~= nil,
+        "Translate bar icon in Duotone resolves to distinct Translate Text (Duotone).svg")
     settings[C.SETTING_ICON_SET] = saved_icon_set
 
     -- Translate sends ONLY intro (never full article) and does not close full-wiki
@@ -600,10 +601,10 @@ T.case("Kindle tab specs, multi-row packing and always-square geometry", functio
     T.eq(#wide[1], 1, "Row 1 has only oversized tab")
     T.eq(#wide[2], 2, "Row 2 packs both remaining tabs")
 
-    -- Tab specs: active Wikipedia first, shared actions without Search-in-book, EPUB last
+    -- Tab specs: active Wikipedia first, shared actions without Search-in-book/Search-dict, EPUB last
     local sample_actions = {
-        { id = C.ACTION_SEARCH_DICT, label = "Dict", spec = { text = "Dict", icon_file = "Dict.svg" } },
-        { id = C.ACTION_TRANSLATE, label = "Translate", spec = { text = "Translate", icon_file = "Language.svg" } },
+        { id = C.ACTION_TRANSLATE, label = "Translate", spec = { text = "Translate", icon_file = "Translate Text.svg" } },
+        { id = C.ACTION_VOCABULARY, label = "Save", spec = { text = "Save", icon_file = "Vocabulary.svg" } },
     }
     local sample_epub = { id = "wiki_epub", label = "EPUB", spec = { text = "EPUB" } }
 
@@ -617,8 +618,8 @@ T.case("Kindle tab specs, multi-row packing and always-square geometry", functio
     local icon_tabs = WF.buildKindleTabSpecs(sample_actions, sample_epub, true)
     T.eq(#icon_tabs, 4, "icon mode: Wikipedia + 2 actions + EPUB")
     T.eq(icon_tabs[1].icon_file, nil, "Wikipedia active tab remains text")
-    T.eq(icon_tabs[2].icon_file, "Dict.svg", "icon mode keeps action icon_file")
-    T.eq(icon_tabs[3].icon_file, "Language.svg", "icon mode keeps swapped Translate icon_file")
+    T.eq(icon_tabs[2].icon_file, "Translate Text.svg", "icon mode keeps swapped Translate Text icon_file")
+    T.eq(icon_tabs[3].icon_file, "Vocabulary.svg", "icon mode keeps action icon_file")
     T.eq(icon_tabs[4].icon_file, nil, "EPUB tab remains text")
 
     -- Kindle stays strictly square at both 600x800 and 1236x1648 even when Rounded is requested

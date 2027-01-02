@@ -376,11 +376,11 @@ end
 -- other-languages button uses Translate.svg (overlapping A/文 tiles in
 -- Duotone), if the configurable Translate button would resolve to that same
 -- motif (Translate or Translator), swap only in full-wiki to the visually
--- distinct bundled Language.svg globe icon (respecting Line/Duotone).
+-- distinct bundled Translate Text.svg icon (respecting Line/Duotone).
 function M.resolveActionSpec(plugin, action_id, fallback_text)
 	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
 	if action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
-		local alt = resolveBundledIcon(plugin, "Language")
+		local alt = resolveBundledIcon(plugin, "Translate Text")
 		if alt then
 			local copy = {}
 			for k, v in pairs(spec) do
@@ -422,12 +422,6 @@ function M.buildActions(plugin, ctx)
 	end
 
 	local spec_by_id = {
-		[C.ACTION_SEARCH_DICT] = {
-			label = _("Dict"),
-			callback = function()
-				return plugin:lookupSelectedWord(dict_self, title)
-			end,
-		},
 		[C.ACTION_TRANSLATE] = {
 			label = _("Translate"),
 			needs_network = true,
