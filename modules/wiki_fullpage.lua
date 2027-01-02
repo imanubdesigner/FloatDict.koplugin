@@ -1115,11 +1115,11 @@ local function getWidgetClass()
 		return HorizontalGroup:new(widgets)
 	end
 
-	-- Shared top utility bar: Translate.svg (other languages) flush left,
+	-- Shared top utility bar: Language.svg (other languages) flush left,
 	-- optional adaptive cascade breadcrumb in the center slot, X flush right.
 	local function buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h, layout)
 		local plugin = self.plugin
-		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_icon = resolveBundledIcon(plugin, "Language")
 		local lang_btn = PreviewButton:new({
 			icon_file = lang_icon,
 			icon = (not lang_icon) and "appbar.menu" or nil,
@@ -1444,7 +1444,7 @@ local function getWidgetClass()
 		local row_v_gap = Screen:scaleBySize(4)
 
 		-- Fixed Row-1 chrome: languages flush left, lens + X flush right.
-		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_icon = resolveBundledIcon(plugin, "Language")
 		local lang_btn = PreviewButton:new({
 			icon_file = lang_icon,
 			icon = (not lang_icon) and "appbar.menu" or nil,
@@ -1983,7 +1983,7 @@ local function getWidgetClass()
 			icon_offset_y = math.floor(text_optical_center - (slot_h / 2) + 0.5)
 		end
 
-		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_icon = resolveBundledIcon(plugin, "Language")
 		local lang_btn = PreviewButton:new({
 			icon_file = lang_icon,
 			icon = (not lang_icon) and "appbar.menu" or nil,

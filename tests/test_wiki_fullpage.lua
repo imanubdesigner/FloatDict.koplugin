@@ -1452,5 +1452,24 @@ T.case("Full-screen articles OFF preserves classic summary card + native full ar
     plugin:setFloatingWikipediaEnabled(saved_fw_en)
 end)
 
+T.case("All 4 full-wiki layouts use Language globe icon (Line and Duotone) instead of Translate", function()
+    local f = assert(io.open(T.plugin .. "/modules/wiki_fullpage.lua", "r"))
+    local src = f:read("*a")
+    f:close()
+
+    local lang_calls = 0
+    for _ in src:gmatch('local lang_icon = resolveBundledIcon%(plugin, "Language"%)') do
+        lang_calls = lang_calls + 1
+    end
+    T.eq(lang_calls, 3, "all 3 language button sites (buildTopBar for Kobo/Classic, Kobo Compact, Kindle) use Language")
+    T.eq(src:find('resolveBundledIcon%(plugin, "Translate"%)'), nil, "no full-wiki header uses Translate.svg for language switcher")
+
+    local U = requireLocal("modules/utils")
+    T.check(U.fileExists(T.plugin .. "/floatingdictionary-images/Language.svg"), "Language.svg bundled")
+    T.check(U.fileExists(T.plugin .. "/floatingdictionary-images/Language (Duotone).svg"), "Language (Duotone).svg bundled")
+    T.check(U.fileExists(T.plugin .. "/floatingdictionary-images/Translate Text.svg"), "Translate Text.svg bundled")
+    T.check(U.fileExists(T.plugin .. "/floatingdictionary-images/Translate Text (Duotone).svg"), "Translate Text (Duotone).svg bundled")
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")
