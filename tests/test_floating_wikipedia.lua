@@ -338,12 +338,17 @@ plugin:setWikipediaShowFullButtonEnabled(true)
 
 -- Wikipedia submenu symmetry & live callbacks (no separate Buttons entry)
 local wiki_menu = plugin:genWikipediaMenu()
-T.check(#wiki_menu == 5, "genWikipediaMenu exposes 5 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height)")
-for idx = 1, 5 do
+T.check(#wiki_menu == 10, "genWikipediaMenu exposes 10 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height, Full-screen articles, Full-screen style, Full-screen corners, Full-screen bar buttons, Full-screen breadcrumbs)")
+for idx = 1, 10 do
     local item = wiki_menu[idx]
     T.check(type(item.text_func()) == "string" and item.text_func() ~= "", "wiki menu item " .. idx .. " has text_func")
     T.check(item.text_func() ~= "Buttons", "wiki menu omits separate Buttons entry")
 end
+T.check(wiki_menu[9].text_func() == "Full-screen bar buttons", "wiki menu item 9 is Full-screen bar buttons")
+T.check(wiki_menu[9].enabled_func() == true, "Full-screen bar buttons enabled when full-screen articles ON")
+T.check(wiki_menu[10].text_func() == "Full-screen breadcrumbs", "wiki menu item 10 is Full-screen breadcrumbs")
+T.check(wiki_menu[10].enabled_func() == true, "Full-screen breadcrumbs enabled when full-screen articles ON")
+T.check(wiki_menu[10].checked_func() == true, "Full-screen breadcrumbs defaults ON")
 T.check(wiki_menu[1].checked_func() == true, "Floating Wikipedia defaults ON")
 T.check(wiki_menu[2].checked_func() == true, "Show Full button defaults ON")
 T.check(wiki_menu[3].text_func() == "Show images" and wiki_menu[3].checked_func() == false, "Show images defaults OFF")
@@ -422,6 +427,7 @@ do
         C.ACTION_HIGHLIGHT,
         C.ACTION_SEARCH_BOOK,
         C.ACTION_EDIT_WORD,
+        C.ACTION_COPY,
         C.ACTION_LOOKUP_HISTORY,
         C.ACTION_OPEN_VOCAB,
         C.ACTION_SETTINGS,
@@ -449,6 +455,7 @@ do
         highlightSelection = function() called.hl = true; return true end,
         showSearchDialog = function(_, txt) called.search = txt; return true end,
         showEditWordDialog = function(_, _, txt) called.edit = txt; return true end,
+        copyTextToClipboard = function(_, txt) called.copy = txt; return true end,
         showLookupHistory = function() called.history = true; return true end,
         openVocabBuilder = function() called.vocab = true; return true end,
         onFloatDictOpenMenu = function() called.settings = true; return true end,
@@ -464,18 +471,19 @@ do
     captured_popups = {}
     custom_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
     local acts = captured_popups[1].actions
-    T.check(#acts == 11
+    T.check(#acts == 12
         and acts[1].id == C.ACTION_VOCABULARY
         and acts[2].id == C.ACTION_WIKI_FULL
         and acts[3].id == C.SMALL_MENU_ACTION_ADD_NOTE
         and acts[4].id == C.ACTION_HIGHLIGHT
         and acts[5].id == C.ACTION_SEARCH_BOOK
         and acts[6].id == C.ACTION_EDIT_WORD
-        and acts[7].id == C.ACTION_LOOKUP_HISTORY
-        and acts[8].id == C.ACTION_OPEN_VOCAB
-        and acts[9].id == C.ACTION_SETTINGS
-        and acts[10].id == C.ACTION_SEARCH_DICT
-        and acts[11].id == C.ACTION_CLOSE_POPUP,
+        and acts[7].id == C.ACTION_COPY
+        and acts[8].id == C.ACTION_LOOKUP_HISTORY
+        and acts[9].id == C.ACTION_OPEN_VOCAB
+        and acts[10].id == C.ACTION_SETTINGS
+        and acts[11].id == C.ACTION_SEARCH_DICT
+        and acts[12].id == C.ACTION_CLOSE_POPUP,
         "wikipedia card wires all compatible inherited actions and omits tr_copy")
     T.check(acts[2].spec and acts[2].spec.icon_file == "floatingdictionary-images/Full.svg",
         "wikipedia Full button uses Full.svg icon spec in Icons mode")
@@ -486,7 +494,9 @@ do
     acts[7].callback()
     acts[8].callback()
     acts[9].callback()
+    acts[10].callback()
     T.check(called.note and called.hl and called.search == "Rome" and called.edit == "Rome"
+        and called.copy == "Rome" and acts[7].keep_open == true
         and called.history and called.vocab and called.settings,
         "wikipedia inherited action callbacks invoke plugin handlers")
 
@@ -1496,6 +1506,44 @@ do
     uimanager_stub.close = orig_close
     package.loaded["ui/widget/buttondialog"] = prev_bd
     package.loaded["ui/widget/inputdialog"] = prev_id
+end
+
+-- Empty summary fallback (e.g. Heart on Italian Wikipedia where extract is "")
+do
+    captured_popups = {}
+    translated_arg = nil
+    plugin.ui.wikipedia:showDict("Heart", {
+        {
+            dict = "Wikipedia IT",
+            word = "Heart",
+            definition = "\n(articolo completo : 12 kB, = 12288 x la lunghezza di questa introduzione)",
+            lang = "it",
+        },
+    })
+    T.check(#captured_popups == 1, "Heart empty-intro summary opens floating card")
+    T.check(
+        T.contains(captured_popups[1].html_body, "No summary available. Open the full article to read it."),
+        "empty-intro summary renders translated fallback inviting to open full article"
+    )
+    local translate_act
+    for _, act in ipairs(captured_popups[1].actions or {}) do
+        if act.id == C.ACTION_TRANSLATE then
+            translate_act = act
+            break
+        end
+    end
+    T.check(translate_act ~= nil, "empty-intro summary keeps Translate action")
+    translate_act.callback()
+    T.check(translated_arg == "Heart", "Translate on empty-intro summary translates title, not fallback text")
+
+    captured_popups = {}
+    plugin.ui.wikipedia:showDict("Empty", {
+        { dict = "Wikipedia EN", word = "Empty", definition = "(full article : 4 kB, = 4096 x this intro length)", lang = "en" },
+    })
+    T.check(
+        T.contains(captured_popups[1].html_body, "No summary available. Open the full article to read it."),
+        "standalone kB hint without leading newline also renders fallback"
+    )
 end
 
 -- unpatch restores original

@@ -67,6 +67,9 @@ local ButtonBarEditor = InputContainer:extend({
 	show_font_tab = false,
 	font_only = false,
 	enable_context_tabs = false,
+	bar_context = nil,
+	inherit_label = nil,
+	kindle_active_tab_label = nil,
 	is_context_inherit = nil,
 	set_context_inherit = nil,
 	get_button_display = nil,
@@ -139,7 +142,7 @@ function ButtonBarEditor:init()
 	self._draw_items = {}
 
 	self.current_tab = self.font_only and "font" or "buttons"
-	self.bar_context = "dictionary"
+	self.bar_context = self.bar_context or "dictionary"
 	self.buttons_page = 1
 	self.font_page = 1
 	self.preview_offset = 0
@@ -155,7 +158,7 @@ function ButtonBarEditor:init()
 	self.seg_h = S(36)
 	self.ctx_bar_h = self.enable_context_tabs and self.seg_h or 0
 	self.ctx_bar_gap = self.enable_context_tabs and S(6) or 0
-	self.inherit_row_h = self.enable_context_tabs and S(32) or 0
+	self.inherit_row_h = (self.enable_context_tabs or type(self.set_context_inherit) == "function") and S(32) or 0
 	self._is_kindle_style = (type(self.is_kindle_style) == "function" and self.is_kindle_style() == true) or false
 	self.kindle_bar_h = self._is_kindle_style and S(30) or 0
 	self.kindle_bar_gap = self._is_kindle_style and S(6) or 0
@@ -444,9 +447,19 @@ local function paginateButtonItems(self, items, override_page_h)
 	return pages
 end
 
+function ButtonBarEditor:hasInheritRow()
+	if type(self.set_context_inherit) ~= "function" then
+		return false
+	end
+	if self.enable_context_tabs then
+		return self.bar_context ~= "dictionary"
+	end
+	return true
+end
+
 function ButtonBarEditor:getActiveListPageHeight()
 	local full_h = self.per_page * self.row_h
-	if self.enable_context_tabs and self.bar_context ~= "dictionary" then
+	if self:hasInheritRow() then
 		return math.max(self.row_h, full_h - self.inherit_row_h)
 	end
 	return full_h
@@ -576,7 +589,7 @@ function ButtonBarEditor:buildSegmented(y, h, options, disabled)
 end
 
 local function isKindleTabAction(action)
-	return action ~= nil and (not action.kind or action.kind == "external_button" or action.kind == "bilingual")
+	return action ~= nil and (not action.kind or action.kind == "external_button" or action.kind == "bilingual" or action.kind == "context_button")
 end
 
 function ButtonBarEditor:getActionTabLabel(action)
@@ -602,9 +615,10 @@ function ButtonBarEditor:buildKindleBar(y)
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
 	local h = self.kindle_bar_h
 	local tab_icons_on = self:isKindleTabIconsEnabled()
+	local has_dict_icon_picker = type(self.on_pick_kindle_dict_icon) == "function"
 	local gap = S(8)
-	local toggle_w = math.floor(self.inner_w * 0.54)
-	local btn_w = self.inner_w - toggle_w - gap
+	local toggle_w = has_dict_icon_picker and math.floor(self.inner_w * 0.54) or self.inner_w
+	local btn_w = has_dict_icon_picker and (self.inner_w - toggle_w - gap) or 0
 	local toggle_x = self.pad
 	local btn_x = toggle_x + toggle_w + gap
 	local check_sz = S(18)
@@ -617,14 +631,18 @@ function ButtonBarEditor:buildKindleBar(y)
 		end)
 	end
 
-	local dict_status = (type(self.get_kindle_dict_icon_label) == "function" and self.get_kindle_dict_icon_label()) or _("none")
-	local btn_fg = tab_icons_on and black or disabled_fg
-	local btn_border = tab_icons_on and black or disabled_fg
-	local btn_tw = self:textw(T(_("Dictionary tab icon: %1"), dict_status), self.f_small, btn_w - S(12), btn_fg)
-	if tab_icons_on and type(self.on_pick_kindle_dict_icon) == "function" then
-		self:addHitBox(btn_x, y, btn_w, h, function()
-			self.on_pick_kindle_dict_icon(self)
-		end)
+	local btn_tw
+	local btn_border
+	if has_dict_icon_picker then
+		local dict_status = (type(self.get_kindle_dict_icon_label) == "function" and self.get_kindle_dict_icon_label()) or _("none")
+		local btn_fg = tab_icons_on and black or disabled_fg
+		btn_border = tab_icons_on and black or disabled_fg
+		btn_tw = self:textw(T(_("Dictionary tab icon: %1"), dict_status), self.f_small, btn_w - S(12), btn_fg)
+		if tab_icons_on then
+			self:addHitBox(btn_x, y, btn_w, h, function()
+				self.on_pick_kindle_dict_icon(self)
+			end)
+		end
 	end
 
 	local row_y = y
@@ -634,10 +652,12 @@ function ButtonBarEditor:buildKindleBar(y)
 		local tsz = toggle_tw:getSize()
 		toggle_tw:paintTo(bb, ox + toggle_x + check_sz + S(8), ry + math.floor((h - tsz.h) / 2))
 
-		paintRounded(bb, ox + btn_x, ry, btn_w, h, white, S(6))
-		paintFrame(bb, ox + btn_x, ry, btn_w, h, thin, btn_border, S(6))
-		local bsz = btn_tw:getSize()
-		btn_tw:paintTo(bb, ox + btn_x + math.floor((btn_w - bsz.w) / 2), ry + math.floor((h - bsz.h) / 2))
+		if btn_tw then
+			paintRounded(bb, ox + btn_x, ry, btn_w, h, white, S(6))
+			paintFrame(bb, ox + btn_x, ry, btn_w, h, thin, btn_border, S(6))
+			local bsz = btn_tw:getSize()
+			btn_tw:paintTo(bb, ox + btn_x + math.floor((btn_w - bsz.w) / 2), ry + math.floor((h - bsz.h) / 2))
+		end
 	end
 
 	return y + h + self.kindle_bar_gap
@@ -692,7 +712,7 @@ function ButtonBarEditor:buildKindleTextPreviewStrip(y, inline_visible, pinned_c
 
 	local max_tab_w = math.max(S(40), main_strip_w - 2 * pad_x)
 	local all_tabs = {}
-	local dict_tw = self:textw(_("Dictionary"), self.f_heading, max_tab_w, black)
+	local dict_tw = self:textw(self.kindle_active_tab_label or _("Dictionary"), self.f_heading, max_tab_w, black)
 	all_tabs[1] = {
 		tw = dict_tw,
 		w = (dict_tw:getSize() and dict_tw:getSize().w) or 0,
@@ -985,8 +1005,8 @@ function ButtonBarEditor:buildButtonsBody(y)
 	local thin = math.max(1, Size.border and Size.border.thin or 1)
 
 	-- Optional segmented 0: Context selector (Dictionary | Translate | Wikipedia)
-	local is_ctx_override_tab = self.enable_context_tabs and self.bar_context ~= "dictionary"
-	local inherit_on = is_ctx_override_tab
+	local has_inherit_row = self:hasInheritRow()
+	local inherit_on = has_inherit_row
 		and type(self.is_context_inherit) == "function"
 		and self.is_context_inherit(self.bar_context) == true
 	if self.enable_context_tabs then
@@ -1087,13 +1107,13 @@ function ButtonBarEditor:buildButtonsBody(y)
 	-- Live horizontal bar preview
 	y = self:buildPreviewStrip(y) + S(8)
 
-	-- Optional Inherit from Dictionary toggle row (Translate / Wikipedia tabs only)
+	-- Optional Inherit toggle row (Translate / Wikipedia / Full-screen editor)
 	local list_area_h = self:getActiveListPageHeight()
-	if is_ctx_override_tab and type(self.set_context_inherit) == "function" then
+	if has_inherit_row then
 		local inh_y = y
 		local inh_h = self.inherit_row_h
 		local inh_sz = S(18)
-		local inh_tw = self:textw(_("Inherit from Dictionary"), self.f_small, self.inner_w - inh_sz - S(10), black)
+		local inh_tw = self:textw(self.inherit_label or _("Inherit from Dictionary"), self.f_small, self.inner_w - inh_sz - S(10), black)
 		self:addHitBox(self.pad, inh_y, self.inner_w, inh_h, function()
 			self.set_context_inherit(self.bar_context, not inherit_on)
 			self.buttons_page = 1

@@ -1560,3 +1560,75 @@ msgstr "Códigos de idioma separados por comas (p. ej. en, es, de). Déjalo vac�
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Introduce códigos de idioma válidos (p. ej. en, es, de)."
+
+msgid "Full-screen articles"
+msgstr "Artículos a pantalla completa"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Abre los artículos completos de Wikipedia en la vista de pantalla completa de FloatDict. Desactívalo para usar la ventana nativa de KOReader."
+
+msgid "No article in any other language"
+msgstr "No hay artículo en otros idiomas"
+
+msgid "Search Wikipedia"
+msgstr "Buscar en Wikipedia"
+
+msgid "Save as EPUB"
+msgstr "Guardar como EPUB"
+
+msgid "Save as %1?"
+msgstr "¿Guardar como %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "El guardado del artículo de Wikipedia falló o se interrumpió."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Artículo guardado en:\n%1\n\n¿Quieres leer ahora el artículo descargado?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "No hay resumen disponible. Abre el artículo completo para leerlo."
+
+msgid "EPUB"
+msgstr "EPUB"
+
+msgid "Full-screen style: %1"
+msgstr "Estilo a pantalla completa: %1"
+
+msgid "Full-screen style"
+msgstr "Estilo a pantalla completa"
+
+msgid "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+msgstr "Elige el estilo de diseño para los artículos de Wikipedia a pantalla completa, independiente del estilo del diccionario."
+
+msgid "Full-screen corners: %1 (%2)"
+msgstr "Esquinas a pantalla completa: %1 (%2)"
+
+msgid "Full-screen corners: %1"
+msgstr "Esquinas a pantalla completa: %1"
+
+msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+msgstr "Elige esquinas cuadradas (predeterminadas) o redondeadas para los artículos de Wikipedia a pantalla completa. Las esquinas redondeadas no se aplican al estilo Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Botones de barra a pantalla completa"
+
+msgid "Full-screen breadcrumbs"
+msgstr "Ruta de palabras a pantalla completa"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Elige qué botones aparecen en los artículos de Wikipedia a pantalla completa, su orden y sus iconos."
+
+msgid "Inherit from Wikipedia"
+msgstr "Heredar de Wikipedia"
+
+msgid "Copy selected text"
+msgstr "Copiar texto seleccionado"
+
+msgid "Selection copied to clipboard."
+msgstr "Selección copiada al portapapeles."
+
+msgid "No text to copy."
+msgstr "No hay texto para copiar."
+
+msgid "Clipboard not available."
+msgstr "Portapapeles no disponible."

@@ -1560,3 +1560,75 @@ msgstr "Códigos de idioma separados por vírgulas (ex.: en, pt, de). Deixe vazi
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Insira códigos de idioma válidos (ex.: en, pt, de)."
+
+msgid "Full-screen articles"
+msgstr "Artigos em tela cheia"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Abre os artigos completos da Wikipédia na visualização em tela cheia do FloatDict. Desative para usar a janela nativa do KOReader."
+
+msgid "No article in any other language"
+msgstr "Nenhum artigo em outro idioma"
+
+msgid "Search Wikipedia"
+msgstr "Pesquisar na Wikipédia"
+
+msgid "Save as EPUB"
+msgstr "Salvar como EPUB"
+
+msgid "Save as %1?"
+msgstr "Salvar como %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "O salvamento do artigo da Wikipédia falhou ou foi interrompido."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Artigo salvo em:\n%1\n\nQuer ler agora o artigo baixado?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "Nenhum resumo disponível. Abra o artigo completo para lê-lo."
+
+msgid "EPUB"
+msgstr "EPUB"
+
+msgid "Full-screen style: %1"
+msgstr "Estilo em tela cheia: %1"
+
+msgid "Full-screen style"
+msgstr "Estilo em tela cheia"
+
+msgid "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+msgstr "Escolha o estilo de layout para artigos da Wikipédia em tela cheia, independente do estilo do dicionário."
+
+msgid "Full-screen corners: %1 (%2)"
+msgstr "Cantos em tela cheia: %1 (%2)"
+
+msgid "Full-screen corners: %1"
+msgstr "Cantos em tela cheia: %1"
+
+msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+msgstr "Escolha cantos quadrados (padrão) ou arredondados para artigos da Wikipédia em tela cheia. Os cantos arredondados não se aplicam ao estilo Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Botões da barra em tela cheia"
+
+msgid "Full-screen breadcrumbs"
+msgstr "Trilha de palavras em tela cheia"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Escolha quais botões aparecem nos artigos da Wikipédia em tela cheia, sua ordem e seus ícones."
+
+msgid "Inherit from Wikipedia"
+msgstr "Herdar da Wikipédia"
+
+msgid "Copy selected text"
+msgstr "Copiar texto selecionado"
+
+msgid "Selection copied to clipboard."
+msgstr "Seleção copiada para a área de transferência."
+
+msgid "No text to copy."
+msgstr "Nenhum texto para copiar."
+
+msgid "Clipboard not available."
+msgstr "Área de transferência indisponível."

@@ -107,6 +107,9 @@ Constants.BREADCRUMB_ELLIPSIS_TEXT = "..."
 -- growing without bound. The breadcrumb's leading "..." communicates that
 -- older steps exist even when they're no longer literally in the stack.
 Constants.CASCADE_MAX_DEPTH = 4
+Constants.WIKI_CASCADE_MAX_DEPTH = 12
+Constants.WIKI_CACHE_TEXT_LIMIT = 3
+Constants.WIKI_FULLPAGE_MAX_LIVE = 2
 Constants.ICON_SEARCH = "appbar.search"
 Constants.ICON_SETTINGS = "appbar.settings"
 Constants.ICON_PREVIOUS = "chevron.left"
@@ -234,6 +237,16 @@ Constants.SETTING_TRANSLATE_INHERIT_BUTTONS = "floatingdictionary_translate_inhe
 Constants.SETTING_TRANSLATE_BUTTONS_ORDER = "floatingdictionary_translate_buttons_order"
 Constants.SETTING_TRANSLATE_VISIBLE_BUTTONS = "floatingdictionary_translate_visible_buttons"
 Constants.SETTING_FLOATING_WIKIPEDIA_ENABLED = "floatingdictionary_floating_wikipedia_enabled"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_ENABLED = "floatingdictionary_wikipedia_fullpage_enabled"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_STYLE = "floatingdictionary_wikipedia_fullpage_style"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_CORNERS = "floatingdictionary_wikipedia_fullpage_corners"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS = "floatingdictionary_wikipedia_fullpage_breadcrumbs"
+Constants.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT = "kobo"
+Constants.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT = Constants.POPUP_CORNERS_SQUARE
+Constants.VALID_WIKIPEDIA_FULLPAGE_CORNERS = {
+	[Constants.POPUP_CORNERS_SQUARE] = true,
+	[Constants.POPUP_CORNERS_ROUNDED] = true,
+}
 Constants.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON = "floatingdictionary_wikipedia_show_full_button"
 Constants.SETTING_WIKIPEDIA_SHOW_IMAGES = "floatingdictionary_wikipedia_show_images"
 Constants.SETTING_WIKIPEDIA_IMAGE_SIZE = "floatingdictionary_wikipedia_image_size"
@@ -256,6 +269,9 @@ Constants.WIKIPEDIA_IMAGE_SIZE_WIDTH_RATIOS = {
 Constants.SETTING_WIKIPEDIA_INHERIT_BUTTONS = "floatingdictionary_wikipedia_inherit_buttons"
 Constants.SETTING_WIKIPEDIA_BUTTONS_ORDER = "floatingdictionary_wikipedia_buttons_order"
 Constants.SETTING_WIKIPEDIA_VISIBLE_BUTTONS = "floatingdictionary_wikipedia_visible_buttons"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS = "floatingdictionary_wikipedia_fullpage_inherit_buttons"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER = "floatingdictionary_wikipedia_fullpage_buttons_order"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS = "floatingdictionary_wikipedia_fullpage_visible_buttons"
 
 Constants.TRANSLATE_ENGINE_GOOGLE = "google"
 Constants.TRANSLATE_ENGINE_DEEPL = "deepl"
@@ -308,6 +324,7 @@ Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
 Constants.ACTION_CLOSE = "close_button"
 Constants.ACTION_WIKI_FULL = "wiki_full"
 Constants.ACTION_WIKI_LANG = "wiki_lang"
+Constants.ACTION_WIKI_EPUB = "wiki_epub"
 Constants.ACTION_TRANSLATE_COPY = "tr_copy"
 Constants.ACTION_TRANSLATE_DETAILS = "tr_details"
 
@@ -325,6 +342,7 @@ Constants.ACTION_TRANSLATE = "translate"
 Constants.ACTION_BILINGUAL = "bilingual"
 Constants.ACTION_EDIT_WORD = "edit_word"
 Constants.ACTION_SEARCH_DICT = "search_dict"
+Constants.ACTION_COPY = "copy"
 Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
 Constants.ACTION_OPEN_VOCAB = "open_vocab"
 Constants.ACTION_CLOSE_POPUP = "close_popup"
@@ -353,12 +371,14 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_TRANSLATE_DETAILS, label = _("Details"), short_label = _("Details"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_EDIT_WORD, label = _("Edit word"), short_label = _("Edit"), default_hidden = true },
 	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
+	{ id = Constants.ACTION_COPY, label = _("Copy selected text"), short_label = _("Copy"), default_hidden = true },
 	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
 	{ id = Constants.ACTION_OPEN_VOCAB, label = _("Vocabulary Builder"), short_label = _("Vocab"), default_hidden = true },
 	{ id = Constants.SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note"), default_hidden = true },
 	{ id = Constants.ACTION_SETTINGS, label = _("Settings"), short_label = _("Settings"), default_hidden = true },
 	{ id = Constants.ACTION_CLOSE_POPUP, label = _("Close popup"), short_label = _("Close"), default_hidden = true },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
+	{ id = Constants.ACTION_WIKI_EPUB, label = _("Save as EPUB"), short_label = _("EPUB"), footer_label = _("EPUB"), kind = "context_button", card_context = "wikipedia_fullpage" },
 	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
 	{ id = Constants.ACTION_WORD_NEXT, label = _("Next word"), short_label = "↓", kind = "word_next", default_hidden = true },
 	{ id = Constants.ACTION_NAV_NEXT, label = _("Next result"), short_label = _("Next"), kind = "nav_next" },
@@ -403,6 +423,7 @@ Constants.WIKIPEDIA_ALLOWED_ACTIONS = {
 	[Constants.ACTION_TRANSLATE] = true,
 	[Constants.ACTION_EDIT_WORD] = true,
 	[Constants.ACTION_SEARCH_DICT] = true,
+	[Constants.ACTION_COPY] = true,
 	[Constants.ACTION_LOOKUP_HISTORY] = true,
 	[Constants.ACTION_OPEN_VOCAB] = true,
 	[Constants.ACTION_SETTINGS] = true,
@@ -435,6 +456,25 @@ Constants.WIKIPEDIA_DEFAULT_BUTTONS = {
 	Constants.ACTION_CLOSE_POPUP,
 }
 
+Constants.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS = {
+	[Constants.ACTION_HIGHLIGHT] = true,
+	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = true,
+	[Constants.ACTION_VOCABULARY] = true,
+	[Constants.ACTION_TRANSLATE] = true,
+	[Constants.ACTION_EDIT_WORD] = true,
+	[Constants.ACTION_COPY] = true,
+	[Constants.ACTION_LOOKUP_HISTORY] = true,
+	[Constants.ACTION_OPEN_VOCAB] = true,
+	[Constants.ACTION_SETTINGS] = true,
+	[Constants.ACTION_WIKI_EPUB] = true,
+}
+
+Constants.WIKIPEDIA_FULLPAGE_DEFAULT_BUTTONS = {
+	Constants.ACTION_TRANSLATE,
+	Constants.ACTION_VOCABULARY,
+	Constants.ACTION_WIKI_EPUB,
+}
+
 -- How much surrounding text to capture as "context" when the user saves a
 -- word for review.
 Constants.WORD_REVIEW_CONTEXT_MAX_CHARS = 300
@@ -460,6 +500,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_BILINGUAL] = "Bilingual",
 	[Constants.ACTION_EDIT_WORD] = "Edit",
 	[Constants.ACTION_SEARCH_DICT] = "Dictionary",
+	[Constants.ACTION_COPY] = "Copy",
 	[Constants.ACTION_LOOKUP_HISTORY] = "History",
 	[Constants.ACTION_OPEN_VOCAB] = "Vocabulary",
 	[Constants.ACTION_CLOSE_POPUP] = "Close",
@@ -471,6 +512,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = "Note",
 	[Constants.ACTION_WIKI_FULL] = "Full",
 	[Constants.ACTION_WIKI_LANG] = "Language",
+	[Constants.ACTION_WIKI_EPUB] = "EPUB",
 	[Constants.ACTION_TRANSLATE_COPY] = "Copy",
 	[Constants.ACTION_TRANSLATE_DETAILS] = "Details",
 }

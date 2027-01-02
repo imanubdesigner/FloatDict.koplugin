@@ -289,6 +289,7 @@ do
     local prev_event = package.loaded["ui/event"]
     local prev_event_new = prev_event and rawget(prev_event, "new")
     local prev_device = package.loaded["device"]
+    local prev_device_screen = prev_device and prev_device.screen
     local prev_geom = package.loaded["ui/geometry"]
     local prev_cc = package.loaded["ui/widget/container/centercontainer"]
     local prev_tc = package.loaded["ui/widget/container/topcontainer"]
@@ -311,13 +312,16 @@ do
     if prev_event then
         prev_event.new = function(_, name, data) return { name = name, data = data } end
     end
-    package.loaded["device"] = {
-        screen = {
-            getWidth = function() return screen_w end,
-            getHeight = function() return screen_h end,
-            scaleBySize = function(_, v) return math.floor(v * scale + 0.5) end,
-        },
+    local mock_screen = {
+        getWidth = function() return screen_w end,
+        getHeight = function() return screen_h end,
+        scaleBySize = function(_, v) return math.floor(v * scale + 0.5) end,
     }
+    if prev_device then
+        prev_device.screen = mock_screen
+    else
+        package.loaded["device"] = { screen = mock_screen }
+    end
     package.loaded["ui/geometry"] = { new = function(_, o) return o end }
     package.loaded["ui/widget/container/centercontainer"] = { new = function(_, o) o._kind = "center"; return o end }
     package.loaded["ui/widget/container/topcontainer"] = { new = function(_, o) o._kind = "top"; return o end }
@@ -681,7 +685,11 @@ do
     if prev_event then
         prev_event.new = prev_event_new
     end
-    package.loaded["device"] = prev_device
+    if prev_device then
+        prev_device.screen = prev_device_screen
+    else
+        package.loaded["device"] = prev_device
+    end
     package.loaded["ui/geometry"] = prev_geom
     package.loaded["ui/widget/container/centercontainer"] = prev_cc
     package.loaded["ui/widget/container/topcontainer"] = prev_tc

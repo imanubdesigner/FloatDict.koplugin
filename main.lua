@@ -59,6 +59,7 @@ requireLocal("modules/reader_patches").attach(FloatingDictionary)
 requireLocal("modules/preview").attach(FloatingDictionary)
 requireLocal("modules/floating_translate").attach(FloatingDictionary)
 requireLocal("modules/floating_wikipedia").attach(FloatingDictionary)
+requireLocal("modules/wiki_fullpage").attach(FloatingDictionary)
 
 -- Plugin lifecycle -----------------------------------------------------------
 
@@ -214,6 +215,9 @@ function FloatingDictionary:onSuspend()
 	end
 	if self.closeWikipediaPopup then
 		pcall(self.closeWikipediaPopup, self)
+	end
+	if self.closeWikiFullpages then
+		pcall(self.closeWikiFullpages, self, true)
 	end
 end
 
@@ -648,6 +652,7 @@ function FloatingDictionary:destroy()
 	self:closeAllCards(false)
 	self:closeTranslatePopup()
 	self:closeWikipediaPopup()
+	self:closeWikiFullpages(true)
 	self:unpatchTranslator()
 	self:unpatchWikipedia()
 	if self.pending_word_review_task then
@@ -665,6 +670,10 @@ function FloatingDictionary:destroy()
 		if self.original_showDict and self.patched_dictionary._floatingdictionary_patched then
 			self.patched_dictionary.showDict = self.original_showDict
 			self.patched_dictionary._floatingdictionary_patched = nil
+		end
+		if self.original_showNoResultsDialog and self.patched_dictionary._floatingdictionary_noresults_patched then
+			self.patched_dictionary.showNoResultsDialog = self.original_showNoResultsDialog
+			self.patched_dictionary._floatingdictionary_noresults_patched = nil
 		end
 		if self.original_addToDictButtons and self.patched_dictionary._floatingdictionary_addbuttons_patched then
 			self.patched_dictionary.addToDictButtons = self.original_addToDictButtons
@@ -695,6 +704,7 @@ function FloatingDictionary:destroy()
 	end
 
 	self.original_showDict = nil
+	self.original_showNoResultsDialog = nil
 	self.original_addToDictButtons = nil
 	self.patched_dictionary = nil
 	self.original_onHoldRelease = nil

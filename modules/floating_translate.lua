@@ -588,6 +588,9 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 	end
 
 	local function runCopy()
+		if type(plugin.copyTextToClipboard) == "function" then
+			return plugin:copyTextToClipboard(translated_text, _("Translation copied to clipboard."))
+		end
 		if Device.input and Device.input.setClipboardText then
 			Device.input.setClipboardText(translated_text)
 		end
@@ -740,6 +743,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 		return true
 	end
 
+	local has_clipboard = type(plugin.hasClipboard) ~= "function" or plugin:hasClipboard()
 	local spec_by_id = {
 		[C.ACTION_SEARCH_DICT] = { label = _("Dict"), callback = openDictPivot },
 		[C.ACTION_WIKIPEDIA] = { label = _("Wiki"), needs_network = true, callback = openWikiPivot },
@@ -751,7 +755,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 		[C.ACTION_LOOKUP_HISTORY] = { label = _("History"), callback = runHistory },
 		[C.ACTION_OPEN_VOCAB] = { label = _("Vocab"), callback = runOpenVocab },
 		[C.ACTION_SETTINGS] = { label = _("Settings"), callback = runSettings },
-		[C.ACTION_TRANSLATE_COPY] = { label = _("Copy"), keep_open = true, callback = runCopy },
+		[C.ACTION_TRANSLATE_COPY] = { label = _("Copy"), keep_open = true, disabled = (not has_clipboard) or nil, callback = runCopy },
 		[C.ACTION_TRANSLATE_DETAILS] = { label = _("Details"), callback = openNativeDetails },
 	}
 
@@ -800,6 +804,7 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 						label = def.label,
 						icon_file = ic_file,
 						icon = ic_name,
+						disabled = def.disabled or nil,
 						callback = cb,
 					})
 				end
@@ -822,9 +827,13 @@ function FloatingDictionary:showFloatingTranslationCard(opts)
 			else
 				local def = spec_by_id[action_id]
 				if def then
+					local spec = CardRenderer.getActionSpec(self, action_id, def.label)
+					if def.disabled then
+						spec.disabled = true
+					end
 					table.insert(actions, {
 						id = action_id,
-						spec = CardRenderer.getActionSpec(self, action_id, def.label),
+						spec = spec,
 						needs_network = def.needs_network or nil,
 						keep_open = def.keep_open or nil,
 						callback = def.callback,

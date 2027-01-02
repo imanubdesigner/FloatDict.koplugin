@@ -1560,3 +1560,75 @@ msgstr "Codici lingua separati da virgola (es. en, it, de). Lascia vuoto per il 
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Inserisci codici lingua validi (es. en, it, de)."
+
+msgid "Full-screen articles"
+msgstr "Articoli a schermo intero"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Apri gli articoli completi di Wikipedia nella vista a schermo intero di FloatDict. Disattiva per usare la finestra nativa di KOReader."
+
+msgid "No article in any other language"
+msgstr "Nessun articolo in altre lingue"
+
+msgid "Search Wikipedia"
+msgstr "Cerca su Wikipedia"
+
+msgid "Save as EPUB"
+msgstr "Salva come EPUB"
+
+msgid "Save as %1?"
+msgstr "Salvare come %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "Salvataggio dell'articolo di Wikipedia non riuscito o interrotto."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Articolo salvato in:\n%1\n\nVuoi leggere subito l'articolo scaricato?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "Nessun riassunto disponibile. Apri l'articolo completo per leggerlo."
+
+msgid "EPUB"
+msgstr "EPUB"
+
+msgid "Full-screen style: %1"
+msgstr "Stile schermo intero: %1"
+
+msgid "Full-screen style"
+msgstr "Stile schermo intero"
+
+msgid "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+msgstr "Scegli lo stile di layout per gli articoli Wikipedia a schermo intero, indipendente dallo stile del popup dizionario."
+
+msgid "Full-screen corners: %1 (%2)"
+msgstr "Angoli schermo intero: %1 (%2)"
+
+msgid "Full-screen corners: %1"
+msgstr "Angoli schermo intero: %1"
+
+msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+msgstr "Scegli angoli quadrati (predefiniti) o tondi per gli articoli Wikipedia a schermo intero. Gli angoli tondi non valgono per lo stile Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Pulsanti barra a schermo intero"
+
+msgid "Full-screen breadcrumbs"
+msgstr "Percorso parole a schermo intero"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Scegli quali pulsanti mostrare negli articoli Wikipedia a schermo intero, il loro ordine e le loro icone."
+
+msgid "Inherit from Wikipedia"
+msgstr "Eredita da Wikipedia"
+
+msgid "Copy selected text"
+msgstr "Copia testo selezionato"
+
+msgid "Selection copied to clipboard."
+msgstr "Selezione copiata negli appunti."
+
+msgid "No text to copy."
+msgstr "Nessun testo da copiare."
+
+msgid "Clipboard not available."
+msgstr "Appunti non disponibili."

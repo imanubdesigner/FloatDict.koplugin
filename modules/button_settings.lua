@@ -1823,8 +1823,8 @@ local function formatButtonBadge(self, action)
 	return T(_("[Txt: %1]"), self:getActionButtonLabel(action))
 end
 
-local function formatIconStatusLabel(self, action_id)
-	local spec = self:getActionIconSpec(action_id)
+local function formatIconStatusLabel(self, action_id, override_spec)
+	local spec = override_spec or self:getActionIconSpec(action_id)
 	if not (spec and spec.icon_file) then
 		return _("none")
 	end
@@ -1832,7 +1832,7 @@ local function formatIconStatusLabel(self, action_id)
 	if custom then
 		return T(_("%1 (custom)"), custom:match("([^/]+)$") or custom)
 	end
-	local bundled = self:getPluginIconFile(action_id)
+	local bundled = (override_spec and override_spec.icon_file) or self:getPluginIconFile(action_id)
 	if bundled then
 		return T(_("default (%1)"), bundled:match("([^/]+)$") or bundled)
 	end
@@ -2368,7 +2368,7 @@ function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_ins
 		description = opts.description
 			or _("Text shown on this button in the popup. Leave blank to use the default single-letter icon."),
 		input = current or "",
-		input_hint = opts.input_hint or U.getButtonInitial(action.short_label or action.label),
+		input_hint = opts.input_hint or action.footer_label or U.getButtonInitial(action.short_label or action.label),
 		buttons = {
 			{
 				{
@@ -2850,8 +2850,9 @@ function FloatingDictionary:showActionCustomIconPicker(action_id, touchmenu_inst
 	rebuild()
 end
 
--- Context-aware bar button helpers (Option A: Translate & Wikipedia inherit
--- Dictionary's order/visibility by default with optional per-context override).
+-- Context-aware bar button helpers (Translate & Wikipedia inherit from
+-- Dictionary; Wikipedia full-screen inherits from Wikipedia, each with an
+-- optional per-context override).
 local function getContextSpec(context_id)
 	if context_id == "translate" then
 		return {
@@ -2866,6 +2867,14 @@ local function getContextSpec(context_id)
 			order_key = C.SETTING_WIKIPEDIA_BUTTONS_ORDER,
 			visible_key = C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS,
 			allowed_ids = C.WIKIPEDIA_ALLOWED_ACTIONS,
+		}
+	elseif context_id == "wikipedia_fullpage" then
+		return {
+			parent_context = "wikipedia",
+			inherit_key = C.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS,
+			order_key = C.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER,
+			visible_key = C.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS,
+			allowed_ids = C.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS,
 		}
 	end
 	return nil
@@ -2886,6 +2895,10 @@ local function isContextAllowed(spec, action_id)
 	return spec.allowed_ids[action_id] == true or isExternalActionId(action_id)
 end
 
+local function isContextOwnedButton(action, context_id)
+	return action ~= nil and action.kind == "context_button" and action.card_context == context_id
+end
+
 function FloatingDictionary:isContextInheritEnabled(context_id)
 	local spec = getContextSpec(context_id)
 	if not spec then
@@ -2901,6 +2914,23 @@ function FloatingDictionary:isContextActionVisible(context_id, action_id)
 	end
 	if not isContextAllowed(spec, action_id) then
 		return false
+	end
+	if spec.parent_context then
+		local action = self:getActionById(action_id)
+		if self:isContextInheritEnabled(context_id) then
+			if isContextOwnedButton(action, context_id) then
+				return self:isActionVisible(action_id)
+			end
+			return self:isContextActionVisible(spec.parent_context, action_id)
+		end
+		local saved = G_reader_settings:readSetting(spec.visible_key)
+		if type(saved) == "table" and saved[action_id] ~= nil then
+			return saved[action_id] and true or false
+		end
+		if isContextOwnedButton(action, context_id) then
+			return self:isActionVisible(action_id)
+		end
+		return self:isContextActionVisible(spec.parent_context, action_id)
 	end
 	if self:isContextInheritEnabled(context_id) then
 		if action_id == C.ACTION_WIKI_FULL then
@@ -2940,9 +2970,25 @@ function FloatingDictionary:getContextOrderedActions(context_id)
 		return out
 	end
 	local inherited_order = {}
-	for _i, action in ipairs(self:getOrderedActions()) do
-		if isContextAllowed(spec, action.id) then
-			table.insert(inherited_order, action.id)
+	if spec.parent_context then
+		local seen_parent = {}
+		for _i, action in ipairs(self:getContextOrderedActions(spec.parent_context)) do
+			if isContextAllowed(spec, action.id) then
+				seen_parent[action.id] = true
+				table.insert(inherited_order, action.id)
+			end
+		end
+		for _i, action in ipairs(self:getOrderedActions()) do
+			if isContextAllowed(spec, action.id) and not seen_parent[action.id] then
+				seen_parent[action.id] = true
+				table.insert(inherited_order, action.id)
+			end
+		end
+	else
+		for _i, action in ipairs(self:getOrderedActions()) do
+			if isContextAllowed(spec, action.id) then
+				table.insert(inherited_order, action.id)
+			end
 		end
 	end
 	local order
@@ -3051,6 +3097,10 @@ function FloatingDictionary:setContextActionVisible(context_id, action_id, visib
 		G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_SHOW_FULL_BUTTON, flag)
 		local global_vis = self:getVisibleActionsSetting()
 		global_vis[C.ACTION_WIKI_FULL] = flag
+		G_reader_settings:saveSetting(C.SETTING_VISIBLE_ACTIONS, global_vis)
+	elseif context_id == "wikipedia_fullpage" and action_id == C.ACTION_WIKI_EPUB then
+		local global_vis = self:getVisibleActionsSetting()
+		global_vis[C.ACTION_WIKI_EPUB] = flag
 		G_reader_settings:saveSetting(C.SETTING_VISIBLE_ACTIONS, global_vis)
 	end
 	if G_reader_settings.flush then
@@ -3206,14 +3256,14 @@ function FloatingDictionary:openButtonInspector(action_id, editor)
 			break
 		end
 	end
-	local active_spec = self:getActionIconSpec(action_id)
+	local active_spec = (editor and editor.get_action_icon_spec and editor.get_action_icon_spec(action_id))
+		or self:getActionIconSpec(action_id)
 	local has_icon = active_spec ~= nil and active_spec.icon_file ~= nil
-	local status = formatIconStatusLabel(self, action_id)
+	local status = formatIconStatusLabel(self, action_id, active_spec)
 	local icon_text = self:getButtonDisplay() == C.BUTTON_DISPLAY_TEXT
 		and T(_("Icon: %1 (switches to Mixed)"), status)
 		or T(_("Icon: %1"), status)
-	local custom_label = self:getActionCustomLabel(action_id)
-	local label_val = custom_label or U.getButtonInitial(action.short_label or action.label)
+	local label_val = self:getActionButtonLabel(action)
 	local label_text = has_icon
 		and T(_("Text label (fallback): %1"), label_val)
 		or T(_("Text label: %1"), label_val)
@@ -3431,6 +3481,99 @@ function FloatingDictionary:showButtonBarEditor(touchmenu_instance, opts)
 		on_close = function()
 			if touchmenu_instance and touchmenu_instance.updateItems then
 				touchmenu_instance.item_table = self:genButtonsAndIconsMenu()
+				touchmenu_instance:updateItems()
+			end
+			if opts.on_close then
+				opts.on_close()
+			end
+		end,
+	})
+	UIManager:show(editor)
+	return editor
+end
+
+-- Dedicated visual button-bar editor for full-screen Wikipedia articles.
+-- Reuses ButtonBarEditor with wikipedia_fullpage context inheriting from
+-- Wikipedia (2-level hierarchy: Dictionary -> Wikipedia -> Full-screen).
+function FloatingDictionary:showWikiFullpageButtonBarEditor(touchmenu_instance, opts)
+	opts = opts or {}
+	self._ext_actions = nil
+	local ButtonBarEditor = requireLocal("modules/button_bar_editor")
+	local WikiFullpage = requireLocal("modules/wiki_fullpage")
+	local ctx = "wikipedia_fullpage"
+
+	local editor
+	editor = ButtonBarEditor:new({
+		title = _("Full-screen bar buttons"),
+		show_font_tab = false,
+		enable_context_tabs = false,
+		bar_context = ctx,
+		inherit_label = _("Inherit from Wikipedia"),
+		kindle_active_tab_label = _("Wikipedia"),
+		is_context_inherit = function(c) return self:isContextInheritEnabled(c) end,
+		set_context_inherit = function(c, enabled) self:setContextInheritEnabled(c, enabled) end,
+		get_button_display = function() return self:getButtonDisplay() end,
+		set_button_display = function(mode) self:setButtonDisplay(mode) end,
+		get_icon_set = function() return self:getIconSet() end,
+		set_icon_set = function(icon_set) self:setIconSet(icon_set) end,
+		has_custom_folder = function() return self:getCustomIconsDirOverride() ~= nil end,
+		on_pick_custom_folder = function(ed)
+			pickCustomIconsFolder(self, true, function()
+				if ed and not ed._closed then
+					ed:rebuild()
+				end
+			end)
+		end,
+		get_ordered_actions = function() return self:getContextOrderedActions(ctx) end,
+		get_visible_actions = function() return self:getContextVisibleActions(ctx) end,
+		get_action_by_id = function(id) return self:getActionById(id) end,
+		is_action_visible = function(id) return self:isContextActionVisible(ctx, id) end,
+		is_action_shown_in_bar = function(action) return isActionShownInContextBar(self, ctx, action) end,
+		set_action_visible = function(id, visible) self:setContextActionVisible(ctx, id, visible) end,
+		get_action_icon_spec = function(id)
+			local action = self:getActionById(id)
+			return WikiFullpage.resolveActionSpec(self, id, action and self:getActionButtonLabel(action))
+		end,
+		get_action_default_icon_spec = function(id)
+			if type(self.getActionPinnedIconSpec) == "function" then
+				return self:getActionPinnedIconSpec(id)
+			end
+			local icon_file = type(self.getPluginIconFile) == "function" and self:getPluginIconFile(id) or nil
+			return icon_file and { icon_file = icon_file } or nil
+		end,
+		get_action_label = function(action) return self:getActionButtonLabel(action) end,
+		format_action_name = formatActionDisplayName,
+		is_external_enabled = function() return self:isShowExternalButtonsEnabled() end,
+		set_external_enabled = function(enabled) self:setShowExternalButtonsEnabled(enabled) end,
+		is_kindle_style = function()
+			return type(self.getWikipediaFullpageStyle) == "function"
+				and self:getWikipediaFullpageStyle() == C.POPUP_STYLE_KINDLE
+		end,
+		is_kindle_tab_icons_enabled = function()
+			return type(self.isKindleTabIconsEnabled) == "function"
+				and self:isKindleTabIconsEnabled()
+		end,
+		set_kindle_tab_icons_enabled = function(enabled)
+			if type(self.setKindleTabIconsEnabled) == "function" then
+				self:setKindleTabIconsEnabled(enabled)
+			end
+		end,
+		get_action_tab_label = function(action)
+			if not action then
+				return "?"
+			end
+			local custom = type(self.getActionCustomLabel) == "function"
+				and self:getActionCustomLabel(action.id)
+				or nil
+			return custom or action.footer_label or action.short_label or action.label or action.id
+		end,
+		move_visible_action = function(id, delta) moveContextVisibleAction(self, ctx, id, delta) end,
+		move_visible_action_to = function(id, pos) moveContextVisibleActionTo(self, ctx, id, pos) end,
+		on_open_inspector = function(id, ed) self:openButtonInspector(id, ed) end,
+		border_thickness = type(self.getPopupBorderThickness) == "function" and self:getPopupBorderThickness() or nil,
+		border_color = type(self.getPopupBorderColor) == "function" and self:getPopupBorderColor() or nil,
+		on_close = function()
+			if touchmenu_instance and touchmenu_instance.updateItems then
 				touchmenu_instance:updateItems()
 			end
 			if opts.on_close then

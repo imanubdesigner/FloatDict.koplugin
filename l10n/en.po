@@ -1560,3 +1560,75 @@ msgstr "Comma-separated language codes (e.g. en, it, de). Leave empty for KORead
 
 msgid "Enter valid language codes (e.g. en, it, de)."
 msgstr "Enter valid language codes (e.g. en, it, de)."
+
+msgid "Full-screen articles"
+msgstr "Full-screen articles"
+
+msgid "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+msgstr "Open full Wikipedia articles in FloatDict's full-screen view. Turn off to use KOReader's native article window."
+
+msgid "No article in any other language"
+msgstr "No article in any other language"
+
+msgid "Search Wikipedia"
+msgstr "Search Wikipedia"
+
+msgid "Save as EPUB"
+msgstr "Save as EPUB"
+
+msgid "Save as %1?"
+msgstr "Save as %1?"
+
+msgid "Saving Wikipedia article failed or interrupted."
+msgstr "Saving Wikipedia article failed or interrupted."
+
+msgid "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+msgstr "Article saved to:\n%1\n\nWould you like to read the downloaded article now?"
+
+msgid "No summary available. Open the full article to read it."
+msgstr "No summary available. Open the full article to read it."
+
+msgid "EPUB"
+msgstr "EPUB"
+
+msgid "Full-screen style: %1"
+msgstr "Full-screen style: %1"
+
+msgid "Full-screen style"
+msgstr "Full-screen style"
+
+msgid "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+msgstr "Choose the layout style for full-screen Wikipedia articles, independent from the dictionary popup style."
+
+msgid "Full-screen corners: %1 (%2)"
+msgstr "Full-screen corners: %1 (%2)"
+
+msgid "Full-screen corners: %1"
+msgstr "Full-screen corners: %1"
+
+msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+msgstr "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+
+msgid "Full-screen bar buttons"
+msgstr "Full-screen bar buttons"
+
+msgid "Full-screen breadcrumbs"
+msgstr "Full-screen breadcrumbs"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+
+msgid "Inherit from Wikipedia"
+msgstr "Inherit from Wikipedia"
+
+msgid "Copy selected text"
+msgstr "Copy selected text"
+
+msgid "Selection copied to clipboard."
+msgstr "Selection copied to clipboard."
+
+msgid "No text to copy."
+msgstr "No text to copy."
+
+msgid "Clipboard not available."
+msgstr "Clipboard not available."

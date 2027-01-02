@@ -87,6 +87,24 @@ local function mergeXRayEntry(plugin, word, results)
 	return merged, xray_entry
 end
 
+local function inWikiFullpage(plugin)
+	return type(plugin._wiki_fullpages) == "table" and #plugin._wiki_fullpages > 0
+end
+
+local function scheduleSmallMenu(plugin, dict_self, word, boxes, dict_close_callback, results)
+	local menu_token = (plugin._action_menu_token or 0) + 1
+	plugin._action_menu_token = menu_token
+	UIManager:scheduleIn(0.05, function()
+		if plugin._action_menu_token ~= menu_token then
+			return
+		end
+		if not plugin:isPreviewEnabled() or not plugin:isSmallMenuEnabled() then
+			return
+		end
+		plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
+	end)
+end
+
 local M = {}
 
 function M.attach(FloatingDictionary)
@@ -129,6 +147,40 @@ function FloatingDictionary:patchDictionary()
 
 	local plugin = self
 
+	-- KOReader invokes ReaderDictionary:showNoResultsDialog BEFORE showDict
+	-- whenever lookup returns no_result, returning early if handled. When
+	-- Small Menu is enabled and the user selects a multi-word phrase, skip the
+	-- "No results found / Would you like to use fuzzy search?" dialog and open
+	-- the standalone Small Menu cleanly instead.
+	if type(dictionary.showNoResultsDialog) == "function" and not dictionary._floatingdictionary_noresults_patched then
+		local original_showNoResultsDialog = dictionary.showNoResultsDialog
+		self.original_showNoResultsDialog = original_showNoResultsDialog
+		dictionary.showNoResultsDialog = function(dict_self, word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled)
+			plugin.enabled = plugin:isPreviewEnabled()
+			local is_root_selection = link == nil and not plugin.pending_cascade_step
+			if plugin.enabled
+				and not plugin.opening_original_popup
+				and not plugin.native_dict_popup_active
+				and not inWikiFullpage(plugin)
+				and not fuzzy_search
+				and is_root_selection
+				and plugin:isSmallMenuEnabled()
+				and U.isPhraseSelection(word) then
+				plugin.pending_cascade_step = false
+				if dict_self.dismissLookupInfo then
+					pcall(function()
+						dict_self:dismissLookupInfo()
+					end)
+				end
+				plugin:rememberSelection(dict_self, false)
+				scheduleSmallMenu(plugin, dict_self, word, boxes, dict_close_callback, nil)
+				return true
+			end
+			return original_showNoResultsDialog(dict_self, word, dict_names, fuzzy_search, boxes, link, dict_close_callback, lookupCancelled)
+		end
+		dictionary._floatingdictionary_noresults_patched = true
+	end
+
 	dictionary.showDict = function(dict_self, word, results, boxes, link, dict_close_callback)
 		plugin.enabled = plugin:isPreviewEnabled()
 
@@ -160,24 +212,16 @@ function FloatingDictionary:patchDictionary()
 		-- screen. Scheduling it a tick later guarantees it runs after that
 		-- synchronous closeAllCards() has already happened.
 		local is_root_selection = link == nil and not plugin.pending_cascade_step
+		local in_wiki_fullpage = inWikiFullpage(plugin)
+		local is_phrase_without_def = U.isPhraseSelection(word) and not hasDefinition(results)
 		-- Minimal mode shows the definition card alone. The small menu still
 		-- appears when there is no definition to show (e.g. a phrase), since
 		-- it is then the only way to act on the selection.
 		local card_only = plugin.enabled and plugin:isMinimalModeEnabled()
 			and not plugin.opening_original_popup and hasDefinition(results)
 		if plugin.enabled and is_root_selection and not plugin.native_dict_popup_active
-			and plugin:isSmallMenuEnabled() and not card_only then
-			local menu_token = (plugin._action_menu_token or 0) + 1
-			plugin._action_menu_token = menu_token
-			UIManager:scheduleIn(0.05, function()
-				if plugin._action_menu_token ~= menu_token then
-					return
-				end
-				if not plugin:isPreviewEnabled() or not plugin:isSmallMenuEnabled() then
-					return
-				end
-				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
-			end)
+			and not in_wiki_fullpage and plugin:isSmallMenuEnabled() and not card_only then
+			scheduleSmallMenu(plugin, dict_self, word, boxes, dict_close_callback, results)
 		end
 
 		if not plugin.enabled or plugin.opening_original_popup then
@@ -202,6 +246,22 @@ function FloatingDictionary:patchDictionary()
 			preview_input, xray_entry = mergeXRayEntry(plugin, word, results)
 		end
 
+		-- Multi-word phrase with no dictionary/X-Ray definition while Small Menu
+		-- is enabled: stop here so neither KOReader's no-results dialog nor an
+		-- empty "No definition found." card covers the Small Menu.
+		if is_root_selection and not plugin.native_dict_popup_active
+			and not in_wiki_fullpage and plugin:isSmallMenuEnabled()
+			and is_phrase_without_def and not xray_entry then
+			plugin.pending_cascade_step = false
+			if dict_self.dismissLookupInfo then
+				pcall(function()
+					dict_self:dismissLookupInfo()
+				end)
+			end
+			plugin:rememberSelection(dict_self, false)
+			return true
+		end
+
 		if (not preview_input or not preview_input[1]) and (not results or not results[1]) then
 			plugin.pending_cascade_step = false
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
@@ -217,7 +277,7 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
 		end
 
-		plugin:rememberSelection(dict_self, not is_root_selection)
+		plugin:rememberSelection(dict_self, not is_root_selection or in_wiki_fullpage)
 		-- Auto-save only receives original dictionary results (never X-Ray).
 		if results and results[1] then
 			plugin:maybeAutoSaveLookup(word, results, is_root_selection)
