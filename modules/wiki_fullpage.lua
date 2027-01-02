@@ -245,6 +245,73 @@ function M.selectionGoesToDictionary(text, long_hold)
 	return (long_hold and true or false) == multi
 end
 
+-- Packs Kindle tab widths left-to-right into rows without overflowing.
+-- Row 1 sits between the top-left language button and top-right close button
+-- (`row1_max_w`); any wrapped Row 2+ spans the full content width (`next_row_max_w`).
+function M.packKindleTabRows(widths, row1_max_w, next_row_max_w, gap)
+	local rows = {}
+	if type(widths) ~= "table" or #widths == 0 then
+		return rows
+	end
+	gap = math.max(0, tonumber(gap) or 0)
+	local cur_max_w = math.max(1, tonumber(row1_max_w) or 1)
+	local next_max_w = math.max(1, tonumber(next_row_max_w) or cur_max_w)
+	local cur_row = nil
+	local cur_w = 0
+	for idx, w in ipairs(widths) do
+		local item_w = math.max(0, tonumber(w) or 0)
+		if not cur_row then
+			cur_row = { idx }
+			cur_w = item_w
+		elseif cur_w + gap + item_w <= cur_max_w then
+			table.insert(cur_row, idx)
+			cur_w = cur_w + gap + item_w
+		else
+			table.insert(rows, cur_row)
+			cur_max_w = next_max_w
+			cur_row = { idx }
+			cur_w = item_w
+		end
+	end
+	if cur_row then
+		table.insert(rows, cur_row)
+	end
+	return rows
+end
+
+-- Builds the ordered list of Kindle top tabs from the shared full-wiki actions
+-- plus the always-reachable EPUB tab. Active "Wikipedia" leads the bar.
+function M.buildKindleTabSpecs(actions, epub_action, use_icons)
+	local tabs = {
+		{
+			id = "wiki_active",
+			label = _("Wikipedia"),
+			active = true,
+		},
+	}
+	for _idx, entry in ipairs(actions or {}) do
+		local spec = entry.spec or {}
+		local icon_file = use_icons and spec.icon_file or nil
+		local icon = (use_icons and not icon_file) and spec.icon or nil
+		table.insert(tabs, {
+			id = entry.id,
+			label = entry.label or spec.text or "",
+			icon_file = icon_file,
+			icon = icon,
+			disabled = spec.disabled == true,
+			entry = entry,
+		})
+	end
+	if epub_action then
+		table.insert(tabs, {
+			id = epub_action.id,
+			label = epub_action.label or _("EPUB"),
+			entry = epub_action,
+		})
+	end
+	return tabs
+end
+
 -- Packs item widths left-to-right into rows whose total width (including
 -- inter-item `gap`) never exceeds `max_w`. An item wider than `max_w` gets
 -- its own row so callers can clamp it without overflowing.
@@ -724,12 +791,15 @@ local function getWidgetClass()
 	local LineWidget = require("ui/widget/linewidget")
 	local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 	local Size = require("ui/size")
+	local TextBoxWidget = require("ui/widget/textboxwidget")
 	local TextWidget = require("ui/widget/textwidget")
 	local VerticalGroup = require("ui/widget/verticalgroup")
 	local VerticalSpan = require("ui/widget/verticalspan")
 	local time = require("ui/time")
 	local ButtonWidgets = requireLocal("modules/button_widgets")
 	local PreviewButton = ButtonWidgets.PreviewButton
+	local BreadcrumbWord = ButtonWidgets.BreadcrumbWord
+	local BreadcrumbIcon = ButtonWidgets.BreadcrumbIcon
 
 	local function centerVertically(widget, widget_h, target_h)
 		local extra = target_h - widget_h
@@ -1653,6 +1723,442 @@ local function getWidgetClass()
 		return VerticalGroup:new(rows)
 	end
 
+	-- Layout 4: Kindle (independent full-wiki style, always square).
+	-- Top tab bar ([languages] [Wikipedia__] [shared actions...] [EPUB] [X])
+	-- with automatic multi-row wrap when many buttons would exceed Row 1,
+	-- bold upright wrapping title with search lens (no divider below title),
+	-- scrollable article body, hairline-separated source citation at bottom,
+	-- and no footer bar.
+	local function buildKindleLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		local plugin, result = self.plugin, self.result
+		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KINDLE)
+		local pad_l = layout.content_padding_left
+		local pad_r = layout.content_padding_right
+		local content_w = math.max(C.MIN_CONTENT_WIDTH, inner_w - pad_l - pad_r)
+		local sep_h = layout.button_row_separator_width
+		local sep_color = layout.breadcrumb_separator_color
+		local _, button_icon_size = CardRenderer.getButtonMetrics(plugin, font_size)
+
+		local min_touch = Screen:scaleBySize(44)
+		local bar_thickness = Screen:scaleBySize(3)
+		local bar_gap = Screen:scaleBySize(2)
+		local target_bar_h = type(plugin.getKindleTopBarHeight) == "function"
+			and Screen:scaleBySize(plugin:getKindleTopBarHeight())
+			or Screen:scaleBySize(C.KINDLE_TOP_BAR_HEIGHT_DEFAULT)
+		local max_content_h = math.max(Screen:scaleBySize(16), target_bar_h - bar_thickness - bar_gap)
+		local base_icon_size = math.min(
+			Screen:scaleBySize(26),
+			button_icon_size,
+			math.max(Screen:scaleBySize(16), max_content_h - Screen:scaleBySize(4))
+		)
+		local min_icon_size = math.min(base_icon_size, math.max(Screen:scaleBySize(16), base_icon_size - Screen:scaleBySize(4)))
+
+		local chrome_icon = base_icon_size
+		local lang_pad_r = math.max(Size.padding.button, Screen:scaleBySize(8))
+		local lang_w_est = chrome_icon + lang_pad_r
+		local close_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
+		local lang_gap = Screen:scaleBySize(6)
+		local close_gap = Screen:scaleBySize(8)
+		local row1_avail_w = math.max(Screen:scaleBySize(60), content_w - lang_w_est - lang_gap - close_gap - close_btn_w)
+
+		local kindle_tab_icons = type(plugin.isKindleTabIconsEnabled) == "function" and plugin:isKindleTabIconsEnabled()
+		local tabs = M.buildKindleTabSpecs(actions, epub_action, kindle_tab_icons)
+
+		local function tabHasIcon(tab)
+			return tab.icon_file ~= nil or tab.icon ~= nil
+		end
+
+		local function measureTabs(tab_font_size, icon_size, icon_slot_w)
+			local face = Font:getFace("cfont", tab_font_size)
+			local widths = {}
+			local sum_w = 0
+			local max_h = 0
+			local text_h = nil
+			local text_baseline = nil
+			for idx, tab in ipairs(tabs) do
+				if tabHasIcon(tab) then
+					local slot_w = math.max(icon_size, icon_slot_w)
+					widths[idx] = slot_w
+					sum_w = sum_w + slot_w
+					max_h = math.max(max_h, icon_size)
+				else
+					local probe = TextWidget:new({
+						text = tab.label or "",
+						face = face,
+						bold = tab.active and true or false,
+					})
+					local sz = probe:getSize()
+					local pw = (sz and sz.w) or 0
+					local ph = (sz and sz.h) or 0
+					widths[idx] = pw
+					sum_w = sum_w + pw
+					max_h = math.max(max_h, ph)
+					if not text_h or tab.active then
+						text_h = ph
+						local ok_bl, bl = pcall(function()
+							return probe.getBaseline and probe:getBaseline() or nil
+						end)
+						text_baseline = (ok_bl and type(bl) == "number" and bl > 0) and bl or nil
+					end
+					probe:free()
+				end
+			end
+			return {
+				face = face,
+				widths = widths,
+				sum_w = sum_w,
+				max_h = max_h,
+				text_h = text_h,
+				text_baseline = text_baseline,
+			}
+		end
+
+		local base_font_size = layout.breadcrumb_font_size + 2
+		local min_single_font = math.max(12, base_font_size - 2)
+		local base_gap = Screen:scaleBySize(18)
+		local min_gap = Screen:scaleBySize(8)
+		local wrap_gap = Screen:scaleBySize(14)
+		local gap_count = math.max(0, #tabs - 1)
+		local base_icon_slot_w = math.max(base_icon_size, Screen:scaleBySize(32))
+
+		local function singleRowGap(sum_w)
+			if gap_count <= 0 then
+				return 0
+			end
+			local free = math.floor((row1_avail_w - sum_w) / gap_count)
+			return math.max(min_gap, math.min(base_gap, free))
+		end
+
+		-- Try fitting all tabs cleanly on Row 1 without shrinking below legible size.
+		local tab_font_size = base_font_size
+		local tab_icon_size = base_icon_size
+		local tab_icon_slot_w = base_icon_slot_w
+		local m = measureTabs(tab_font_size, tab_icon_size, tab_icon_slot_w)
+		local used_gap = singleRowGap(m.sum_w)
+		while (tab_font_size > min_single_font or tab_icon_size > min_icon_size or tab_icon_slot_w > tab_icon_size)
+			and (m.sum_w + used_gap * gap_count > row1_avail_w) do
+			if tab_icon_slot_w > tab_icon_size then
+				tab_icon_slot_w = math.max(tab_icon_size, tab_icon_slot_w - Screen:scaleBySize(2))
+			else
+				if tab_font_size > min_single_font then
+					tab_font_size = tab_font_size - 1
+				end
+				if tab_icon_size > min_icon_size then
+					tab_icon_size = math.max(min_icon_size, tab_icon_size - Screen:scaleBySize(2))
+					tab_icon_slot_w = tab_icon_size
+				end
+			end
+			m = measureTabs(tab_font_size, tab_icon_size, tab_icon_slot_w)
+			used_gap = singleRowGap(m.sum_w)
+		end
+
+		local tab_rows
+		if m.sum_w + used_gap * gap_count <= row1_avail_w then
+			local all_idx = {}
+			for idx = 1, #tabs do
+				all_idx[idx] = idx
+			end
+			tab_rows = { all_idx }
+		else
+			-- Restore full comfortable sizing and wrap cleanly onto Row 2+.
+			tab_font_size = base_font_size
+			tab_icon_size = base_icon_size
+			tab_icon_slot_w = base_icon_slot_w
+			used_gap = wrap_gap
+			m = measureTabs(tab_font_size, tab_icon_size, tab_icon_slot_w)
+			tab_rows = M.packKindleTabRows(m.widths, row1_avail_w, content_w, used_gap)
+		end
+
+		local slot_h = math.max(m.max_h + bar_gap + bar_thickness, target_bar_h)
+		local icon_offset_y = 0
+		if m.text_h and m.text_h > 0 and slot_h > tab_icon_size then
+			local text_top = math.floor((slot_h - m.text_h) / 2)
+			local baseline = m.text_baseline or (m.text_h * 0.785)
+			local optical_h = m.text_h * 0.40
+			local text_optical_center = text_top + baseline - optical_h / 2
+			icon_offset_y = math.floor(text_optical_center - (slot_h / 2) + 0.5)
+		end
+
+		local lang_icon = resolveBundledIcon(plugin, "Translate")
+		local lang_btn = PreviewButton:new({
+			icon_file = lang_icon,
+			icon = (not lang_icon) and "appbar.menu" or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = nil,
+			auto_width = true,
+			height = slot_h,
+			icon_offset_y = icon_offset_y,
+			padding_left = 0,
+			padding_right = lang_pad_r,
+			callback = function() return showOtherLanguagesMenu(self) end,
+			show_parent = self,
+		})
+		local close_spec = CardRenderer.getPinnedCloseIconInfo(plugin)
+		local close_icon_file = (close_spec and close_spec.icon_file) or resolveBundledIcon(plugin, "Close")
+		local close_fallback = (close_spec and close_spec.icon) or C.ICON_CLOSE
+		local close_btn = PreviewButton:new({
+			icon_file = close_icon_file,
+			icon = (not close_icon_file) and close_fallback or nil,
+			icon_width = chrome_icon,
+			icon_height = chrome_icon,
+			width = close_btn_w,
+			height = slot_h,
+			icon_offset_y = icon_offset_y,
+			align = "right",
+			padding_right = 0,
+			callback = function() return self:onClose() end,
+			hold_callback = function() return self:onHoldClose() end,
+			show_parent = self,
+		})
+		local actual_lang_w = (lang_btn:getSize() and lang_btn:getSize().w) or lang_w_est
+		local actual_close_w = (close_btn:getSize() and close_btn:getSize().w) or close_btn_w
+		local actual_row1_avail_w = math.max(1, content_w - actual_lang_w - lang_gap - close_gap - actual_close_w)
+
+		local active_color = layout.tab_active_color or Blitbuffer.COLOR_BLACK
+		local inactive_color = layout.tab_inactive_color or Blitbuffer.COLOR_BLACK
+		local disabled_color = layout.tab_disabled_color or Blitbuffer.COLOR_GRAY
+		local inactive_icon_dim = layout.tab_inactive_icon_dim == true
+
+		local function makeTabWidget(tab_idx, max_slot_w)
+			local tab = tabs[tab_idx]
+			local is_disabled = tab.disabled == true
+			local cb = (not is_disabled and tab.entry) and function()
+				return invokeAction(tab.entry, false)
+			end or nil
+			if tabHasIcon(tab) then
+				local w = math.min(max_slot_w, math.max(tab_icon_size, tab_icon_slot_w))
+				return BreadcrumbIcon:new({
+					icon_file = tab.icon_file,
+					icon = tab.icon,
+					icon_width = math.min(tab_icon_size, w),
+					icon_height = math.min(tab_icon_size, w),
+					width = w,
+					height = slot_h,
+					offset_y = icon_offset_y,
+					underline_thickness = tab.active and bar_thickness or 0,
+					underline_gap = bar_gap,
+					underline_color = tab.active and active_color or nil,
+					dim = is_disabled or ((not tab.active) and inactive_icon_dim),
+					callback = cb,
+				})
+			end
+			local fg = tab.active and active_color or (is_disabled and disabled_color or inactive_color)
+			if m.widths[tab_idx] > max_slot_w then
+				return PreviewButton:new({
+					text = tab.label,
+					face = m.face,
+					bold = tab.active and true or false,
+					fgcolor = fg,
+					width = max_slot_w,
+					height = slot_h,
+					no_truncate = false,
+					align = "left",
+					padding_left = 0,
+					padding_right = 0,
+					disabled = is_disabled,
+					callback = cb,
+					show_parent = self,
+				})
+			end
+			return BreadcrumbWord:new({
+				text = tab.label,
+				face = m.face,
+				bold = tab.active and true or false,
+				fgcolor = fg,
+				height = slot_h,
+				underline_thickness = tab.active and bar_thickness or 0,
+				underline_gap = bar_gap,
+				underline_color = tab.active and active_color or nil,
+				callback = cb,
+			})
+		end
+
+		local tab_bar_rows = { align = "left" }
+		local row_v_gap = Screen:scaleBySize(2)
+		for row_idx, indices in ipairs(tab_rows) do
+			if row_idx > 1 then
+				table.insert(tab_bar_rows, VerticalSpan:new({ width = row_v_gap }))
+			end
+			local avail_w = (row_idx == 1) and actual_row1_avail_w or content_w
+			local row_tabs_w = 0
+			local built_row = {}
+			for pos, tab_idx in ipairs(indices) do
+				local tw = makeTabWidget(tab_idx, avail_w)
+				local tw_w = (tw:getSize() and tw:getSize().w) or m.widths[tab_idx]
+				if pos > 1 and used_gap > 0 then
+					table.insert(built_row, HorizontalSpan:new({ width = used_gap }))
+					row_tabs_w = row_tabs_w + used_gap
+				end
+				table.insert(built_row, tw)
+				row_tabs_w = row_tabs_w + tw_w
+			end
+			local filler = math.max(0, avail_w - row_tabs_w)
+			local row_items = { HorizontalSpan:new({ width = pad_l }) }
+			if row_idx == 1 then
+				table.insert(row_items, lang_btn)
+				table.insert(row_items, HorizontalSpan:new({ width = lang_gap }))
+			end
+			for _i, w_item in ipairs(built_row) do
+				table.insert(row_items, w_item)
+			end
+			if filler > 0 then
+				table.insert(row_items, HorizontalSpan:new({ width = filler }))
+			end
+			if row_idx == 1 then
+				table.insert(row_items, HorizontalSpan:new({ width = close_gap }))
+				table.insert(row_items, close_btn)
+			end
+			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
+			table.insert(tab_bar_rows, HorizontalGroup:new(row_items))
+		end
+
+		local tab_bar = (#tab_rows == 1) and tab_bar_rows[1] or VerticalGroup:new(tab_bar_rows)
+		self._kindle_tab_rows = #tab_rows
+		self._has_top_bar = true
+		self.kindle_tabs_widget = tab_bar
+		self.footer_widget = nil
+		self._footer_row_count = 0
+
+		local pad_top_h = math.min(Screen:scaleBySize(4), math.max(0, math.floor(target_bar_h * 0.1)))
+		local sep_gap_top_h = math.min(layout.breadcrumb_gap, math.max(1, math.floor(target_bar_h * 0.1)))
+		local pad_top = VerticalSpan:new({ width = pad_top_h })
+		local top_sep_gap = VerticalSpan:new({ width = sep_gap_top_h })
+		local top_sep = LineWidget:new({
+			dimen = Geom:new({ w = inner_w, h = sep_h }),
+			background = sep_color,
+		})
+		local top_sep_bottom = VerticalSpan:new({ width = math.max(layout.breadcrumb_bottom_margin, Screen:scaleBySize(8)) })
+
+		-- Kindle title row: bold upright headword wrapping cleanly on left (no
+		-- truncation or overlap with long titles), search lens flush right,
+		-- and no divider rule beneath the title.
+		local lens_icon_size = math.min(Screen:scaleBySize(26), button_icon_size)
+		local lens_btn_w = math.max(min_touch, lens_icon_size + Size.padding.button)
+		local lens_btn = makeLensButton(self, lens_icon_size, lens_btn_w, min_touch)
+		local lens_sz = lens_btn:getSize()
+		local lens_w = (lens_sz and lens_sz.w) or lens_btn_w
+		local lens_h = (lens_sz and lens_sz.h) or min_touch
+		local title_gap = Screen:scaleBySize(8)
+		local word_max_w = math.max(Screen:scaleBySize(60), content_w - lens_w - title_gap)
+
+		local title_size = math.max(18, font_size)
+		local title_face, title_is_bold = Styles.getDocFontFace(plugin, title_size, true, false)
+		local article_lang = type(result.lang) == "string" and result.lang:lower() or nil
+		local word_widget = TextBoxWidget:new({
+			text = result.word or "",
+			face = title_face,
+			bold = not title_is_bold,
+			width = word_max_w,
+			lang = article_lang,
+			para_direction_rtl = result.rtl_lang,
+		})
+		local word_h = (word_widget:getSize() and word_widget:getSize().h) or lens_h
+		local max_title_h = math.max(lens_h, math.floor(inner_h * 0.25))
+		if word_h > max_title_h then
+			word_widget:free()
+			word_widget = TextBoxWidget:new({
+				text = result.word or "",
+				face = title_face,
+				bold = not title_is_bold,
+				width = word_max_w,
+				height = max_title_h,
+				height_adjust = true,
+				height_overflow_show_ellipsis = true,
+				lang = article_lang,
+				para_direction_rtl = result.rtl_lang,
+			})
+			word_h = (word_widget:getSize() and word_widget:getSize().h) or max_title_h
+		end
+		local title_row_h = math.max(word_h, lens_h)
+		local title_row = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			centerVertically(word_widget, word_h, title_row_h),
+			HorizontalSpan:new({ width = title_gap }),
+			centerVertically(lens_btn, lens_h, title_row_h),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local title_to_body_span = VerticalSpan:new({ width = Screen:scaleBySize(6) })
+
+		-- Kindle source citation at the bottom: hairline rule above a small
+		-- plain upright byline, flush left, with no footer bar.
+		local meta_size = math.max(12, math.floor(font_size * 0.72 + 0.5))
+		local meta_face = Styles.getDocFontFace(plugin, meta_size, false, false)
+		local meta_text_w = TextWidget:new({
+			text = result.dict or _("Wikipedia"),
+			face = meta_face,
+			bold = false,
+			fgcolor = Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_BLACK,
+			max_width = content_w,
+		})
+		local meta_h = (meta_text_w:getSize() and meta_text_w:getSize().h) or Screen:scaleBySize(16)
+		local meta_sep_h = math.max(1, Screen:scaleBySize(1))
+		local meta_gap_top = VerticalSpan:new({ width = Screen:scaleBySize(6) })
+		local meta_sep = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			LineWidget:new({
+				dimen = Geom:new({ w = content_w, h = meta_sep_h }),
+				background = layout.body_separator_color,
+			}),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local meta_sep_gap = VerticalSpan:new({ width = Screen:scaleBySize(6) })
+		local meta_row = HorizontalGroup:new({
+			HorizontalSpan:new({ width = pad_l }),
+			LeftContainer:new({
+				dimen = Geom:new({ w = content_w, h = meta_h }),
+				meta_text_w,
+			}),
+			HorizontalSpan:new({ width = pad_r }),
+		})
+		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
+
+		local fixed_h = pad_top:getSize().h
+			+ tab_bar:getSize().h
+			+ top_sep_gap:getSize().h
+			+ sep_h
+			+ top_sep_bottom:getSize().h
+			+ title_row:getSize().h
+			+ title_to_body_span:getSize().h
+			+ meta_gap_top:getSize().h
+			+ meta_sep_h
+			+ meta_sep_gap:getSize().h
+			+ meta_row:getSize().h
+			+ pad_bottom:getSize().h
+
+		local body_h = math.max(1, inner_h - fixed_h)
+		self.text_widget = makeScrollBody(self, content_w, body_h, font_size)
+		local actual_body_h = self.text_widget:getSize().h
+		local slack = math.max(0, inner_h - fixed_h - actual_body_h)
+
+		local rows = {
+			align = "left",
+			pad_top,
+			tab_bar,
+			top_sep_gap,
+			top_sep,
+			top_sep_bottom,
+			title_row,
+			title_to_body_span,
+			FrameContainer:new({
+				bordersize = 0,
+				padding = 0,
+				padding_left = pad_l,
+				padding_right = pad_r,
+				self.text_widget,
+			}),
+		}
+		if slack > 0 then
+			table.insert(rows, VerticalSpan:new({ width = slack }))
+		end
+		table.insert(rows, meta_gap_top)
+		table.insert(rows, meta_sep)
+		table.insert(rows, meta_sep_gap)
+		table.insert(rows, meta_row)
+		table.insert(rows, pad_bottom)
+		return VerticalGroup:new(rows)
+	end
+
 	-- Layout 1: Kobo (independent full-wiki style).
 	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 		local plugin, result = self.plugin, self.result
@@ -1864,12 +2370,13 @@ local function getWidgetClass()
 		self.actions = actions
 		self.epub_action = epub_action
 
-		-- Steps 1-3 implement Kobo, Classic, and Kobo Compact layouts (Kindle follows in Step 4).
 		local content_vg
 		if style_id == C.POPUP_STYLE_CLASSIC then
 			content_vg = buildClassicLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 		elseif style_id == C.POPUP_STYLE_KOBO_COMPACT then
 			content_vg = buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+		elseif style_id == C.POPUP_STYLE_KINDLE then
+			content_vg = buildKindleLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 		else
 			content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
 		end

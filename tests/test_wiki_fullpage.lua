@@ -585,5 +585,52 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(calls[#calls][1], "epub", "EPUB callback ran")
 end)
 
+T.case("Kindle tab specs, multi-row packing and always-square geometry", function()
+    local C = requireLocal("modules/constants")
+
+    -- Row 1 has narrower budget (between lang and close buttons); Row 2+ uses full content width
+    local rows = WF.packKindleTabRows({ 90, 60, 80, 70, 90, 60, 80 }, 260, 400, 12)
+    T.eq(#rows, 2, "wraps into 2 rows when Row 1 budget exceeded")
+    T.eq(#rows[1], 3, "Row 1 holds 90+12+60+12+80=254 <= 260")
+    T.eq(#rows[2], 4, "Row 2 holds remaining 4 tabs inside full width 400 (70+12+90+12+60+12+80=336)")
+
+    -- Single oversized tab gets isolated on its own row without infinite loop
+    local wide = WF.packKindleTabRows({ 500, 60, 60 }, 260, 400, 10)
+    T.eq(#wide, 2, "oversized first tab isolated on Row 1, rest packed on Row 2")
+    T.eq(#wide[1], 1, "Row 1 has only oversized tab")
+    T.eq(#wide[2], 2, "Row 2 packs both remaining tabs")
+
+    -- Tab specs: active Wikipedia first, shared actions without Search-in-book, EPUB last
+    local sample_actions = {
+        { id = C.ACTION_SEARCH_DICT, label = "Dict", spec = { text = "Dict", icon_file = "Dict.svg" } },
+        { id = C.ACTION_TRANSLATE, label = "Translate", spec = { text = "Translate", icon_file = "Language.svg" } },
+    }
+    local sample_epub = { id = "wiki_epub", label = "EPUB", spec = { text = "EPUB" } }
+
+    local text_tabs = WF.buildKindleTabSpecs(sample_actions, sample_epub, false)
+    T.eq(#text_tabs, 4, "text mode: Wikipedia + 2 actions + EPUB")
+    T.eq(text_tabs[1].label, "Wikipedia", "first tab is Wikipedia")
+    T.eq(text_tabs[1].active, true, "Wikipedia tab is active")
+    T.eq(text_tabs[2].icon_file, nil, "text mode omits icons")
+    T.eq(text_tabs[4].label, "EPUB", "EPUB tab is last")
+
+    local icon_tabs = WF.buildKindleTabSpecs(sample_actions, sample_epub, true)
+    T.eq(#icon_tabs, 4, "icon mode: Wikipedia + 2 actions + EPUB")
+    T.eq(icon_tabs[1].icon_file, nil, "Wikipedia active tab remains text")
+    T.eq(icon_tabs[2].icon_file, "Dict.svg", "icon mode keeps action icon_file")
+    T.eq(icon_tabs[3].icon_file, "Language.svg", "icon mode keeps swapped Translate icon_file")
+    T.eq(icon_tabs[4].icon_file, nil, "EPUB tab remains text")
+
+    -- Kindle stays strictly square at both 600x800 and 1236x1648 even when Rounded is requested
+    for _, dims in ipairs({ { 600, 800 }, { 1236, 1648 } }) do
+        local g = WF.computeFrameGeometry(dims[1], dims[2], C.POPUP_STYLE_KINDLE, C.POPUP_CORNERS_ROUNDED, 3)
+        T.eq(g.is_rounded, false, "Kindle always square at " .. dims[1] .. "x" .. dims[2])
+        T.eq(g.radius, 0, "Kindle radius 0")
+        T.eq(g.bordersize, 0, "Kindle bordersize 0")
+        T.eq(g.card_w, dims[1], "Kindle full width")
+        T.eq(g.card_h, dims[2], "Kindle full height")
+    end
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")
