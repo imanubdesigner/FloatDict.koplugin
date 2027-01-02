@@ -182,4 +182,99 @@ T.case("runSmallMenuAction(ACTION_COPY) standalone copies snapshot and clears hi
     T.eq(close_cb_called, true, "close callback invoked standalone")
 end)
 
+T.case("phrase selection suppresses no-results dialog when Small Menu is enabled", function()
+    reset()
+    local scheduled = {}
+    local ui = package.loaded["ui/uimanager"]
+    local orig_schedule = ui.scheduleIn
+    ui.scheduleIn = function(_, _, fn)
+        table.insert(scheduled, fn)
+    end
+
+    local ReaderPatches = package.loaded["floatingdictionary._require"]("modules/reader_patches")
+    local orig_no_results = 0
+    local orig_show_dict = 0
+    local dismissed = 0
+    local remembered = 0
+    local menu_shown = {}
+    local preview_shown = 0
+    local preview_on = true
+    local small_menu_on = true
+
+    local dict = {
+        showDict = function() orig_show_dict = orig_show_dict + 1 end,
+        showNoResultsDialog = function()
+            orig_no_results = orig_no_results + 1
+            return true
+        end,
+        dismissLookupInfo = function() dismissed = dismissed + 1 end,
+    }
+    local p = {
+        ui = { dictionary = dict },
+        isPreviewEnabled = function() return preview_on end,
+        isSmallMenuEnabled = function() return small_menu_on end,
+        isMinimalModeEnabled = function() return false end,
+        rememberSelection = function() remembered = remembered + 1 end,
+        maybeAutoSaveLookup = function() end,
+        showPreview = function() preview_shown = preview_shown + 1 end,
+        showFloatingActionMenuForSelection = function(_, _, word)
+            table.insert(menu_shown, word)
+            return true
+        end,
+    }
+    ReaderPatches.attach(p)
+    p:patchDictionary()
+
+    local phrase = "sat and pondered. I thought what an interesting case"
+
+    -- 1. Multi-word phrase hitting showNoResultsDialog -> suppressed, Small Menu scheduled
+    local handled = dict:showNoResultsDialog(phrase, {}, false, nil, nil, nil, function() end)
+    T.eq(handled, true, "showNoResultsDialog returns true to stop KOReader fuzzy prompt")
+    T.eq(orig_no_results, 0, "native No results found dialog not called for phrase")
+    T.eq(dismissed, 1, "Searching... lookup info dismissed")
+    T.eq(remembered, 1, "selection snapshotted immediately")
+    for _, fn in ipairs(scheduled) do fn() end
+    T.eq(#menu_shown, 1, "Small Menu scheduled for phrase")
+    T.eq(menu_shown[1], phrase, "Small Menu receives full phrase")
+
+    -- 2. Single word hitting showNoResultsDialog -> NOT suppressed
+    scheduled, menu_shown = {}, {}
+    dict:showNoResultsDialog("pondered", {}, false, nil, nil, nil, function() end)
+    T.eq(orig_no_results, 1, "single-word miss still opens native No results dialog")
+    T.eq(#scheduled, 0, "Small Menu not double-scheduled on single-word miss")
+
+    -- 3. Explicit fuzzy_search == true -> NOT suppressed
+    dict:showNoResultsDialog(phrase, {}, true, nil, nil, nil, function() end)
+    T.eq(orig_no_results, 2, "explicit fuzzy search bypasses phrase suppression")
+
+    -- 4. Small Menu OFF -> NOT suppressed
+    small_menu_on = false
+    dict:showNoResultsDialog(phrase, {}, false, nil, nil, nil, function() end)
+    T.eq(orig_no_results, 3, "Small Menu OFF keeps native No results dialog")
+    small_menu_on = true
+
+    -- 5. Master toggle OFF -> NOT suppressed
+    preview_on = false
+    dict:showNoResultsDialog(phrase, {}, false, nil, nil, nil, function() end)
+    T.eq(orig_no_results, 4, "master toggle OFF keeps native No results dialog")
+    preview_on = true
+
+    -- 6. Multi-word phrase reaching showDict with empty or no_result -> Small Menu only
+    scheduled, menu_shown, orig_show_dict, preview_shown = {}, {}, 0, 0
+    dict:showDict(phrase, {}, nil, nil, nil)
+    for _, fn in ipairs(scheduled) do fn() end
+    T.eq(orig_show_dict, 0, "empty phrase in showDict does not call original_showDict")
+    T.eq(preview_shown, 0, "empty phrase in showDict does not open dictionary card")
+    T.eq(#menu_shown, 1, "Small Menu opened for empty phrase in showDict")
+
+    scheduled, menu_shown, orig_show_dict, preview_shown = {}, {}, 0, 0
+    dict:showDict(phrase, { { no_result = true } }, nil, nil, nil)
+    for _, fn in ipairs(scheduled) do fn() end
+    T.eq(orig_show_dict, 0, "no_result phrase in showDict does not call original_showDict")
+    T.eq(preview_shown, 0, "no_result phrase in showDict does not open No definition card")
+    T.eq(#menu_shown, 1, "Small Menu opened for no_result phrase in showDict")
+
+    ui.scheduleIn = orig_schedule
+end)
+
 T.finish("test_copy_selected_text")
