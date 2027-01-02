@@ -210,6 +210,216 @@ function CardRenderer.buildThumbnailWidget(bb, max_w, max_h, image_size)
 	return nil
 end
 
+-- Lightweight Wikipedia cascade helpers ---------------------------------------
+-- Stores only minimal text/query metadata so word -> summary -> article ->
+-- article trails stay tiny in RAM (no widgets, no decoded images, no full
+-- article HTML/text). Only the last WIKI_CACHE_TEXT_LIMIT summary extracts
+-- retain their short text for instant back-navigation; older steps re-fetch.
+
+local function copyShallowBoxes(boxes)
+	if type(boxes) ~= "table" or #boxes == 0 then
+		return nil
+	end
+	local out = {}
+	for i, b in ipairs(boxes) do
+		if type(b) == "table" then
+			out[i] = { x = b.x, y = b.y, w = b.w, h = b.h }
+		end
+	end
+	return #out > 0 and out or nil
+end
+
+local function normalizeStepWord(s)
+	return U.trim(tostring(s or "")):lower()
+end
+
+function CardRenderer.copyWikiTrail(trail)
+	local out = {}
+	if type(trail) ~= "table" then
+		return out
+	end
+	for i, step in ipairs(trail) do
+		if type(step) == "table" then
+			out[i] = step
+		end
+	end
+	return out
+end
+
+function CardRenderer.clearWikiCascadeState(plugin)
+	if type(plugin) ~= "table" then
+		return
+	end
+	plugin._wiki_cascade = nil
+	plugin._wiki_root_cascade_ctx = nil
+	plugin._wiki_root_close_callback = nil
+end
+
+function CardRenderer.truncateWikiTextCache(trail, max_cached)
+	if type(trail) ~= "table" then
+		return
+	end
+	local limit = max_cached or C.WIKI_CACHE_TEXT_LIMIT or 3
+	local kept = 0
+	for i = #trail, 1, -1 do
+		local step = trail[i]
+		if type(step) == "table" and step.kind == "wiki_summary" and step.cached_summary ~= nil then
+			kept = kept + 1
+			if kept > limit then
+				step.cached_summary = nil
+			end
+		end
+	end
+end
+
+function CardRenderer.appendWikiStep(trail, step, max_depth, max_cached)
+	local out = CardRenderer.copyWikiTrail(trail)
+	if type(step) == "table" then
+		table.insert(out, step)
+	end
+	local cap = max_depth or C.WIKI_CASCADE_MAX_DEPTH or 12
+	while #out > cap do
+		table.remove(out, 1)
+	end
+	CardRenderer.truncateWikiTextCache(out, max_cached)
+	return out
+end
+
+function CardRenderer.buildWikiTrailFromContext(cascade_ctx, fallback_boxes)
+	local out = {}
+	local history = type(cascade_ctx) == "table" and cascade_ctx.cascade_history or nil
+	if type(history) ~= "table" then
+		return out
+	end
+	for _, frame in ipairs(history) do
+		if type(frame) == "table" then
+			local w = U.trim(tostring(frame.word or ""))
+			if w ~= "" then
+				table.insert(out, {
+					kind = "dict",
+					word = w,
+					query = w,
+					boxes = copyShallowBoxes(frame.boxes or fallback_boxes),
+				})
+			end
+		end
+	end
+	return out
+end
+
+function CardRenderer.makeWikiSummaryStep(word, result, boxes, is_sane)
+	result = type(result) == "table" and result or {}
+	local title = U.trim(tostring(result.word or word or _("Wikipedia")))
+	local query = U.trim(tostring(word or title))
+	if query == "" then
+		query = title
+	end
+	local lang = type(result.lang) == "string" and result.lang ~= "" and result.lang:lower() or nil
+	local def = type(result.definition) == "string" and result.definition or ""
+	-- Keep ONLY lightweight scalar fields (never images or lang_links).
+	local cached = {
+		word = result.word or title,
+		dict = result.dict or _("Wikipedia"),
+		definition = def,
+		lang = lang,
+		rtl_lang = result.rtl_lang and true or false,
+	}
+	return {
+		kind = "wiki_summary",
+		word = title,
+		query = query,
+		lang = lang,
+		is_sane = is_sane and true or false,
+		boxes = copyShallowBoxes(boxes),
+		cached_summary = cached,
+	}
+end
+
+function CardRenderer.makeWikiArticleStep(word, result, boxes, is_sane)
+	result = type(result) == "table" and result or {}
+	local title = U.trim(tostring(result.word or word or _("Wikipedia")))
+	local query = U.trim(tostring(word or title))
+	if query == "" then
+		query = title
+	end
+	local lang = type(result.lang) == "string" and result.lang ~= "" and result.lang:lower() or nil
+	-- Full article text and images are never retained in history.
+	return {
+		kind = "wiki_article",
+		word = title,
+		query = query,
+		lang = lang,
+		is_sane = (is_sane == nil) and true or (is_sane and true or false),
+		boxes = copyShallowBoxes(boxes),
+	}
+end
+
+-- Formats lightweight cascade steps into concise, self-identifying labels so
+-- even after left-truncation ("... -> X -> Y") same-word transitions such as
+-- dict -> summary -> article -> article remain unambiguous.
+function CardRenderer.formatWikiBreadcrumbLabels(trail)
+	local labels = {}
+	if type(trail) ~= "table" or #trail == 0 then
+		return labels
+	end
+	local article_langs = {}
+	local article_lang_count = 0
+	for _, step in ipairs(trail) do
+		if type(step) == "table" and step.kind == "wiki_article" and type(step.lang) == "string" and step.lang ~= "" then
+			local l = step.lang:lower()
+			if not article_langs[l] then
+				article_langs[l] = true
+				article_lang_count = article_lang_count + 1
+			end
+		end
+	end
+	local multi_article_langs = article_lang_count > 1
+
+	local word_kinds = {}
+	for _, step in ipairs(trail) do
+		if type(step) == "table" then
+			local key = normalizeStepWord(step.word)
+			if key ~= "" then
+				local kinds = word_kinds[key]
+				if not kinds then
+					kinds = {}
+					word_kinds[key] = kinds
+				end
+				kinds[step.kind or "dict"] = true
+			end
+		end
+	end
+
+	for i, step in ipairs(trail) do
+		if type(step) == "table" then
+			local word = U.trim(tostring(step.word or ""))
+			if word == "" then
+				word = _("Wikipedia")
+			end
+			local key = normalizeStepWord(word)
+			local kinds = word_kinds[key] or {}
+			local has_other_kind = false
+			for k in pairs(kinds) do
+				if k ~= (step.kind or "dict") then
+					has_other_kind = true
+					break
+				end
+			end
+			local label = word
+			if step.kind == "wiki_summary" and has_other_kind then
+				label = word .. " (" .. _("Wiki") .. ")"
+			elseif step.kind == "wiki_article" and type(step.lang) == "string" and step.lang ~= ""
+				and (multi_article_langs or has_other_kind) then
+				label = word .. " (" .. step.lang:upper() .. ")"
+			end
+			labels[i] = label
+		else
+			labels[i] = ""
+		end
+	end
+	return labels
+end
+
 -- Mirrors FloatingDictionary:popCard() session/highlight cleanup so closing
 -- Translate or Wikipedia by user dismissal (X, tap outside, Back, swipe)
 -- clears cascade state, selection_snapshot, and the reader highlight.
@@ -220,6 +430,7 @@ function CardRenderer.clearSession(plugin, dict_self, ui_highlight)
 	if type(plugin._wiki_fullpages) == "table" and #plugin._wiki_fullpages > 0 then
 		return
 	end
+	CardRenderer.clearWikiCascadeState(plugin)
 	local target_dict_self = plugin.cascade_dict_self or dict_self
 	plugin.cascade_history = {}
 	plugin.cascade_dict_self = nil

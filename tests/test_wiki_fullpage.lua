@@ -659,5 +659,295 @@ T.case("Kindle tab specs, multi-row packing and always-square geometry", functio
     end
 end)
 
+T.case("Phase 3 lightweight wiki cascade helpers and disambiguated labels", function()
+    local C = requireLocal("modules/constants")
+    local CR = requireLocal("modules/card_renderer")
+
+    -- Build dict step from cascade_ctx without retaining heavy results
+    local trail = CR.buildWikiTrailFromContext({
+        cascade_history = {
+            { word = "Rome", results = { { definition = "HUGE HTML" } }, boxes = { { x = 1, y = 2, w = 30, h = 10 } } },
+        },
+    })
+    T.eq(#trail, 1, "one dict step")
+    T.eq(trail[1].kind, "dict", "kind dict")
+    T.eq(trail[1].results, nil, "no results table retained")
+
+    -- Summary step drops images and lang_links
+    local s1 = CR.makeWikiSummaryStep("Rome", {
+        word = "Rome",
+        dict = "Wikipedia EN",
+        definition = "Short summary.",
+        lang = "en",
+        rtl_lang = false,
+        images = { { bb = "HEAVY" } },
+        lang_links = { { lang = "it", ["*"] = "Roma" } },
+    }, nil, false)
+    T.eq(s1.images, nil, "summary step has no images")
+    T.eq(s1.cached_summary.images, nil, "cached summary has no images")
+    T.eq(s1.cached_summary.lang_links, nil, "cached summary has no lang_links")
+    T.eq(s1.cached_summary.definition, "Short summary.", "cached summary retains short extract")
+    trail = CR.appendWikiStep(trail, s1)
+
+    -- Article step retains NO definition text, NO images, NO widget
+    local a1 = CR.makeWikiArticleStep("Rome", {
+        word = "Rome",
+        dict = "Wikipedia EN",
+        definition = "Very long full article body...",
+        lang = "en",
+        images = { { bb = "HEAVY" } },
+    }, nil, true)
+    T.eq(a1.definition, nil, "article step drops definition")
+    T.eq(a1.cached_summary, nil, "article step has no text cache")
+    T.eq(a1.images, nil, "article step drops images")
+    trail = CR.appendWikiStep(trail, a1)
+
+    local a2 = CR.makeWikiArticleStep("Roma", {
+        word = "Roma",
+        dict = "Wikipedia IT",
+        definition = "Articolo lungo...",
+        lang = "it",
+    }, nil, true)
+    trail = CR.appendWikiStep(trail, a2)
+
+    local labels = CR.formatWikiBreadcrumbLabels(trail)
+    T.eq(#labels, 4, "4 labels")
+    T.eq(labels[1], "Rome", "dict step plain word")
+    T.eq(labels[2], "Rome (Wiki)", "summary disambiguated")
+    T.eq(labels[3], "Rome (EN)", "EN article disambiguated")
+    T.eq(labels[4], "Roma (IT)", "IT article disambiguated")
+
+    -- Plain unambiguous articles keep bare titles
+    local simple = {
+        CR.makeWikiArticleStep("Rome", { word = "Rome", lang = "en" }),
+        CR.makeWikiArticleStep("Tiber", { word = "Tiber", lang = "en" }),
+    }
+    local simple_labels = CR.formatWikiBreadcrumbLabels(simple)
+    T.eq(simple_labels[1], "Rome", "same-lang article stays bare")
+    T.eq(simple_labels[2], "Tiber", "same-lang article stays bare")
+
+    -- Text cache keeps ONLY the last WIKI_CACHE_TEXT_LIMIT summaries
+    local many = {}
+    for i = 1, 5 do
+        many = CR.appendWikiStep(many, CR.makeWikiSummaryStep("S" .. i, {
+            word = "S" .. i, definition = "def" .. i, lang = "en",
+        }))
+    end
+    T.eq(C.WIKI_CACHE_TEXT_LIMIT, 3, "cache limit is 3")
+    T.eq(many[1].cached_summary, nil, "oldest summary cache evicted")
+    T.eq(many[2].cached_summary, nil, "2nd oldest summary cache evicted")
+    T.check(many[3].cached_summary ~= nil, "3rd from end cached")
+    T.check(many[4].cached_summary ~= nil, "2nd from end cached")
+    T.check(many[5].cached_summary ~= nil, "newest summary cached")
+
+    -- Adaptive left-truncation range selector
+    local measure = function(txt) return #tostring(txt) * 10 end
+    local from_all, trunc_all = WF.selectBreadcrumbRange({ "A", "BB", "CCC" }, measure, 30, 30, 500)
+    T.eq(from_all, 1, "all steps fit")
+    T.eq(trunc_all, false, "no truncation when all fit")
+
+    local from_mid, trunc_mid = WF.selectBreadcrumbRange({ "Rome", "Rome (Wiki)", "Rome (EN)", "Roma (IT)" }, measure, 30, 30, 280)
+    T.eq(trunc_mid, true, "crowded trail truncates from left")
+    T.eq(from_mid, 3, "keeps last two steps plus ... -> reserve")
+
+    local from_last, trunc_last = WF.selectBreadcrumbRange({ "A", "SuperLongTitleHere" }, measure, 30, 30, 100)
+    T.eq(from_last, 2, "always keeps current step even if wider than max_w")
+    T.eq(trunc_last, true, "marks truncated when older step dropped")
+end)
+
+T.case("Phase 3 navigation: word -> summary -> article -> article and back without losing state", function()
+    local CR = requireLocal("modules/card_renderer")
+    plugin:closeWikiFullpages()
+    events = {}
+
+    local restored_ctx = nil
+    local summary_popups = {}
+    local saved_create = CR.createPopup
+    CR.createPopup = function(_, _payload, opts)
+        local p = { opts = opts }
+        table.insert(summary_popups, p)
+        return p
+    end
+    plugin.restoreCascadeContext = function(_, ctx)
+        restored_ctx = ctx
+        return true
+    end
+    plugin.getPopupFontSize = function() return 20 end
+    plugin.getPopupStyle = function() return "kobo" end
+    plugin.getFontFamilyOverride = function() return nil end
+    plugin.isMinimalModeEnabled = function() return false end
+    plugin.isKindleTabIconsEnabled = function() return false end
+    plugin.getWikipediaCardHeightRatio = function() return 0.5 end
+    plugin.getActionIconSpec = function(_, id) return { text = id } end
+    plugin.getActionCustomIcon = function() return nil end
+    plugin.getActionCustomLabel = function() return nil end
+    plugin.getPopupBorderThickness = function() return 1 end
+    plugin.getPopupBorderColor = function() return 0 end
+    plugin.isCardHeightFixed = function() return false end
+    plugin.getPopupPositionMode = function() return "screen_edge" end
+    plugin.isBreadcrumbsEnabled = function() return true end
+
+    local root_cb_calls = 0
+    local root_cb = function() root_cb_calls = root_cb_calls + 1 end
+    local dict_ctx = { cascade_history = { { word = "Rome" } } }
+
+    -- Step 1 -> Step 2: dict("Rome") -> wiki_summary("Rome", "en")
+    plugin._pending_bridge_ctx = { cascade_ctx = dict_ctx, close_callback = root_cb }
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "Rome", {
+        { dict = "Wikipedia EN", word = "Rome", definition = "Capital of Italy.", lang = "en", rtl_lang = false },
+    }, { { x = 10 } }, root_cb)
+    T.eq(#plugin._wiki_cascade, 2, "dict + summary in trail")
+    local sp1 = summary_popups[#summary_popups]
+    T.eq(sp1.opts.breadcrumb_labels[1], "Rome", "summary breadcrumb step 1")
+    T.eq(sp1.opts.breadcrumb_labels[2], "Rome (Wiki)", "summary breadcrumb step 2")
+
+    -- Step 2 -> Step 3: tap Full -> wiki_article("Rome", "en")
+    local full_act
+    for _, a in ipairs(sp1.opts.actions or {}) do
+        if a.id == "wiki_full" then full_act = a end
+    end
+    T.check(full_act ~= nil, "Full action present on summary")
+    full_act.callback()
+    local ev_full = events[#events]
+    T.eq(ev_full.name, "LookupWikipedia", "Full fired LookupWikipedia")
+    T.eq(ev_full.args[4], true, "Full requested fullpage")
+
+    local base = #fake_widgets
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), { { x = 10 } }, nil, root_cb)
+    local w_en = fake_widgets[base + 1]
+    T.eq(#plugin._wiki_cascade, 3, "dict + summary + EN article")
+    T.eq(w_en.opts.breadcrumb_labels[3], "Rome (EN)", "EN article breadcrumb")
+
+    -- Step 3 -> Step 4: language switch -> wiki_article("Roma", "it")
+    w_en.opts.on_language("it", "Roma")
+    plugin.ui.wikipedia:showDict("Roma", article({ word = "Roma", lang = "it" }), { { x = 10 } })
+    local w_it = fake_widgets[base + 2]
+    T.eq(#plugin._wiki_fullpages, 2, "both live widgets stacked")
+    T.eq(#plugin._wiki_cascade, 4, "4 steps in trail")
+    T.eq(w_it.opts.breadcrumb_labels[4], "Roma (IT)", "IT article breadcrumb")
+
+    -- Back to live EN article (step 3): zero network, EN stays intact
+    local ev_count_before = #events
+    w_it.opts.on_breadcrumb(3)
+    T.eq(#events, ev_count_before, "returning to live article skips network")
+    T.check(w_it._closed, "IT article closed")
+    T.check(not w_en._closed, "EN article remains live and intact")
+    T.eq(#plugin._wiki_fullpages, 1, "one live widget left")
+    T.eq(#plugin._wiki_cascade, 3, "trail trimmed to step 3")
+    T.eq(root_cb_calls, 0, "root callback not fired yet")
+
+    -- Back to cached summary (step 2): zero network, instant reopen from cache
+    local sp_count_before = #summary_popups
+    w_en.opts.on_breadcrumb(2)
+    T.eq(#events, ev_count_before, "returning to cached summary skips network")
+    T.check(w_en._closed, "EN article closed")
+    T.eq(#summary_popups, sp_count_before + 1, "summary reopened from cache")
+    T.eq(#plugin._wiki_cascade, 2, "trail trimmed to step 2")
+    local sp2 = summary_popups[#summary_popups]
+    T.eq(sp2.opts.breadcrumb_labels[1], "Rome", "reopened summary keeps dict step")
+    T.eq(sp2.opts.breadcrumb_labels[2], "Rome (Wiki)", "reopened summary keeps summary step")
+    T.eq(root_cb_calls, 0, "root callback still not fired")
+
+    -- Back to dict (step 1): restores cascade_ctx cleanly
+    sp2.opts.breadcrumb_callback(1)
+    T.eq(restored_ctx, dict_ctx, "dict breadcrumb restores original cascade_ctx")
+    T.eq(plugin._wiki_cascade, nil, "wiki cascade cleared on return to dict")
+
+    -- Breadcrumbs disabled suppresses breadcrumb_labels on full-screen article
+    plugin.isBreadcrumbsEnabled = function() return false end
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), { { x = 10 } })
+    plugin.ui.wikipedia:showDict("Roma", article({ word = "Roma", lang = "it" }), { { x = 10 } })
+    T.eq(fake_widgets[#fake_widgets].opts.breadcrumb_labels, nil, "breadcrumbs hidden when disabled")
+    plugin.isBreadcrumbsEnabled = function() return true end
+    plugin:closeWikiFullpages()
+
+    CR.createPopup = saved_create
+end)
+
+T.case("Phase 3 live widget cap evicts oldest while preserving lightweight trail for re-fetch", function()
+    local C = requireLocal("modules/constants")
+    plugin:closeWikiFullpages()
+    events = {}
+
+    local root_cb_calls = 0
+    local root_cb = function() root_cb_calls = root_cb_calls + 1 end
+    local base = #fake_widgets
+
+    plugin.ui.wikipedia:showDict("One", article({ word = "One", lang = "en" }), nil, nil, root_cb)
+    plugin.ui.wikipedia:showDict("Two", article({ word = "Two", lang = "en" }))
+    plugin.ui.wikipedia:showDict("Three", article({ word = "Three", lang = "en" }))
+
+    local w1, w2, w3 = fake_widgets[base + 1], fake_widgets[base + 2], fake_widgets[base + 3]
+    T.eq(C.WIKI_FULLPAGE_MAX_LIVE, 2, "live widget cap is 2")
+    T.eq(#plugin._wiki_fullpages, 2, "only 2 live widgets remain in memory")
+    T.check(w1._closed, "oldest live widget evicted")
+    T.check(not w2._closed and not w3._closed, "newest 2 widgets stay live")
+    T.eq(root_cb_calls, 0, "evicting oldest widget does not fire root callback")
+    T.eq(#plugin._wiki_cascade, 3, "all 3 lightweight steps preserved in trail")
+    T.eq(w3.opts.breadcrumb_labels[1], "One", "evicted step still visible in breadcrumb")
+    T.eq(w3.opts.breadcrumb_labels[2], "Two", "live previous step visible")
+    T.eq(w3.opts.breadcrumb_labels[3], "Three", "current step visible")
+
+    -- Tapping evicted step 1 closes live widgets and re-fetches via LookupWikipedia
+    w3.opts.on_breadcrumb(1)
+    T.check(w2._closed and w3._closed, "live widgets closed before re-fetch")
+    T.eq(root_cb_calls, 0, "root callback preserved across re-fetch")
+    local ev = events[#events]
+    T.eq(ev.name, "LookupWikipedia", "evicted step fires LookupWikipedia")
+    T.eq(ev.args[1], "One", "re-fetches exact evicted title")
+    T.eq(ev.args[4], true, "re-fetches full article")
+    T.eq(ev.args[5], "en", "re-fetches original language")
+    T.eq(ev.args[6], root_cb, "forwards root close callback")
+
+    -- Simulated re-fetched response restores truncated trail without duplicating step 1
+    plugin.ui.wikipedia:showDict("One", article({ word = "One", lang = "en" }))
+    T.eq(#plugin._wiki_cascade, 1, "restored trail has only step 1")
+    T.eq(#plugin._wiki_fullpages, 1, "one live widget open")
+
+    -- Closing last widget fires root callback exactly once and clears trail
+    fake_widgets[#fake_widgets]:onClose()
+    T.eq(root_cb_calls, 1, "root callback fired once on final close")
+    T.eq(plugin._wiki_cascade, nil, "wiki cascade cleared on final close")
+end)
+
+T.case("Phase 3 child summary inside full-screen article preserves parent on close", function()
+    local CR = requireLocal("modules/card_renderer")
+    plugin:closeWikiFullpages()
+    local saved_create = CR.createPopup
+    local summary_popups = {}
+    CR.createPopup = function(_, _payload, opts)
+        local p = { opts = opts }
+        table.insert(summary_popups, p)
+        return p
+    end
+
+    local root_cb_calls = 0
+    local child_clear_calls = 0
+    local base = #fake_widgets
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), nil, nil, function()
+        root_cb_calls = root_cb_calls + 1
+    end)
+    local w_rome = fake_widgets[base + 1]
+    w_rome.opts.on_select("Tevere", false, function() child_clear_calls = child_clear_calls + 1 end)
+
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "Tevere", {
+        { dict = "Wikipedia EN", word = "Tevere", definition = "River in Italy.", lang = "en", rtl_lang = false },
+    })
+    local sp = summary_popups[#summary_popups]
+    T.eq(#plugin._wiki_cascade, 2, "article + child summary in trail")
+    T.eq(sp.opts.breadcrumb_labels[1], "Rome", "child summary breadcrumb shows parent article")
+    T.eq(sp.opts.breadcrumb_labels[2], "Tevere", "child summary breadcrumb shows child summary")
+
+    -- Tapping parent article in child summary breadcrumb closes summary, invokes clear_cb, keeps parent intact
+    sp.opts.breadcrumb_callback(1)
+    T.check(not w_rome._closed, "parent article stays live")
+    T.eq(child_clear_calls, 1, "child selection highlight cleared")
+    T.eq(root_cb_calls, 0, "root callback untouched")
+    T.eq(#plugin._wiki_cascade, 1, "child summary step trimmed from trail")
+
+    plugin:closeWikiFullpages()
+    CR.createPopup = saved_create
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")

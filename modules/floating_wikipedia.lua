@@ -310,15 +310,71 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 	if (type(boxes) ~= "table" or #boxes == 0) and bridge and bridge.boxes then
 		boxes = bridge.boxes
 	end
-	local cascade_ctx = bridge and bridge.cascade_ctx or nil
+	local cascade_ctx = (bridge and bridge.cascade_ctx) or self._wiki_root_cascade_ctx or nil
 	if not dict_close_callback and bridge and bridge.close_callback then
 		dict_close_callback = bridge.close_callback
+	end
+
+	local is_child_of_fullpage = (bridge and bridge.from_wiki_fullpage == true)
+		or (type(self._wiki_fullpages) == "table" and #self._wiki_fullpages > 0)
+	if not is_child_of_fullpage then
+		if cascade_ctx and not self._wiki_root_cascade_ctx then
+			self._wiki_root_cascade_ctx = cascade_ctx
+		end
+		if dict_close_callback and not self._wiki_root_close_callback then
+			self._wiki_root_close_callback = dict_close_callback
+		end
+	end
+
+	local base_trail
+	local is_restore_trail = bridge and bridge.wiki_restore_trail == true
+	if is_restore_trail and type(bridge.wiki_trail) == "table" then
+		base_trail = CardRenderer.copyWikiTrail(bridge.wiki_trail)
+	elseif bridge and type(bridge.wiki_trail) == "table" then
+		base_trail = CardRenderer.copyWikiTrail(bridge.wiki_trail)
+		if bridge.replace_wiki_tail and #base_trail > 0 and base_trail[#base_trail].kind == "wiki_summary" then
+			table.remove(base_trail)
+		end
+	elseif type(self._wiki_cascade) == "table" and #self._wiki_cascade > 0 then
+		base_trail = CardRenderer.copyWikiTrail(self._wiki_cascade)
+	else
+		base_trail = CardRenderer.buildWikiTrailFromContext(cascade_ctx, boxes)
+	end
+
+	local summary_step = is_restore_trail and base_trail[#base_trail] or nil
+	if is_restore_trail and summary_step then
+		self._wiki_cascade = base_trail
+	else
+		summary_step = CardRenderer.makeWikiSummaryStep(word, results[1], boxes, false)
+		if is_child_of_fullpage and dict_close_callback then
+			summary_step.child_close_cb = dict_close_callback
+		end
+		self._wiki_cascade = CardRenderer.appendWikiStep(base_trail, summary_step)
 	end
 
 	local plugin = self
 	local total = #results
 	local current_index = 1
 	local closed_cb_called = false
+
+	local function trimCascadeToTopFullpage()
+		local fullpages = plugin._wiki_fullpages
+		if type(fullpages) == "table" and #fullpages > 0 then
+			local top_step = fullpages[#fullpages]._wiki_step
+			if top_step and type(plugin._wiki_cascade) == "table" then
+				for i = #plugin._wiki_cascade, 1, -1 do
+					if plugin._wiki_cascade[i] == top_step then
+						while #plugin._wiki_cascade > i do
+							table.remove(plugin._wiki_cascade)
+						end
+						break
+					end
+				end
+			end
+			return true
+		end
+		return false
+	end
 
 	local function invokeCloseCallback()
 		if not closed_cb_called then
@@ -332,11 +388,14 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 	local function closeSelf()
 		if closed_cb_called then
 			plugin:closeWikipediaPopup()
+			trimCascadeToTopFullpage()
 			return true
 		end
 		plugin:closeWikipediaPopup()
 		invokeCloseCallback()
-		CardRenderer.clearSession(plugin, plugin.ui and plugin.ui.dictionary, plugin.ui and plugin.ui.highlight)
+		if not trimCascadeToTopFullpage() then
+			CardRenderer.clearSession(plugin, plugin.ui and plugin.ui.dictionary, plugin.ui and plugin.ui.highlight)
+		end
 		return true
 	end
 
@@ -614,6 +673,9 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 							boxes = boxes,
 							cascade_ctx = cascade_ctx,
 							close_callback = dict_close_callback,
+							wiki_trail = plugin._wiki_cascade,
+							replace_wiki_tail = true,
+							from_wiki_fullpage = is_child_of_fullpage,
 						}
 						if plugin.ui and plugin.ui.handleEvent then
 							closed_cb_called = true
@@ -708,6 +770,13 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		current_index = U.normalizeResultIndex(index, total)
 		local result = results[current_index] or results[1]
 		local title = U.trim(result.word or word or _("Wikipedia"))
+		if summary_step then
+			local updated = CardRenderer.makeWikiSummaryStep(word, result, boxes, false)
+			summary_step.word = updated.word
+			summary_step.query = updated.query
+			summary_step.lang = updated.lang
+			summary_step.cached_summary = updated.cached_summary
+		end
 		local can_open_wiki_menu = (total > 1)
 		local meta_text = result.dict or _("Wikipedia")
 		local definition = tostring(result.definition or "")
@@ -740,6 +809,13 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		})
 
 		local function openFullArticle()
+			plugin._pending_bridge_ctx = {
+				boxes = boxes,
+				cascade_ctx = cascade_ctx,
+				close_callback = dict_close_callback,
+				wiki_trail = plugin._wiki_cascade,
+				from_wiki_fullpage = is_child_of_fullpage,
+			}
 			plugin:closeWikipediaPopup()
 			if plugin.ui and plugin.ui.handleEvent then
 				closed_cb_called = true
@@ -750,6 +826,9 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 
 		local function openDictPivot()
 			plugin:closeWikipediaPopup()
+			if not is_child_of_fullpage then
+				CardRenderer.clearWikiCascadeState(plugin)
+			end
 			if cascade_ctx and type(plugin.restoreCascadeContext) == "function" then
 				if plugin:restoreCascadeContext(cascade_ctx, false) then
 					closed_cb_called = true
@@ -1024,6 +1103,15 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		end
 
 		local function buildPopup(thumb_widget, thumb_bb)
+			local show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+			local bc_labels, bc_callback
+			if show_bc and type(plugin._wiki_cascade) == "table" and #plugin._wiki_cascade > 1
+				and type(plugin.onWikiBreadcrumbSelect) == "function" then
+				bc_labels = CardRenderer.formatWikiBreadcrumbLabels(plugin._wiki_cascade)
+				bc_callback = function(crumb_index)
+					return plugin:onWikiBreadcrumbSelect(crumb_index)
+				end
+			end
 			return CardRenderer.createPopup(plugin, payload, {
 				dialog = (wiki_self and wiki_self.dialog) or (plugin.ui and plugin.ui.dialog) or plugin.ui,
 				card_height_ratio = plugin:getWikipediaCardHeightRatio(),
@@ -1032,6 +1120,8 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				result_count = total,
 				anchor_top = U.shouldAnchorTop(boxes),
 				boxes = boxes,
+				breadcrumb_labels = bc_labels,
+				breadcrumb_callback = bc_callback,
 				kindle_tabs = kindle_tabs,
 				kindle_pinned_close = kindle_pinned_close,
 				actions = actions,

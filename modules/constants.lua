@@ -107,6 +107,9 @@ Constants.BREADCRUMB_ELLIPSIS_TEXT = "..."
 -- growing without bound. The breadcrumb's leading "..." communicates that
 -- older steps exist even when they're no longer literally in the stack.
 Constants.CASCADE_MAX_DEPTH = 4
+Constants.WIKI_CASCADE_MAX_DEPTH = 12
+Constants.WIKI_CACHE_TEXT_LIMIT = 3
+Constants.WIKI_FULLPAGE_MAX_LIVE = 2
 Constants.ICON_SEARCH = "appbar.search"
 Constants.ICON_SETTINGS = "appbar.settings"
 Constants.ICON_PREVIOUS = "chevron.left"

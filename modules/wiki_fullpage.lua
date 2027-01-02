@@ -245,6 +245,40 @@ function M.selectionGoesToDictionary(text, long_hold)
 	return (long_hold and true or false) == multi
 end
 
+-- Adaptive breadcrumb window selector (pure helper, matches popup_widget.lua).
+-- Walks backwards from the last (current, bold) label so the active step is
+-- always kept, greedily adding older steps while they fit alongside their
+-- arrow and reserved leading "... -> " prefix.
+-- Returns (included_from, truncated).
+function M.selectBreadcrumbRange(labels, measure_fn, arrow_w, ellipsis_w, max_w)
+	local count = type(labels) == "table" and #labels or 0
+	if count == 0 then
+		return 1, false
+	end
+	max_w = math.max(1, tonumber(max_w) or 1)
+	arrow_w = math.max(0, tonumber(arrow_w) or 0)
+	ellipsis_w = math.max(0, tonumber(ellipsis_w) or 0)
+
+	local included_from = count + 1
+	local used_width = 0
+	for i = count, 1, -1 do
+		local is_last = (i == count)
+		local word_w = math.max(0, tonumber(measure_fn(labels[i], is_last)) or 0)
+		local arrow_cost = is_last and 0 or arrow_w
+		local candidate_width = used_width + word_w + arrow_cost
+		local reserve = (i > 1) and (ellipsis_w + arrow_w) or 0
+		if i < count and candidate_width + reserve > max_w then
+			break
+		end
+		used_width = candidate_width
+		included_from = i
+	end
+	if included_from > count then
+		included_from = count
+	end
+	return included_from, included_from > 1
+end
+
 -- Packs Kindle tab widths left-to-right into rows without overflowing.
 -- Row 1 sits between the top-left language button and top-right close button
 -- (`row1_max_w`); any wrapped Row 2+ spans the full content width (`next_row_max_w`).
@@ -995,8 +1029,86 @@ local function getWidgetClass()
 		return VerticalGroup:new(rows_vg)
 	end
 
-	-- Shared top utility bar: Translate.svg (other languages) flush left, X flush right.
-	local function buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+	-- Adaptive cascade breadcrumb matching FloatingDictionaryPopup:makeBreadcrumb().
+	-- Older steps are tappable BreadcrumbWord items; the last (current) step is
+	-- bold and non-tappable. Truncates from the left with "... -> " when crowded.
+	local function makeWikiBreadcrumb(self, layout, max_w, item_height)
+		local labels = self.breadcrumb_labels
+		if type(labels) ~= "table" or #labels <= 1 or (max_w or 0) <= 0 then
+			return nil
+		end
+		local face = Font:getFace("cfont", layout.breadcrumb_font_size)
+		local count = #labels
+		local function measure(text, bold)
+			local probe = TextWidget:new({ text = tostring(text or ""), face = face, bold = bold })
+			local sz = probe:getSize()
+			local w = (sz and sz.w) or 0
+			probe:free()
+			return w
+		end
+		local arrow_w = measure(C.BREADCRUMB_ARROW_TEXT, false)
+		local ellipsis_w = measure(C.BREADCRUMB_ELLIPSIS_TEXT, false)
+		local included_from, truncated = M.selectBreadcrumbRange(labels, measure, arrow_w, ellipsis_w, max_w)
+		local arrow_color = Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_BLACK
+
+		local function alignItem(w)
+			if type(item_height) == "number" and item_height > 0 then
+				local sz = w:getSize()
+				local h = (sz and sz.h) or 0
+				if h > 0 and h < item_height then
+					return centerVertically(w, h, item_height)
+				end
+			end
+			return w
+		end
+
+		local widgets = {}
+		if truncated then
+			table.insert(widgets, alignItem(TextWidget:new({ text = C.BREADCRUMB_ELLIPSIS_TEXT, face = face })))
+			table.insert(widgets, alignItem(TextWidget:new({
+				text = C.BREADCRUMB_ARROW_TEXT,
+				face = face,
+				fgcolor = arrow_color,
+			})))
+		end
+		for i = included_from, count do
+			local is_last = (i == count)
+			if is_last then
+				local last_max_w = (not truncated and included_from == count) and max_w or nil
+				if truncated then
+					local prefix_w = ellipsis_w + arrow_w
+					last_max_w = math.max(1, max_w - prefix_w)
+				end
+				table.insert(widgets, alignItem(TextWidget:new({
+					text = labels[i],
+					face = face,
+					bold = true,
+					max_width = last_max_w,
+				})))
+			else
+				local step_idx = i
+				table.insert(widgets, BreadcrumbWord:new({
+					text = labels[i],
+					face = face,
+					bold = false,
+					height = (type(item_height) == "number" and item_height > 0) and item_height or nil,
+					callback = self.on_breadcrumb and function()
+						return self.on_breadcrumb(step_idx)
+					end or nil,
+				}))
+				table.insert(widgets, alignItem(TextWidget:new({
+					text = C.BREADCRUMB_ARROW_TEXT,
+					face = face,
+					fgcolor = arrow_color,
+				})))
+			end
+		end
+		return HorizontalGroup:new(widgets)
+	end
+
+	-- Shared top utility bar: Translate.svg (other languages) flush left,
+	-- optional adaptive cascade breadcrumb in the center slot, X flush right.
+	local function buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h, layout)
 		local plugin = self.plugin
 		local lang_icon = resolveBundledIcon(plugin, "Translate")
 		local lang_btn = PreviewButton:new({
@@ -1023,6 +1135,25 @@ local function getWidgetClass()
 		)
 		local lang_w = (lang_btn:getSize() and lang_btn:getSize().w) or chrome_btn_w
 		local close_w = (close_btn:getSize() and close_btn:getSize().w) or chrome_btn_w
+		local gap = Screen:scaleBySize(6)
+		local bc_avail_w = math.max(0, content_w - lang_w - close_w - 2 * gap)
+		local bc_widget = (layout and bc_avail_w > Screen:scaleBySize(40))
+			and makeWikiBreadcrumb(self, layout, bc_avail_w, chrome_btn_h)
+			or nil
+		self.breadcrumb_widget = bc_widget
+		if bc_widget then
+			local bc_w = (bc_widget:getSize() and bc_widget:getSize().w) or 0
+			local trail_filler = math.max(0, bc_avail_w - bc_w)
+			return HorizontalGroup:new({
+				HorizontalSpan:new({ width = pad_l }),
+				lang_btn,
+				HorizontalSpan:new({ width = gap }),
+				bc_widget,
+				HorizontalSpan:new({ width = trail_filler + gap }),
+				close_btn,
+				HorizontalSpan:new({ width = pad_r }),
+			})
+		end
 		local top_filler = math.max(0, content_w - lang_w - close_w)
 		return HorizontalGroup:new({
 			HorizontalSpan:new({ width = pad_l }),
@@ -1147,7 +1278,7 @@ local function getWidgetClass()
 		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
 		local chrome_btn_h = min_touch
 
-		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h, layout)
 
 		-- Classic title row: bold upright title + uppercase italic source underneath on left, search lens on right.
 		local lens_btn = makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
@@ -1610,7 +1741,43 @@ local function getWidgetClass()
 		local pad_top = VerticalSpan:new({ width = layout.panel_padding_top })
 		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
 
+		-- Optional adaptive breadcrumb strip above the unified header row so
+		-- Row 1 keeps its full untruncated title + buttons packing untouched.
+		local bc_item_h = math.max(Screen:scaleBySize(32), layout.breadcrumb_font_size + Screen:scaleBySize(10))
+		local bc_widget = makeWikiBreadcrumb(self, layout, content_w, bc_item_h)
+		self.breadcrumb_widget = bc_widget
+		local bc_block = nil
+		local bc_block_h = 0
+		if bc_widget then
+			local bc_w = (bc_widget:getSize() and bc_widget:getSize().w) or 0
+			local bc_row = HorizontalGroup:new({
+				HorizontalSpan:new({ width = pad_l }),
+				bc_widget,
+				HorizontalSpan:new({ width = math.max(0, content_w - bc_w) }),
+				HorizontalSpan:new({ width = pad_r }),
+			})
+			local bc_sep_gap = VerticalSpan:new({ width = layout.breadcrumb_gap })
+			local bc_sep = HorizontalGroup:new({
+				HorizontalSpan:new({ width = pad_l }),
+				LineWidget:new({
+					dimen = Geom:new({ w = content_w, h = sep_h }),
+					background = layout.breadcrumb_separator_color,
+				}),
+				HorizontalSpan:new({ width = pad_r }),
+			})
+			local bc_bottom = VerticalSpan:new({ width = layout.breadcrumb_bottom_margin })
+			bc_block = VerticalGroup:new({
+				align = "left",
+				bc_row,
+				bc_sep_gap,
+				bc_sep,
+				bc_bottom,
+			})
+			bc_block_h = bc_block:getSize().h
+		end
+
 		local fixed_h = pad_top:getSize().h
+			+ bc_block_h
 			+ header_block:getSize().h
 			+ header_sep_top:getSize().h
 			+ sep_h
@@ -1627,18 +1794,21 @@ local function getWidgetClass()
 		local rows = {
 			align = "left",
 			pad_top,
-			header_block,
-			header_sep_top,
-			header_sep,
-			word_to_body_span,
-			FrameContainer:new({
-				bordersize = 0,
-				padding = 0,
-				padding_left = pad_l,
-				padding_right = pad_r,
-				self.text_widget,
-			}),
 		}
+		if bc_block then
+			table.insert(rows, bc_block)
+		end
+		table.insert(rows, header_block)
+		table.insert(rows, header_sep_top)
+		table.insert(rows, header_sep)
+		table.insert(rows, word_to_body_span)
+		table.insert(rows, FrameContainer:new({
+			bordersize = 0,
+			padding = 0,
+			padding_left = pad_l,
+			padding_right = pad_r,
+			self.text_widget,
+		}))
 		if slack > 0 then
 			table.insert(rows, VerticalSpan:new({ width = slack }))
 		end
@@ -1955,6 +2125,28 @@ local function getWidgetClass()
 		})
 		local top_sep_bottom = VerticalSpan:new({ width = math.max(layout.breadcrumb_bottom_margin, Screen:scaleBySize(8)) })
 
+		-- Optional adaptive breadcrumb strip directly above Kindle's tab bar
+		-- (mirrors FloatingDictionaryPopup: tabs stay intact underneath).
+		local bc_item_h = math.max(Screen:scaleBySize(30), layout.breadcrumb_font_size + Screen:scaleBySize(10))
+		local bc_widget = makeWikiBreadcrumb(self, layout, content_w, bc_item_h)
+		self.breadcrumb_widget = bc_widget
+		local bc_block = nil
+		local bc_block_h = 0
+		if bc_widget then
+			local bc_w = (bc_widget:getSize() and bc_widget:getSize().w) or 0
+			bc_block = VerticalGroup:new({
+				align = "left",
+				HorizontalGroup:new({
+					HorizontalSpan:new({ width = pad_l }),
+					bc_widget,
+					HorizontalSpan:new({ width = math.max(0, content_w - bc_w) }),
+					HorizontalSpan:new({ width = pad_r }),
+				}),
+				VerticalSpan:new({ width = layout.breadcrumb_gap }),
+			})
+			bc_block_h = bc_block:getSize().h
+		end
+
 		-- Kindle title row: bold upright headword wrapping cleanly on left (no
 		-- truncation or overlap with long titles), search lens flush right,
 		-- and no divider rule beneath the title.
@@ -2039,6 +2231,7 @@ local function getWidgetClass()
 		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
 
 		local fixed_h = pad_top:getSize().h
+			+ bc_block_h
 			+ tab_bar:getSize().h
 			+ top_sep_gap:getSize().h
 			+ sep_h
@@ -2059,20 +2252,23 @@ local function getWidgetClass()
 		local rows = {
 			align = "left",
 			pad_top,
-			tab_bar,
-			top_sep_gap,
-			top_sep,
-			top_sep_bottom,
-			title_row,
-			title_to_body_span,
-			FrameContainer:new({
-				bordersize = 0,
-				padding = 0,
-				padding_left = pad_l,
-				padding_right = pad_r,
-				self.text_widget,
-			}),
 		}
+		if bc_block then
+			table.insert(rows, bc_block)
+		end
+		table.insert(rows, tab_bar)
+		table.insert(rows, top_sep_gap)
+		table.insert(rows, top_sep)
+		table.insert(rows, top_sep_bottom)
+		table.insert(rows, title_row)
+		table.insert(rows, title_to_body_span)
+		table.insert(rows, FrameContainer:new({
+			bordersize = 0,
+			padding = 0,
+			padding_left = pad_l,
+			padding_right = pad_r,
+			self.text_widget,
+		}))
 		if slack > 0 then
 			table.insert(rows, VerticalSpan:new({ width = slack }))
 		end
@@ -2100,7 +2296,7 @@ local function getWidgetClass()
 		local chrome_btn_w = math.max(min_touch, chrome_icon + Size.padding.button)
 		local chrome_btn_h = min_touch
 
-		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h)
+		local top_bar = buildTopBar(self, pad_l, pad_r, content_w, chrome_icon, chrome_btn_w, chrome_btn_h, layout)
 
 		-- Kobo title row: bold-italic headword on the left, search lens on the right.
 		local lens_btn = makeLensButton(self, chrome_icon, chrome_btn_w, chrome_btn_h)
@@ -2234,6 +2430,8 @@ local function getWidgetClass()
 		boxes = nil,
 		style_id = nil,
 		corner_mode = nil,
+		breadcrumb_labels = nil,
+		on_breadcrumb = nil,
 		on_language = nil, -- function(lang, page)
 		on_search = nil, -- function(query)
 		on_select = nil, -- function(selected_text, switch_domain, clear_cb)
@@ -2469,19 +2667,230 @@ end
 
 function M.attach(FloatingDictionary)
 
+local function runOnline(fn)
+	local ok_nm, NetworkMgr = pcall(require, "ui/network/manager")
+	if ok_nm and NetworkMgr and type(NetworkMgr.runWhenOnline) == "function" then
+		NetworkMgr:runWhenOnline(fn)
+	else
+		fn()
+	end
+end
+
+local function closeWidgetQuietly(w, skip_cascade_pop)
+	if not w then
+		return
+	end
+	if skip_cascade_pop then
+		w._skip_cascade_pop = true
+	else
+		w._evicted = true
+	end
+	if type(w.onClose) == "function" then
+		w:onClose(true)
+	end
+end
+
 -- Closes every open full article (top first). `no_clear` skips the delayed
 -- reader-highlight clearing, same meaning as DictQuickLookup:onClose(no_clear).
 function FloatingDictionary:closeWikiFullpages(no_clear)
 	local stack = self._wiki_fullpages
-	if not stack then
-		return
-	end
-	for i = #stack, 1, -1 do
-		local w = stack[i]
-		if w and type(w.onClose) == "function" then
-			w:onClose(no_clear)
+	if stack then
+		for i = #stack, 1, -1 do
+			local w = stack[i]
+			if w and type(w.onClose) == "function" then
+				w:onClose(no_clear)
+			end
 		end
 	end
+	local root_cb = self._wiki_root_close_callback
+	self._wiki_root_close_callback = nil
+	if root_cb then
+		pcall(root_cb)
+	end
+	CardRenderer.clearWikiCascadeState(self)
+end
+
+-- Jumps back to step `index` in the lightweight wiki cascade trail:
+--   * dict step -> restore dictionary cascade_ctx (or re-lookup word)
+--   * live wiki_article -> close newer overlays, reveal intact widget/scroll
+--   * evicted wiki_article -> close live widgets, re-fetch via LookupWikipedia
+--   * wiki_summary -> reopen from short cached text or re-fetch if evicted
+function FloatingDictionary:onWikiBreadcrumbSelect(index)
+	local trail = self._wiki_cascade
+	if type(index) ~= "number" or type(trail) ~= "table" or index < 1 or index >= #trail then
+		return true
+	end
+	local target = trail[index]
+	if type(target) ~= "table" then
+		return true
+	end
+	local plugin = self
+	local stack = plugin._wiki_fullpages or {}
+
+	local function closeSummaryIfOpen()
+		local tail = trail[#trail]
+		if type(plugin.closeWikipediaPopup) == "function" then
+			plugin:closeWikipediaPopup()
+		end
+		if type(tail) == "table" and tail.kind == "wiki_summary" and tail.child_close_cb then
+			local cb = tail.child_close_cb
+			tail.child_close_cb = nil
+			pcall(cb)
+		end
+	end
+
+	local function buildTruncatedTrail()
+		local out = {}
+		for i = 1, index do
+			out[i] = trail[i]
+		end
+		return out
+	end
+
+	local function indexOfStepInTrail(step)
+		if not step then
+			return nil
+		end
+		for i, s in ipairs(trail) do
+			if s == step then
+				return i
+			end
+		end
+		return nil
+	end
+
+	if target.kind == "dict" then
+		local root_ctx = plugin._wiki_root_cascade_ctx
+		local root_cb = plugin._wiki_root_close_callback
+		closeSummaryIfOpen()
+		for i = #stack, 1, -1 do
+			closeWidgetQuietly(stack[i], false)
+		end
+		CardRenderer.clearWikiCascadeState(plugin)
+		if root_ctx and type(plugin.restoreCascadeContext) == "function" then
+			if plugin:restoreCascadeContext(root_ctx, false) then
+				return true
+			end
+		end
+		if root_cb then
+			pcall(root_cb)
+		end
+		if type(plugin.lookupSelectedWord) == "function" then
+			return plugin:lookupSelectedWord(plugin.ui and plugin.ui.dictionary, target.query or target.word)
+		end
+		return true
+	end
+
+	if target.kind == "wiki_article" then
+		local live_pos = nil
+		for i = #stack, 1, -1 do
+			if stack[i] and stack[i]._wiki_step == target then
+				live_pos = i
+				break
+			end
+		end
+		if live_pos then
+			closeSummaryIfOpen()
+			for i = #stack, live_pos + 1, -1 do
+				closeWidgetQuietly(stack[i], true)
+			end
+			plugin._wiki_cascade = buildTruncatedTrail()
+			return true
+		end
+		-- Evicted article: re-fetch cleanly while keeping truncated trail.
+		runOnline(function()
+			local root_ctx = plugin._wiki_root_cascade_ctx
+			local root_cb = plugin._wiki_root_close_callback
+			local truncated = buildTruncatedTrail()
+			closeSummaryIfOpen()
+			for i = #stack, 1, -1 do
+				closeWidgetQuietly(stack[i], false)
+			end
+			plugin._pending_bridge_ctx = {
+				wiki_restore_trail = true,
+				wiki_trail = truncated,
+				cascade_ctx = root_ctx,
+				boxes = target.boxes,
+			}
+			if plugin.ui and plugin.ui.handleEvent then
+				plugin.ui:handleEvent(Event:new(
+					"LookupWikipedia",
+					target.query or target.word,
+					target.is_sane ~= false,
+					target.boxes,
+					true,
+					target.lang,
+					root_cb
+				))
+			end
+		end)
+		return true
+	end
+
+	if target.kind == "wiki_summary" then
+		local truncated = buildTruncatedTrail()
+		local function closeLiveAboveTarget()
+			for i = #stack, 1, -1 do
+				local w = stack[i]
+				local step_idx = indexOfStepInTrail(w and w._wiki_step)
+				if not step_idx or step_idx > index then
+					closeWidgetQuietly(w, step_idx ~= nil and step_idx > index)
+				end
+			end
+		end
+		local function showSummary(cached_result)
+			closeSummaryIfOpen()
+			closeLiveAboveTarget()
+			local has_live_below = #stack > 0
+			local close_cb = has_live_below and target.child_close_cb or plugin._wiki_root_close_callback
+			plugin._pending_bridge_ctx = {
+				wiki_restore_trail = true,
+				wiki_trail = truncated,
+				cascade_ctx = plugin._wiki_root_cascade_ctx,
+				boxes = target.boxes,
+				close_callback = close_cb,
+				from_wiki_fullpage = has_live_below,
+			}
+			if cached_result then
+				local copy = {
+					word = cached_result.word,
+					dict = cached_result.dict,
+					definition = cached_result.definition,
+					lang = cached_result.lang,
+					rtl_lang = cached_result.rtl_lang,
+				}
+				return plugin:showFloatingWikipedia(
+					plugin.ui and plugin.ui.wikipedia,
+					target.query or target.word,
+					{ copy },
+					target.boxes,
+					close_cb
+				)
+			end
+			if plugin.ui and plugin.ui.handleEvent then
+				plugin.ui:handleEvent(Event:new(
+					"LookupWikipedia",
+					target.query or target.word,
+					target.is_sane or false,
+					target.boxes,
+					false,
+					target.lang,
+					close_cb
+				))
+			end
+			return true
+		end
+
+		if target.cached_summary then
+			return showSummary(target.cached_summary)
+		end
+		runOnline(function()
+			showSummary(nil)
+		end)
+		return true
+	end
+
+	return true
 end
 
 function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, dict_close_callback)
@@ -2490,6 +2899,16 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 		return true
 	end
 	local plugin = self
+	local bridge = self._pending_bridge_ctx
+	self._pending_bridge_ctx = nil
+	if (type(boxes) ~= "table" or #boxes == 0) and bridge and bridge.boxes then
+		boxes = bridge.boxes
+	end
+	local cascade_ctx = (bridge and bridge.cascade_ctx) or self._wiki_root_cascade_ctx or nil
+	if not dict_close_callback and bridge and bridge.close_callback then
+		dict_close_callback = bridge.close_callback
+	end
+
 	self:closeWikipediaPopup()
 	local active_hl = plugin.ui and plugin.ui.highlight
 	if active_hl and active_hl.highlight_dialog then
@@ -2500,11 +2919,72 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 
 	self._wiki_fullpages = self._wiki_fullpages or {}
 	local stack = self._wiki_fullpages
+	local is_child_of_fullpage = (#stack > 0) or (bridge and bridge.from_wiki_fullpage == true)
+	if not is_child_of_fullpage then
+		if cascade_ctx and not self._wiki_root_cascade_ctx then
+			self._wiki_root_cascade_ctx = cascade_ctx
+		end
+		if dict_close_callback and not self._wiki_root_close_callback then
+			self._wiki_root_close_callback = dict_close_callback
+		end
+	elseif dict_close_callback and not self._wiki_root_close_callback and #stack == 0 then
+		self._wiki_root_close_callback = dict_close_callback
+	end
+
+	local base_trail
+	local is_restore_trail = bridge and bridge.wiki_restore_trail == true
+	if is_restore_trail and type(bridge.wiki_trail) == "table" then
+		base_trail = CardRenderer.copyWikiTrail(bridge.wiki_trail)
+	elseif bridge and type(bridge.wiki_trail) == "table" then
+		base_trail = CardRenderer.copyWikiTrail(bridge.wiki_trail)
+	elseif #stack > 0 and type(self._wiki_cascade) == "table" and #self._wiki_cascade > 0 then
+		base_trail = CardRenderer.copyWikiTrail(self._wiki_cascade)
+	else
+		base_trail = CardRenderer.buildWikiTrailFromContext(cascade_ctx, boxes)
+	end
+
+	local article_step
+	if is_restore_trail and #base_trail > 0 and base_trail[#base_trail].kind == "wiki_article" then
+		article_step = base_trail[#base_trail]
+		self._wiki_cascade = base_trail
+	else
+		article_step = CardRenderer.makeWikiArticleStep(word, result, boxes, true)
+		self._wiki_cascade = CardRenderer.appendWikiStep(base_trail, article_step)
+	end
+
+	-- Cap live full-screen widgets (each may hold decoded image blitbuffers).
+	-- Oldest widgets are evicted quietly while their lightweight trail steps
+	-- remain in self._wiki_cascade for on-demand re-fetch via breadcrumb.
+	local max_live = C.WIKI_FULLPAGE_MAX_LIVE or 2
+	while #stack >= max_live do
+		local oldest = stack[1]
+		if oldest then
+			closeWidgetQuietly(oldest, false)
+		else
+			table.remove(stack, 1)
+		end
+	end
+
 	local callback_done = false
 
 	local function lookup(query, is_sane, get_fullpage, lang)
 		if plugin.ui and plugin.ui.handleEvent then
+			plugin._pending_bridge_ctx = {
+				boxes = boxes,
+				cascade_ctx = plugin._wiki_root_cascade_ctx,
+				wiki_trail = plugin._wiki_cascade,
+				from_wiki_fullpage = true,
+			}
 			plugin.ui:handleEvent(Event:new("LookupWikipedia", query, is_sane, boxes, get_fullpage, lang, nil))
+		end
+	end
+
+	local show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+	local bc_labels, bc_callback
+	if show_bc and type(plugin._wiki_cascade) == "table" and #plugin._wiki_cascade > 1 then
+		bc_labels = CardRenderer.formatWikiBreadcrumbLabels(plugin._wiki_cascade)
+		bc_callback = function(crumb_index)
+			return plugin:onWikiBreadcrumbSelect(crumb_index)
 		end
 	end
 
@@ -2518,6 +2998,8 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 		corner_mode = type(plugin.getWikipediaFullpageCorners) == "function"
 			and plugin:getWikipediaFullpageCorners()
 			or C.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT,
+		breadcrumb_labels = bc_labels,
+		on_breadcrumb = bc_callback,
 		on_language = function(lang, page)
 			lookup(page, true, true, lang)
 		end,
@@ -2531,6 +3013,13 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 			if switch_domain then
 				plugin.ui:handleEvent(Event:new("LookupWord", selected_text, nil, nil, nil, nil, clear_cb))
 			else
+				plugin._pending_bridge_ctx = {
+					boxes = boxes,
+					cascade_ctx = plugin._wiki_root_cascade_ctx,
+					wiki_trail = plugin._wiki_cascade,
+					from_wiki_fullpage = true,
+					close_callback = clear_cb,
+				}
 				plugin.ui:handleEvent(Event:new("LookupWikipedia", selected_text, nil, boxes, false, result.lang, clear_cb))
 			end
 		end,
@@ -2541,11 +3030,48 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 					break
 				end
 			end
+			if w._evicted then
+				return
+			end
+			local root_cb = plugin._wiki_root_close_callback
+			if w._skip_cascade_pop then
+				if dict_close_callback and dict_close_callback ~= root_cb and not callback_done then
+					callback_done = true
+					pcall(dict_close_callback)
+				end
+				return
+			end
+			if #stack > 0 then
+				if dict_close_callback and dict_close_callback ~= root_cb and not callback_done then
+					callback_done = true
+					pcall(dict_close_callback)
+				end
+				local top_step = stack[#stack]._wiki_step
+				if top_step and type(plugin._wiki_cascade) == "table" then
+					for i = #plugin._wiki_cascade, 1, -1 do
+						if plugin._wiki_cascade[i] == top_step then
+							while #plugin._wiki_cascade > i do
+								table.remove(plugin._wiki_cascade)
+							end
+							break
+						end
+					end
+				end
+				return
+			end
+			plugin._wiki_root_close_callback = nil
 			if dict_close_callback and not callback_done then
 				callback_done = true
 				pcall(dict_close_callback)
+				if dict_close_callback == root_cb then
+					root_cb = nil
+				end
 			end
-			if #stack == 0 and not no_clear then
+			if root_cb then
+				pcall(root_cb)
+			end
+			CardRenderer.clearWikiCascadeState(plugin)
+			if not no_clear then
 				CardRenderer.clearSession(plugin, plugin.ui and plugin.ui.dictionary, plugin.ui and plugin.ui.highlight)
 			end
 		end,
@@ -2553,6 +3079,7 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 			plugin:closeWikiFullpages(no_clear)
 		end,
 	})
+	widget._wiki_step = article_step
 	table.insert(stack, widget)
 	UIManager:show(widget)
 	return true
