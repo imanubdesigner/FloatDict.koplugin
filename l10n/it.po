@@ -1608,3 +1608,12 @@ msgstr "Angoli schermo intero: %1"
 
 msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
 msgstr "Scegli angoli quadrati (predefiniti) o tondi per gli articoli Wikipedia a schermo intero. Gli angoli tondi non valgono per lo stile Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Pulsanti barra a schermo intero"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Scegli quali pulsanti mostrare negli articoli Wikipedia a schermo intero, il loro ordine e le loro icone."
+
+msgid "Inherit from Wikipedia"
+msgstr "Eredita da Wikipedia"

@@ -186,6 +186,10 @@ package.loaded["libs/libkoreader-lfs"] = {
             if field == "mode" then return "directory" end
             return { mode = "directory" }
         end
+        if type(p) == "string" and T.fileExists(p) then
+            if field == "mode" then return "file" end
+            return { mode = "file" }
+        end
         return nil
     end,
 }
@@ -1433,6 +1437,195 @@ do
     store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS] = saved_wk_inh
     store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = saved_wk_ord
     store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = saved_wk_vis
+end
+
+-- Dedicated full-screen Wikipedia button bar editor & 2-level inheritance
+do
+    local saved_order = plugin:getActionOrderSetting()
+    local saved_vis = {}
+    for _i, a in ipairs(C.ACTIONS) do
+        saved_vis[a.id] = plugin:isActionVisible(a.id)
+    end
+    local saved_wk_inh = store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS]
+    local saved_wk_ord = store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER]
+    local saved_wk_vis = store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS]
+    local saved_fp_inh = store[C.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS]
+    local saved_fp_ord = store[C.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER]
+    local saved_fp_vis = store[C.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS]
+    local saved_fp_style = store[C.SETTING_WIKIPEDIA_FULLPAGE_STYLE]
+    local saved_dict_style = store[C.SETTING_POPUP_STYLE]
+    local saved_tab_icons = store[C.SETTING_KINDLE_TAB_ICONS]
+    local saved_display = store[C.SETTING_BUTTON_DISPLAY]
+    local saved_icon_set = store[C.SETTING_ICON_SET]
+    local saved_ext_enabled = plugin:isShowExternalButtonsEnabled()
+    local saved_ext_vis = plugin:isActionVisible("ext:ai")
+    local saved_get_fp_style = plugin.getWikipediaFullpageStyle
+    plugin.getWikipediaFullpageStyle = function()
+        return store[C.SETTING_WIKIPEDIA_FULLPAGE_STYLE] or C.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT
+    end
+    store[C.SETTING_BUTTON_DISPLAY] = C.BUTTON_DISPLAY_ICONS
+    store[C.SETTING_ICON_SET] = C.ICON_SET_LINE
+
+    store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS] = nil
+    store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = nil
+    store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = nil
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS] = nil
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER] = nil
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS] = nil
+
+    -- 1. Isolation: ACTION_WIKI_EPUB never leaks into Dictionary/Translate/Wikipedia cards
+    local function containsId(list, target)
+        for _i, a in ipairs(list) do
+            if a.id == target then return true end
+        end
+        return false
+    end
+    T.check(not containsId(plugin:getContextOrderedActions("dictionary"), C.ACTION_WIKI_EPUB),
+        "ACTION_WIKI_EPUB excluded from Dictionary")
+    T.check(not containsId(plugin:getContextOrderedActions("translate"), C.ACTION_WIKI_EPUB),
+        "ACTION_WIKI_EPUB excluded from Translate")
+    T.check(not containsId(plugin:getContextOrderedActions("wikipedia"), C.ACTION_WIKI_EPUB),
+        "ACTION_WIKI_EPUB excluded from Wikipedia card")
+    T.check(containsId(plugin:getContextOrderedActions("wikipedia_fullpage"), C.ACTION_WIKI_EPUB),
+        "ACTION_WIKI_EPUB present in wikipedia_fullpage")
+    T.check(not containsId(plugin:getContextOrderedActions("wikipedia_fullpage"), C.ACTION_SEARCH_BOOK)
+        and not containsId(plugin:getContextOrderedActions("wikipedia_fullpage"), C.ACTION_SEARCH_DICT),
+        "ghost actions Search-in-book and Search-in-dict removed from wikipedia_fullpage")
+
+    -- 2. Default 2-level inheritance (Dictionary -> Wikipedia -> Full-screen)
+    T.check(plugin:isContextInheritEnabled("wikipedia_fullpage") == true,
+        "wikipedia_fullpage defaults to Inherit from Wikipedia ON")
+    local fp_default = plugin:getContextOrderedActions("wikipedia_fullpage")
+    T.check(fp_default[#fp_default].id == C.ACTION_WIKI_EPUB,
+        "ACTION_WIKI_EPUB defaults to last position in Inherit mode")
+    T.check(plugin:isContextActionVisible("wikipedia_fullpage", C.ACTION_WIKI_EPUB) == true,
+        "ACTION_WIKI_EPUB defaults visible")
+
+    -- Changes in Wikipedia override propagate into Full-screen while Inherit is ON
+    plugin:setContextInheritEnabled("wikipedia", false)
+    plugin:setContextActionVisible("wikipedia", C.ACTION_VOCABULARY, false)
+    T.check(plugin:isContextActionVisible("wikipedia_fullpage", C.ACTION_VOCABULARY) == false,
+        "wikipedia_fullpage inherits Wikipedia override visibility")
+    plugin:setContextActionVisible("wikipedia", C.ACTION_VOCABULARY, true)
+
+    -- 3. Snapshot on Inherit ON -> OFF + independent ext:* & EPUB sync on re-inherit
+    plugin:setShowExternalButtonsEnabled(true)
+    plugin:setActionVisible("ext:ai", true)
+    plugin:setContextActionVisible("wikipedia", "ext:ai", true)
+    plugin:setContextInheritEnabled("wikipedia_fullpage", false)
+    T.check(type(store[C.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER]) == "table"
+        and type(store[C.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS]) == "table",
+        "disabling wikipedia_fullpage Inherit snapshots order and visibility")
+    T.check(plugin:isContextActionVisible("wikipedia_fullpage", "ext:ai") == true,
+        "snapshot keeps ext:* visibility")
+    plugin:setContextActionVisible("wikipedia_fullpage", "ext:ai", false)
+    T.check(plugin:isContextActionVisible("wikipedia_fullpage", "ext:ai") == false
+        and plugin:isContextActionVisible("wikipedia", "ext:ai") == true
+        and plugin:isActionVisible("ext:ai") == true,
+        "hiding ext:* in full-screen override does not affect Wikipedia or Dictionary")
+    plugin:setContextActionVisible("wikipedia_fullpage", C.ACTION_WIKI_EPUB, false)
+    T.check(store[C.SETTING_VISIBLE_ACTIONS][C.ACTION_WIKI_EPUB] == false,
+        "hiding EPUB in full-screen override syncs SETTING_VISIBLE_ACTIONS")
+    plugin:setContextInheritEnabled("wikipedia_fullpage", true)
+    T.check(plugin:isContextActionVisible("wikipedia_fullpage", C.ACTION_WIKI_EPUB) == false,
+        "re-enabling Inherit keeps hidden EPUB hidden instead of resurrecting it")
+    plugin:setContextActionVisible("wikipedia_fullpage", C.ACTION_WIKI_EPUB, true)
+
+    -- 4. Dedicated editor UI: Inherit from Wikipedia row, no context tabs,
+    -- Kindle style reads full-screen style (not dictionary style), Wikipedia active tab,
+    -- context_button included in Kindle text tabs preview, no Dictionary tab icon button
+    store[C.SETTING_POPUP_STYLE] = C.POPUP_STYLE_CLASSIC
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_STYLE] = C.POPUP_STYLE_KINDLE
+    store[C.SETTING_KINDLE_TAB_ICONS] = false
+
+    local sentinel_menu = { { text = "Sentinel Wikipedia" } }
+    local updated_count = 0
+    local wiki_tm = {
+        item_table = sentinel_menu,
+        updateItems = function() updated_count = updated_count + 1 end,
+    }
+    local saved_event_mod = package.loaded["ui/event"]
+    local saved_cr_mod = package.loaded["floatingdictionary.modules/card_renderer"]
+    if package.loaded["ui/event"] == nil then
+        package.loaded["ui/event"] = { new = function(_, ...) return { ... } end }
+    end
+    if package.loaded["floatingdictionary.modules/card_renderer"] == nil then
+        package.loaded["floatingdictionary.modules/card_renderer"] = {
+            getActionSpec = function(p, id, fallback_text)
+                if type(p.getActionIconSpec) == "function" then
+                    return p:getActionIconSpec(id)
+                end
+                return { text = fallback_text }
+            end,
+        }
+    end
+    local fp_editor = plugin:showWikiFullpageButtonBarEditor(wiki_tm)
+    T.check(fp_editor.bar_context == "wikipedia_fullpage", "editor uses wikipedia_fullpage context")
+    T.check(fp_editor.enable_context_tabs == false, "editor hides 3-context tab bar")
+    T.check(fp_editor:hasInheritRow() == true, "editor shows Inherit row without context tabs")
+    T.check(fp_editor:isKindleStyle() == true, "editor uses full-screen style for Kindle preview")
+    T.check(fp_editor.on_pick_kindle_dict_icon == nil, "editor omits Dictionary tab icon picker")
+    T.check(fp_editor.set_pin_close_right == nil, "editor omits Pin Close right toggle")
+
+    fake_bb.texts = {}
+    fp_editor:paintTo(fake_bb, 0, 0)
+    local saw_inh_wiki, saw_dict_tab_icon, saw_wiki_active, saw_epub_tab = false, false, false, false
+    for _i, t in ipairs(fake_bb.texts) do
+        if t.text == "Inherit from Wikipedia" then saw_inh_wiki = true end
+        if type(t.text) == "string" and t.text:find("Dictionary tab icon", 1, true) then saw_dict_tab_icon = true end
+        if t.text == "Wikipedia" then saw_wiki_active = true end
+        if t.text == "EPUB" then saw_epub_tab = true end
+    end
+    T.check(saw_inh_wiki, "editor renders Inherit from Wikipedia row")
+    T.check(not saw_dict_tab_icon, "editor omits Dictionary tab icon button")
+    T.check(saw_wiki_active, "Kindle preview shows Wikipedia as active tab")
+    T.check(saw_epub_tab, "Kindle text tab preview includes EPUB context_button")
+
+    -- Inspector shows EPUB footer_label and Translate Text.svg default icon
+    local dlg_epub = plugin:openButtonInspector(C.ACTION_WIKI_EPUB, fp_editor)
+    local saw_epub_lbl = false
+    for _i, row in ipairs(dlg_epub.buttons or {}) do
+        for _j, b in ipairs(row) do
+            if type(b.text) == "string" and b.text:find("Text label", 1, true) and b.text:find("EPUB", 1, true) then
+                saw_epub_lbl = true
+            end
+        end
+    end
+    T.check(saw_epub_lbl, "openButtonInspector displays EPUB footer_label instead of 'E'")
+
+    local dlg_tr = plugin:openButtonInspector(C.ACTION_TRANSLATE, fp_editor)
+    local saw_tr_text_icon = false
+    for _i, row in ipairs(dlg_tr.buttons or {}) do
+        for _j, b in ipairs(row) do
+            if type(b.text) == "string" and b.text:find("Translate Text.svg", 1, true) then
+                saw_tr_text_icon = true
+            end
+        end
+    end
+    T.check(saw_tr_text_icon, "openButtonInspector displays default (Translate Text.svg) in full-wiki editor")
+
+    fp_editor:onClose()
+    T.check(wiki_tm.item_table == sentinel_menu and updated_count == 1,
+        "closing full-screen editor refreshes Wikipedia menu without clobbering item_table")
+
+    plugin:setShowExternalButtonsEnabled(saved_ext_enabled)
+    plugin:setActionVisible("ext:ai", saved_ext_vis)
+    plugin:setActionOrderSetting(saved_order)
+    for id, vis in pairs(saved_vis) do plugin:setActionVisible(id, vis) end
+    store[C.SETTING_WIKIPEDIA_INHERIT_BUTTONS] = saved_wk_inh
+    store[C.SETTING_WIKIPEDIA_BUTTONS_ORDER] = saved_wk_ord
+    store[C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS] = saved_wk_vis
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS] = saved_fp_inh
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER] = saved_fp_ord
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS] = saved_fp_vis
+    store[C.SETTING_WIKIPEDIA_FULLPAGE_STYLE] = saved_fp_style
+    store[C.SETTING_POPUP_STYLE] = saved_dict_style
+    store[C.SETTING_KINDLE_TAB_ICONS] = saved_tab_icons
+    store[C.SETTING_BUTTON_DISPLAY] = saved_display
+    store[C.SETTING_ICON_SET] = saved_icon_set
+    plugin.getWikipediaFullpageStyle = saved_get_fp_style
+    package.loaded["ui/event"] = saved_event_mod
+    package.loaded["floatingdictionary.modules/card_renderer"] = saved_cr_mod
 end
 
 T.finish("test_button_bar_editor")

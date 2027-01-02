@@ -1608,3 +1608,12 @@ msgstr "Full-screen corners: %1"
 
 msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
 msgstr "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
+
+msgid "Full-screen bar buttons"
+msgstr "Full-screen bar buttons"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+
+msgid "Inherit from Wikipedia"
+msgstr "Inherit from Wikipedia"

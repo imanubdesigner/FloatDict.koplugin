@@ -1608,3 +1608,12 @@ msgstr "Esquinas a pantalla completa: %1"
 
 msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
 msgstr "Elige esquinas cuadradas (predeterminadas) o redondeadas para los artículos de Wikipedia a pantalla completa. Las esquinas redondeadas no se aplican al estilo Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Botones de barra a pantalla completa"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Elige qué botones aparecen en los artículos de Wikipedia a pantalla completa, su orden y sus iconos."
+
+msgid "Inherit from Wikipedia"
+msgstr "Heredar de Wikipedia"

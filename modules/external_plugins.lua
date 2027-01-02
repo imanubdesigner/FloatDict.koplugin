@@ -672,7 +672,7 @@ function FloatingDictionary:discoverContextExternalButtons(context_id, opts)
 	opts = opts or {}
 	local word = tostring(opts.word or "")
 	local definition = tostring(opts.definition or "")
-	local is_wiki = (context_id == "wikipedia")
+	local is_wiki = (context_id == "wikipedia" or context_id == "wikipedia_fullpage")
 	local result
 	if type(opts.result) == "table" then
 		result = {}

@@ -491,6 +491,7 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
                 { id = C.ACTION_SETTINGS },
                 { id = C.ACTION_NAV_NEXT },
                 { id = C.ACTION_CLOSE_POPUP },
+                { id = C.ACTION_WIKI_EPUB },
             }
         end,
         getActionIconSpec = function(_, id)
@@ -511,7 +512,7 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
         onFloatDictOpenMenu = function() table.insert(calls, { "settings" }) end,
     }
 
-    local actions, epub_action = WF.buildActions(action_plugin, {
+    local actions = WF.buildActions(action_plugin, {
         result = {
             word = "Rome",
             dict = "Wikipedia EN",
@@ -537,12 +538,23 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(by_id[C.ACTION_NAV_NEXT], nil, "Next excluded")
     T.eq(by_id[C.ACTION_SEARCH_BOOK], nil, "Search-in-book excluded (title lens searches Wikipedia)")
     T.eq(by_id[C.ACTION_SEARCH_DICT], nil, "Search-in-dictionary excluded (title lens already in header)")
-    T.eq(#actions, 8, "all 8 full-wiki actions present when enabled with selection")
+    T.eq(#actions, 9, "all 9 full-wiki actions (including EPUB) present when enabled with selection")
 
-    T.eq(epub_action.label, "EPUB", "EPUB label distinct from Save")
+    T.eq(by_id[C.ACTION_WIKI_EPUB].label, "EPUB", "EPUB label distinct from Save")
     T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")
     T.check(by_id[C.ACTION_TRANSLATE].spec.icon_file:match("Translate Text%.svg$") ~= nil,
         "Translate bar icon swapped to distinct Translate Text.svg in full-wiki")
+
+    -- Explicit custom icon on ACTION_TRANSLATE is preserved instead of swapped
+    action_plugin.getActionCustomIcon = function(_, id)
+        if id == C.ACTION_TRANSLATE then return "/custom/Translate.svg" end
+        return nil
+    end
+    local custom_tr_spec = WF.resolveActionSpec(action_plugin, C.ACTION_TRANSLATE, "Translate")
+    T.check(custom_tr_spec.icon_file:match("Translate%.svg$") ~= nil
+        and custom_tr_spec.icon_file:match("Translate Text%.svg$") == nil,
+        "explicit custom Translate icon is preserved in full-wiki")
+    action_plugin.getActionCustomIcon = nil
 
     -- Duotone also resolves to the distinct Translate Text (Duotone).svg icon
     local saved_icon_set = settings[C.SETTING_ICON_SET]
@@ -582,8 +594,18 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(calls[#calls][1], "highlight", "Highlight ran")
 
     -- EPUB callback fires
-    epub_action.callback()
+    by_id[C.ACTION_WIKI_EPUB].callback()
     T.eq(calls[#calls][1], "epub", "EPUB callback ran")
+
+    -- buildActions passes "wikipedia_fullpage" context id
+    local seen_ctx
+    action_plugin.getContextVisibleActions = function(_, ctx_id)
+        seen_ctx = ctx_id
+        return {}
+    end
+    local empty_actions = WF.buildActions(action_plugin, { result = { word = "Rome" } })
+    T.eq(seen_ctx, "wikipedia_fullpage", "buildActions queries wikipedia_fullpage context")
+    T.eq(#empty_actions, 0, "empty context returns 0 actions")
 end)
 
 T.case("Kindle tab specs, multi-row packing and always-square geometry", function()
@@ -601,26 +623,30 @@ T.case("Kindle tab specs, multi-row packing and always-square geometry", functio
     T.eq(#wide[1], 1, "Row 1 has only oversized tab")
     T.eq(#wide[2], 2, "Row 2 packs both remaining tabs")
 
-    -- Tab specs: active Wikipedia first, shared actions without Search-in-book/Search-dict, EPUB last
+    -- Tab specs: active Wikipedia first, followed by ordered actions (including EPUB)
     local sample_actions = {
+        { id = C.ACTION_WIKI_EPUB, label = "EPUB", spec = { text = "EPUB", icon_file = "EPUB.svg" } },
         { id = C.ACTION_TRANSLATE, label = "Translate", spec = { text = "Translate", icon_file = "Translate Text.svg" } },
         { id = C.ACTION_VOCABULARY, label = "Save", spec = { text = "Save", icon_file = "Vocabulary.svg" } },
     }
-    local sample_epub = { id = "wiki_epub", label = "EPUB", spec = { text = "EPUB" } }
 
-    local text_tabs = WF.buildKindleTabSpecs(sample_actions, sample_epub, false)
-    T.eq(#text_tabs, 4, "text mode: Wikipedia + 2 actions + EPUB")
+    local text_tabs = WF.buildKindleTabSpecs(sample_actions, false)
+    T.eq(#text_tabs, 4, "text mode: Wikipedia + 3 actions including EPUB")
     T.eq(text_tabs[1].label, "Wikipedia", "first tab is Wikipedia")
     T.eq(text_tabs[1].active, true, "Wikipedia tab is active")
+    T.eq(text_tabs[2].label, "EPUB", "EPUB respects user order")
     T.eq(text_tabs[2].icon_file, nil, "text mode omits icons")
-    T.eq(text_tabs[4].label, "EPUB", "EPUB tab is last")
 
-    local icon_tabs = WF.buildKindleTabSpecs(sample_actions, sample_epub, true)
-    T.eq(#icon_tabs, 4, "icon mode: Wikipedia + 2 actions + EPUB")
+    local icon_tabs = WF.buildKindleTabSpecs(sample_actions, true)
+    T.eq(#icon_tabs, 4, "icon mode: Wikipedia + 3 actions including EPUB")
     T.eq(icon_tabs[1].icon_file, nil, "Wikipedia active tab remains text")
-    T.eq(icon_tabs[2].icon_file, "Translate Text.svg", "icon mode keeps swapped Translate Text icon_file")
-    T.eq(icon_tabs[3].icon_file, "Vocabulary.svg", "icon mode keeps action icon_file")
-    T.eq(icon_tabs[4].icon_file, nil, "EPUB tab remains text")
+    T.eq(icon_tabs[2].icon_file, "EPUB.svg", "icon mode uses EPUB.svg")
+    T.eq(icon_tabs[3].icon_file, "Translate Text.svg", "icon mode keeps swapped Translate Text icon_file")
+    T.eq(icon_tabs[4].icon_file, "Vocabulary.svg", "icon mode keeps action icon_file")
+
+    local empty_tabs = WF.buildKindleTabSpecs({}, true)
+    T.eq(#empty_tabs, 1, "0 active actions leaves only active Wikipedia tab")
+    T.eq(empty_tabs[1].label, "Wikipedia", "sole tab is Wikipedia")
 
     -- Kindle stays strictly square at both 600x800 and 1236x1648 even when Rounded is requested
     for _, dims in ipairs({ { 600, 800 }, { 1236, 1648 } }) do

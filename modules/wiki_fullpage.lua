@@ -279,9 +279,9 @@ function M.packKindleTabRows(widths, row1_max_w, next_row_max_w, gap)
 	return rows
 end
 
--- Builds the ordered list of Kindle top tabs from the shared full-wiki actions
--- plus the always-reachable EPUB tab. Active "Wikipedia" leads the bar.
-function M.buildKindleTabSpecs(actions, epub_action, use_icons)
+-- Builds the ordered list of Kindle top tabs from the shared full-wiki actions.
+-- Active "Wikipedia" leads the bar.
+function M.buildKindleTabSpecs(actions, use_icons)
 	local tabs = {
 		{
 			id = "wiki_active",
@@ -300,13 +300,6 @@ function M.buildKindleTabSpecs(actions, epub_action, use_icons)
 			icon = icon,
 			disabled = spec.disabled == true,
 			entry = entry,
-		})
-	end
-	if epub_action then
-		table.insert(tabs, {
-			id = epub_action.id,
-			label = epub_action.label or _("EPUB"),
-			entry = epub_action,
 		})
 	end
 	return tabs
@@ -379,7 +372,9 @@ end
 -- distinct bundled Translate Text.svg icon (respecting Line/Duotone).
 function M.resolveActionSpec(plugin, action_id, fallback_text)
 	local spec = CardRenderer.getActionSpec(plugin, action_id, fallback_text)
-	if action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
+	local has_custom_icon = type(plugin.getActionCustomIcon) == "function"
+		and plugin:getActionCustomIcon(action_id) ~= nil
+	if not has_custom_icon and action_id == C.ACTION_TRANSLATE and type(spec) == "table" and isTranslateHeaderIcon(spec.icon_file) then
 		local alt = resolveBundledIcon(plugin, "Translate Text")
 		if alt then
 			local copy = {}
@@ -394,7 +389,7 @@ function M.resolveActionSpec(plugin, action_id, fallback_text)
 end
 
 -- Shared action builder used by all 4 full-wiki layouts.
--- Returns (actions, epub_action) where every entry has:
+-- Returns actions where every entry has:
 --   { id, label, spec, needs_network, callback, hold_callback }
 function M.buildActions(plugin, ctx)
 	ctx = ctx or {}
@@ -477,6 +472,10 @@ function M.buildActions(plugin, ctx)
 				return plugin:onFloatDictOpenMenu()
 			end,
 		},
+		[C.ACTION_WIKI_EPUB] = {
+			label = _("EPUB"),
+			callback = ctx.save_epub,
+		},
 	}
 
 	local ext_specs
@@ -524,7 +523,7 @@ function M.buildActions(plugin, ctx)
 		plugin,
 		C.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS,
 		C.WIKIPEDIA_FULLPAGE_DEFAULT_BUTTONS,
-		"wikipedia"
+		"wikipedia_fullpage"
 	)
 
 	local actions = {}
@@ -550,14 +549,7 @@ function M.buildActions(plugin, ctx)
 		end
 	end
 
-	local epub_action = {
-		id = "wiki_epub",
-		label = _("EPUB"),
-		spec = { text = _("EPUB") },
-		callback = ctx.save_epub,
-	}
-
-	return actions, epub_action
+	return actions
 end
 
 local function invokeAction(entry, is_hold)
@@ -857,10 +849,15 @@ local function getWidgetClass()
 		return tw
 	end
 
-	-- Kobo footer: natural-width action buttons packed left, EPUB flush-right.
+	-- Kobo footer: natural-width action buttons packed left in user order.
 	-- When all active buttons exceed one row (e.g. 600x800 with all actions),
 	-- wraps cleanly onto multiple rows so nothing ever overflows `inner_w`.
-	local function buildKoboFooter(self, layout, inner_w, pad_l, pad_r, actions, epub_action, button_face, button_icon_size, button_row_height)
+	-- Returns nil when there are 0 active buttons so callers omit footer chrome.
+	local function buildKoboFooter(self, layout, inner_w, pad_l, pad_r, actions, button_face, button_icon_size, button_row_height)
+		if #actions == 0 then
+			self._footer_row_count = 0
+			return nil
+		end
 		local content_w = math.max(1, inner_w - pad_l - pad_r)
 		local compact_icon_size = math.floor(button_icon_size * (layout.button_icon_scale or 1))
 		local min_touch = Screen:scaleBySize(44)
@@ -871,7 +868,6 @@ local function getWidgetClass()
 		)
 		local compact_gap = layout.button_compact_gap or Screen:scaleBySize(12)
 		local min_gap = Screen:scaleBySize(4)
-		local min_epub_gap = Screen:scaleBySize(12)
 		local row_v_gap = Screen:scaleBySize(4)
 
 		local function makeActionBtn(entry, pad_left_override, width_override)
@@ -901,44 +897,6 @@ local function getWidgetClass()
 			})
 		end
 
-		local function makeEpubBtn(width_override)
-			local clamped = width_override ~= nil
-			return PreviewButton:new({
-				text = epub_action.label,
-				face = button_face,
-				width = width_override,
-				auto_width = not clamped,
-				no_truncate = not clamped,
-				height = compact_h,
-				padding_right = 0,
-				show_parent = self,
-				callback = function()
-					return invokeAction(epub_action, false)
-				end,
-			})
-		end
-
-		local epub_btn = makeEpubBtn(nil)
-		local epub_sz = epub_btn:getSize()
-		local epub_w = (epub_sz and epub_sz.w) or 0
-		if epub_w > content_w then
-			epub_btn:free()
-			epub_btn = makeEpubBtn(content_w)
-			epub_sz = epub_btn:getSize()
-			epub_w = (epub_sz and epub_sz.w) or content_w
-		end
-
-		if #actions == 0 then
-			local filler = math.max(0, content_w - epub_w)
-			self._footer_row_count = 1
-			return HorizontalGroup:new({
-				HorizontalSpan:new({ width = pad_l }),
-				HorizontalSpan:new({ width = filler }),
-				epub_btn,
-				HorizontalSpan:new({ width = pad_r }),
-			})
-		end
-
 		-- Measure every action button once at its natural width.
 		local built = {}
 		local widths = {}
@@ -959,14 +917,13 @@ local function getWidgetClass()
 		end
 
 		local gap_count = math.max(0, #built - 1)
-		local max_actions_single = content_w - epub_w - min_epub_gap
 		local fits_single = false
 		local single_gap = compact_gap
-		if max_actions_single >= sum_w then
+		if content_w >= sum_w then
 			if gap_count == 0 then
 				fits_single = true
 			else
-				local avail_gap = math.floor((max_actions_single - sum_w) / gap_count)
+				local avail_gap = math.floor((content_w - sum_w) / gap_count)
 				if avail_gap >= min_gap then
 					single_gap = math.min(compact_gap, avail_gap)
 					fits_single = true
@@ -983,9 +940,10 @@ local function getWidgetClass()
 				table.insert(row_items, btn)
 			end
 			local actions_w = sum_w + single_gap * gap_count
-			local leftover = math.max(0, content_w - actions_w - epub_w)
-			table.insert(row_items, HorizontalSpan:new({ width = leftover }))
-			table.insert(row_items, epub_btn)
+			local leftover = math.max(0, content_w - actions_w)
+			if leftover > 0 then
+				table.insert(row_items, HorizontalSpan:new({ width = leftover }))
+			end
 			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
 			self._footer_row_count = 1
 			return HorizontalGroup:new(row_items)
@@ -994,7 +952,6 @@ local function getWidgetClass()
 		-- Multi-row wrapping: pack left-to-right inside `content_w` with `compact_gap`.
 		local wrapped = M.wrapButtonWidths(widths, content_w, compact_gap)
 		local rows_vg = { align = "left" }
-		local epub_placed = false
 
 		for row_idx, indices in ipairs(wrapped) do
 			if row_idx > 1 then
@@ -1026,35 +983,15 @@ local function getWidgetClass()
 				row_w = row_w + widths[idx]
 			end
 
-			local is_last_row = (row_idx == #wrapped)
-			if is_last_row and (row_w + min_epub_gap + epub_w <= content_w) then
-				local leftover = math.max(0, content_w - row_w - epub_w)
-				table.insert(row_items, HorizontalSpan:new({ width = leftover }))
-				table.insert(row_items, epub_btn)
-				epub_placed = true
-			else
-				local filler = math.max(0, content_w - row_w)
-				if filler > 0 then
-					table.insert(row_items, HorizontalSpan:new({ width = filler }))
-				end
+			local filler = math.max(0, content_w - row_w)
+			if filler > 0 then
+				table.insert(row_items, HorizontalSpan:new({ width = filler }))
 			end
 			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
 			table.insert(rows_vg, HorizontalGroup:new(row_items))
 		end
 
-		local total_rows = #wrapped
-		if not epub_placed then
-			table.insert(rows_vg, VerticalSpan:new({ width = row_v_gap }))
-			local filler = math.max(0, content_w - epub_w)
-			table.insert(rows_vg, HorizontalGroup:new({
-				HorizontalSpan:new({ width = pad_l }),
-				HorizontalSpan:new({ width = filler }),
-				epub_btn,
-				HorizontalSpan:new({ width = pad_r }),
-			}))
-			total_rows = total_rows + 1
-		end
-		self._footer_row_count = total_rows
+		self._footer_row_count = #wrapped
 		return VerticalGroup:new(rows_vg)
 	end
 
@@ -1106,24 +1043,22 @@ local function getWidgetClass()
 	end
 
 	-- Classic footer: full-width justified rows with vertical dividers between
-	-- every button (including EPUB). Wraps onto multiple rows separated by a
-	-- full-width horizontal divider whenever all active buttons do not fit on
-	-- one row at their minimum width.
-	local function buildClassicFooter(self, layout, inner_w, actions, epub_action, button_face, button_icon_size, button_row_height)
+	-- every button. Wraps onto multiple rows separated by a full-width
+	-- horizontal divider whenever all active buttons do not fit on one row.
+	-- Returns nil when there are 0 active buttons so callers omit footer chrome.
+	local function buildClassicFooter(self, layout, inner_w, actions, button_face, button_icon_size, button_row_height)
+		if #actions == 0 then
+			self._footer_row_count = 0
+			return nil
+		end
 		local min_touch = Screen:scaleBySize(44)
 		local row_h = math.max(min_touch, button_row_height, button_icon_size + Screen:scaleBySize(4))
 		local sep_w = layout.button_row_separator_width
 		local sep_color = layout.body_separator_color
 		local probe_face = button_face or Font:getFace("cfont", C.UI_FONT_SIZE)
 
-		local all_entries = {}
-		for _idx, entry in ipairs(actions) do
-			table.insert(all_entries, entry)
-		end
-		table.insert(all_entries, epub_action)
-
 		local min_widths = {}
-		for idx, entry in ipairs(all_entries) do
+		for idx, entry in ipairs(actions) do
 			local spec = entry.spec or {}
 			local content_w
 			if spec.icon_file or spec.icon then
@@ -1163,7 +1098,7 @@ local function getWidgetClass()
 						dimen = Geom:new({ w = sep_w, h = row_h }),
 					}))
 				end
-				local entry = all_entries[entry_idx]
+				local entry = actions[entry_idx]
 				local spec = entry.spec or {}
 				table.insert(row_items, PreviewButton:new({
 					text = spec.text,
@@ -1197,7 +1132,7 @@ local function getWidgetClass()
 	end
 
 	-- Layout 2: Classic (independent full-wiki style).
-	local function buildClassicLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+	local function buildClassicLayout(self, inner_w, inner_h, font_size, actions)
 		local plugin, result = self.plugin, self.result
 		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_CLASSIC)
 		local pad_l = layout.content_padding_left
@@ -1281,17 +1216,17 @@ local function getWidgetClass()
 		})
 		local word_to_body_span = VerticalSpan:new({ width = Size.padding.large })
 
-		-- Classic full-width footer with vertical dividers between every button (including EPUB).
-		local body_to_footer_gap = VerticalSpan:new({ width = layout.text_button_gap })
-		local footer_sep = LineWidget:new({
-			dimen = Geom:new({ w = inner_w, h = sep_h }),
-			background = sep_color,
-		})
+		-- Classic full-width footer with vertical dividers between every button.
 		local footer = buildClassicFooter(
 			self, layout, inner_w,
-			actions, epub_action, button_face, button_icon_size, button_row_height
+			actions, button_face, button_icon_size, button_row_height
 		)
 		self.footer_widget = footer
+		local body_to_footer_gap = footer and VerticalSpan:new({ width = layout.text_button_gap }) or nil
+		local footer_sep = footer and LineWidget:new({
+			dimen = Geom:new({ w = inner_w, h = sep_h }),
+			background = sep_color,
+		}) or nil
 
 		local pad_top = VerticalSpan:new({ width = layout.panel_padding_top })
 		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
@@ -1302,9 +1237,7 @@ local function getWidgetClass()
 			+ title_sep_top:getSize().h
 			+ sep_h
 			+ word_to_body_span:getSize().h
-			+ body_to_footer_gap:getSize().h
-			+ sep_h
-			+ footer:getSize().h
+			+ (footer and (body_to_footer_gap:getSize().h + sep_h + footer:getSize().h) or 0)
 			+ pad_bottom:getSize().h
 
 		local body_h = math.max(1, inner_h - fixed_h)
@@ -1331,9 +1264,11 @@ local function getWidgetClass()
 		if slack > 0 then
 			table.insert(rows, VerticalSpan:new({ width = slack }))
 		end
-		table.insert(rows, body_to_footer_gap)
-		table.insert(rows, footer_sep)
-		table.insert(rows, footer)
+		if footer then
+			table.insert(rows, body_to_footer_gap)
+			table.insert(rows, footer_sep)
+			table.insert(rows, footer)
+		end
 		table.insert(rows, pad_bottom)
 		return VerticalGroup:new(rows)
 	end
@@ -1344,7 +1279,7 @@ local function getWidgetClass()
 	-- When the action buttons + EPUB do not fit beside the title on Row 1,
 	-- they wrap cleanly onto Row 2+ below while languages, title, lens and X
 	-- stay anchored on Row 1. Omits the bottom footer bar.
-	local function buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+	local function buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions)
 		local plugin, result = self.plugin, self.result
 		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO_COMPACT)
 		local pad_l = layout.content_padding_left
@@ -1425,11 +1360,7 @@ local function getWidgetClass()
 		local close_w = (close_sz and close_sz.w) or chrome_icon
 		local close_h = (close_sz and close_sz.h) or compact_h
 
-		local header_entries = {}
-		for _idx, entry in ipairs(actions) do
-			table.insert(header_entries, entry)
-		end
-		table.insert(header_entries, epub_action)
+		local header_entries = actions
 
 		local function makeHeaderBtn(entry, pad_left_override, width_override)
 			local spec = entry.spec or {}
@@ -1560,7 +1491,7 @@ local function getWidgetClass()
 			table.insert(row_items, centerVertically(close_btn, close_h, row_h))
 			table.insert(row_items, HorizontalSpan:new({ width = pad_r }))
 			header_block = HorizontalGroup:new(row_items)
-			self._header_button_rows = 1
+			self._header_button_rows = (#built > 0) and 1 or 0
 		else
 			-- Overflow: Row 1 keeps languages + bold-italic title (bounded so it
 			-- never overlaps) + lens + X; Row 2+ packs action buttons + EPUB
@@ -1723,7 +1654,7 @@ local function getWidgetClass()
 	-- bold upright wrapping title with search lens (no divider below title),
 	-- scrollable article body, hairline-separated source citation at bottom,
 	-- and no footer bar.
-	local function buildKindleLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+	local function buildKindleLayout(self, inner_w, inner_h, font_size, actions)
 		local plugin, result = self.plugin, self.result
 		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KINDLE)
 		local pad_l = layout.content_padding_left
@@ -1756,7 +1687,7 @@ local function getWidgetClass()
 		local row1_avail_w = math.max(Screen:scaleBySize(60), content_w - lang_w_est - lang_gap - close_gap - close_btn_w)
 
 		local kindle_tab_icons = type(plugin.isKindleTabIconsEnabled) == "function" and plugin:isKindleTabIconsEnabled()
-		local tabs = M.buildKindleTabSpecs(actions, epub_action, kindle_tab_icons)
+		local tabs = M.buildKindleTabSpecs(actions, kindle_tab_icons)
 
 		local function tabHasIcon(tab)
 			return tab.icon_file ~= nil or tab.icon ~= nil
@@ -2154,7 +2085,7 @@ local function getWidgetClass()
 	end
 
 	-- Layout 1: Kobo (independent full-wiki style).
-	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+	local function buildKoboLayout(self, inner_w, inner_h, font_size, actions)
 		local plugin, result = self.plugin, self.result
 		local layout = Styles.getPopupStyleLayout(C.POPUP_STYLE_KOBO)
 		local pad_l = layout.content_padding_left
@@ -2232,18 +2163,18 @@ local function getWidgetClass()
 			HorizontalSpan:new({ width = pad_r }),
 		})
 		local meta_gap_top = VerticalSpan:new({ width = Screen:scaleBySize(4) })
-		local meta_gap_bottom = VerticalSpan:new({ width = layout.text_button_gap })
 
-		-- Kobo footer: flush hairline separator + compact_left wrapped buttons + EPUB.
-		local footer_sep = LineWidget:new({
-			dimen = Geom:new({ w = inner_w, h = sep_h }),
-			background = sep_color,
-		})
+		-- Kobo footer: flush hairline separator + compact_left wrapped buttons.
 		local footer = buildKoboFooter(
 			self, layout, inner_w, pad_l, pad_r,
-			actions, epub_action, button_face, button_icon_size, button_row_height
+			actions, button_face, button_icon_size, button_row_height
 		)
 		self.footer_widget = footer
+		local meta_gap_bottom = footer and VerticalSpan:new({ width = layout.text_button_gap }) or nil
+		local footer_sep = footer and LineWidget:new({
+			dimen = Geom:new({ w = inner_w, h = sep_h }),
+			background = sep_color,
+		}) or nil
 
 		local pad_top = VerticalSpan:new({ width = layout.panel_padding_top })
 		local pad_bottom = VerticalSpan:new({ width = layout.panel_padding_bottom })
@@ -2256,9 +2187,7 @@ local function getWidgetClass()
 			+ word_to_body_span:getSize().h
 			+ meta_gap_top:getSize().h
 			+ meta_row:getSize().h
-			+ meta_gap_bottom:getSize().h
-			+ sep_h
-			+ footer:getSize().h
+			+ (footer and (meta_gap_bottom:getSize().h + sep_h + footer:getSize().h) or 0)
 			+ pad_bottom:getSize().h
 
 		local body_h = math.max(1, inner_h - fixed_h)
@@ -2287,9 +2216,11 @@ local function getWidgetClass()
 		end
 		table.insert(rows, meta_gap_top)
 		table.insert(rows, meta_row)
-		table.insert(rows, meta_gap_bottom)
-		table.insert(rows, footer_sep)
-		table.insert(rows, footer)
+		if footer then
+			table.insert(rows, meta_gap_bottom)
+			table.insert(rows, footer_sep)
+			table.insert(rows, footer)
+		end
 		table.insert(rows, pad_bottom)
 		return VerticalGroup:new(rows)
 	end
@@ -2347,7 +2278,7 @@ local function getWidgetClass()
 			or G_reader_settings:readSetting("dict_font_size")
 			or 20
 
-		local actions, epub_action = M.buildActions(plugin, {
+		local actions = M.buildActions(plugin, {
 			result = self.result,
 			boxes = self.boxes,
 			widget = self,
@@ -2362,17 +2293,16 @@ local function getWidgetClass()
 			end,
 		})
 		self.actions = actions
-		self.epub_action = epub_action
 
 		local content_vg
 		if style_id == C.POPUP_STYLE_CLASSIC then
-			content_vg = buildClassicLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+			content_vg = buildClassicLayout(self, inner_w, inner_h, font_size, actions)
 		elseif style_id == C.POPUP_STYLE_KOBO_COMPACT then
-			content_vg = buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+			content_vg = buildKoboCompactLayout(self, inner_w, inner_h, font_size, actions)
 		elseif style_id == C.POPUP_STYLE_KINDLE then
-			content_vg = buildKindleLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+			content_vg = buildKindleLayout(self, inner_w, inner_h, font_size, actions)
 		else
-			content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions, epub_action)
+			content_vg = buildKoboLayout(self, inner_w, inner_h, font_size, actions)
 		end
 
 		-- Leave FrameContainer width/height nil so paintTo uses getSize() (which

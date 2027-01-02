@@ -265,6 +265,9 @@ Constants.WIKIPEDIA_IMAGE_SIZE_WIDTH_RATIOS = {
 Constants.SETTING_WIKIPEDIA_INHERIT_BUTTONS = "floatingdictionary_wikipedia_inherit_buttons"
 Constants.SETTING_WIKIPEDIA_BUTTONS_ORDER = "floatingdictionary_wikipedia_buttons_order"
 Constants.SETTING_WIKIPEDIA_VISIBLE_BUTTONS = "floatingdictionary_wikipedia_visible_buttons"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_INHERIT_BUTTONS = "floatingdictionary_wikipedia_fullpage_inherit_buttons"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_BUTTONS_ORDER = "floatingdictionary_wikipedia_fullpage_buttons_order"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_VISIBLE_BUTTONS = "floatingdictionary_wikipedia_fullpage_visible_buttons"
 
 Constants.TRANSLATE_ENGINE_GOOGLE = "google"
 Constants.TRANSLATE_ENGINE_DEEPL = "deepl"
@@ -317,6 +320,7 @@ Constants.ACTION_KINDLE_DICTIONARY = "kindle_dictionary"
 Constants.ACTION_CLOSE = "close_button"
 Constants.ACTION_WIKI_FULL = "wiki_full"
 Constants.ACTION_WIKI_LANG = "wiki_lang"
+Constants.ACTION_WIKI_EPUB = "wiki_epub"
 Constants.ACTION_TRANSLATE_COPY = "tr_copy"
 Constants.ACTION_TRANSLATE_DETAILS = "tr_details"
 
@@ -368,6 +372,7 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_SETTINGS, label = _("Settings"), short_label = _("Settings"), default_hidden = true },
 	{ id = Constants.ACTION_CLOSE_POPUP, label = _("Close popup"), short_label = _("Close"), default_hidden = true },
 	{ id = Constants.ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
+	{ id = Constants.ACTION_WIKI_EPUB, label = _("Save as EPUB"), short_label = _("EPUB"), footer_label = _("EPUB"), kind = "context_button", card_context = "wikipedia_fullpage" },
 	{ id = Constants.ACTION_WORD_PREV, label = _("Previous word"), short_label = "↑", kind = "word_prev", default_hidden = true },
 	{ id = Constants.ACTION_WORD_NEXT, label = _("Next word"), short_label = "↓", kind = "word_next", default_hidden = true },
 	{ id = Constants.ACTION_NAV_NEXT, label = _("Next result"), short_label = _("Next"), kind = "nav_next" },
@@ -447,20 +452,19 @@ Constants.WIKIPEDIA_DEFAULT_BUTTONS = {
 Constants.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS = {
 	[Constants.ACTION_HIGHLIGHT] = true,
 	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = true,
-	[Constants.ACTION_SEARCH_BOOK] = true,
 	[Constants.ACTION_VOCABULARY] = true,
 	[Constants.ACTION_TRANSLATE] = true,
 	[Constants.ACTION_EDIT_WORD] = true,
-	[Constants.ACTION_SEARCH_DICT] = true,
 	[Constants.ACTION_LOOKUP_HISTORY] = true,
 	[Constants.ACTION_OPEN_VOCAB] = true,
 	[Constants.ACTION_SETTINGS] = true,
+	[Constants.ACTION_WIKI_EPUB] = true,
 }
 
 Constants.WIKIPEDIA_FULLPAGE_DEFAULT_BUTTONS = {
-	Constants.ACTION_SEARCH_DICT,
 	Constants.ACTION_TRANSLATE,
 	Constants.ACTION_VOCABULARY,
+	Constants.ACTION_WIKI_EPUB,
 }
 
 -- How much surrounding text to capture as "context" when the user saves a
@@ -499,6 +503,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.SMALL_MENU_ACTION_ADD_NOTE] = "Note",
 	[Constants.ACTION_WIKI_FULL] = "Full",
 	[Constants.ACTION_WIKI_LANG] = "Language",
+	[Constants.ACTION_WIKI_EPUB] = "EPUB",
 	[Constants.ACTION_TRANSLATE_COPY] = "Copy",
 	[Constants.ACTION_TRANSLATE_DETAILS] = "Details",
 }

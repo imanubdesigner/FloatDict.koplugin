@@ -1608,3 +1608,12 @@ msgstr "Cantos em tela cheia: %1"
 
 msgid "Choose square (default) or rounded corners for full-screen Wikipedia articles. Rounded corners do not apply to Kindle style."
 msgstr "Escolha cantos quadrados (padrão) ou arredondados para artigos da Wikipédia em tela cheia. Os cantos arredondados não se aplicam ao estilo Kindle."
+
+msgid "Full-screen bar buttons"
+msgstr "Botões da barra em tela cheia"
+
+msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
+msgstr "Escolha quais botões aparecem nos artigos da Wikipédia em tela cheia, sua ordem e seus ícones."
+
+msgid "Inherit from Wikipedia"
+msgstr "Herdar da Wikipédia"

@@ -1488,6 +1488,18 @@ function FloatingDictionary:genWikipediaMenu()
 				},
 			},
 		},
+		{
+			text_func = function() return _("Full-screen bar buttons") end,
+			help_text = _("Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."),
+			enabled_func = function()
+				return self:isWikipediaFullpageEnabled()
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self._ext_actions = nil
+				self:showWikiFullpageButtonBarEditor(touchmenu_instance)
+			end,
+		},
 	}
 end
 
