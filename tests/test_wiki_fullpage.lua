@@ -1402,5 +1402,47 @@ T.case("Full-screen breadcrumbs toggle is independent from dictionary breadcrumb
     CR.createPopup = saved_create
 end)
 
+T.case("Full-screen articles OFF preserves classic summary card + native full article flow", function()
+    local CR = requireLocal("modules/card_renderer")
+    local saved_fp_en = plugin:isWikipediaFullpageEnabled()
+    local saved_fw_en = plugin:isFloatingWikipediaEnabled()
+    local saved_create = CR.createPopup
+    local summary_popups = {}
+    CR.createPopup = function(_, _payload, opts)
+        local p = { opts = opts }
+        table.insert(summary_popups, p)
+        return p
+    end
+
+    plugin:setFloatingWikipediaEnabled(true)
+    plugin:setWikipediaFullpageEnabled(false)
+    local native_before = #native_calls
+    local widgets_before = #fake_widgets
+
+    -- 1. Summary card still opens via Floating Wikipedia (not native, not full-screen)
+    plugin.ui.wikipedia:showDict("Rome", {
+        { dict = "Wikipedia EN", word = "Rome", definition = "Capital of Italy.", lang = "en", rtl_lang = false },
+    }, { { x = 10, y = 200, w = 80, h = 20 } })
+    T.eq(#summary_popups, 1, "summary card opens when Full-screen articles is OFF")
+    T.eq(#native_calls, native_before, "summary card does not bypass to native")
+    T.eq(#fake_widgets, widgets_before, "summary card does not create full-screen widget")
+
+    -- 2. Full article request bypasses cleanly to KOReader's native showDict
+    local dismiss_after_summary = #dismiss_calls
+    local msg = { text = "Retrieving Wikipedia article" }
+    plugin.ui.wikipedia.lookup_progress_msg = msg
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), { { x = 10 } })
+    T.eq(#native_calls, native_before + 1, "full article opens natively when Full-screen articles is OFF")
+    T.eq(#fake_widgets, widgets_before, "no full-screen widget created when OFF")
+    T.eq(#dismiss_calls, dismiss_after_summary, "native path owns lookup progress dismissal")
+    T.eq(msg.no_refresh_on_close, nil, "progress message left untouched for native path")
+
+    plugin.ui.wikipedia.lookup_progress_msg = nil
+    plugin:closeWikipediaPopup()
+    CR.createPopup = saved_create
+    plugin:setWikipediaFullpageEnabled(saved_fp_en)
+    plugin:setFloatingWikipediaEnabled(saved_fw_en)
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")
