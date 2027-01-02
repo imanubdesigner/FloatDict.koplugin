@@ -747,6 +747,7 @@ function CardRenderer.createPopup(plugin, payload, opts)
 		custom_title = opts.custom_title,
 		breadcrumb_labels = opts.breadcrumb_labels,
 		breadcrumb_callback = opts.breadcrumb_callback,
+		breadcrumb_above_header = opts.breadcrumb_above_header and true or false,
 		kindle_tabs = opts.kindle_tabs,
 		kindle_pinned_close = opts.kindle_pinned_close,
 		kindle_top_bar_height = kindle_style and (opts.kindle_top_bar_height or plugin:getKindleTopBarHeight()) or nil,

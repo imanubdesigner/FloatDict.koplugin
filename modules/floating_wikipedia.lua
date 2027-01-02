@@ -1141,6 +1141,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				boxes = boxes,
 				breadcrumb_labels = bc_labels,
 				breadcrumb_callback = bc_callback,
+				breadcrumb_above_header = true,
 				kindle_tabs = kindle_tabs,
 				kindle_pinned_close = kindle_pinned_close,
 				actions = actions,

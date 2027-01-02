@@ -170,6 +170,7 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	corner_mode = nil, -- "default" | "rounded" | "square"; nil follows active style
 	breadcrumb_labels = nil, -- ordered list of strings for the cascade trail; nil/short = hidden
 	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
+	breadcrumb_above_header = false, -- when true, always render breadcrumbs on a dedicated row above the header (even in Kobo Compact)
 	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
 	open_results_menu_callback = nil, -- function() called when user taps dictionary counter/name/tab to pick a result directly
 	toggle_bilingual_callback = nil, -- function(show_bilingual) called when user taps floatdict://bilingual or floatdict://primary
@@ -403,8 +404,10 @@ function FloatingDictionaryPopup:init()
 	-- Kobo Compact (buttons_in_header): try fitting the full cascade
 	-- breadcrumb inline in the center slot of the header row so short trails
 	-- save a full vertical row. When the trail or buttons leave too little
-	-- space, fall back cleanly to the separate top bar row below.
-	if buttons_in_header and has_breadcrumb and not self.custom_title and not has_kindle_tabs then
+	-- space (or when breadcrumb_above_header is set), fall back cleanly to
+	-- the separate top bar row below without running an inline probe.
+	if buttons_in_header and has_breadcrumb and not self.custom_title and not has_kindle_tabs
+		and not self.breadcrumb_above_header then
 		local candidate_header, used_inline = self:makeHeaderWithButtons(content_width, has_close_button, true)
 		if used_inline then
 			self._inline_breadcrumb = true

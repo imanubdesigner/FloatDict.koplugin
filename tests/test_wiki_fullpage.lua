@@ -1000,6 +1000,7 @@ T.case("Phase 3 summary card inside full-screen article inherits breadcrumb, rou
     local sp_hs = summary_popups[#summary_popups]
     local wp_hs = plugin.wiki_popup
     T.eq(#plugin._wiki_cascade, 3, "BM(Wiki) -> BM(IT) -> Hans Sloane")
+    T.eq(sp_hs.opts.breadcrumb_above_header, true, "wiki summary forces breadcrumb row above header")
     T.eq(sp_hs.opts.breadcrumb_labels[1], "British Museum (Wiki)", "Hans Sloane inherits step 1")
     T.eq(sp_hs.opts.breadcrumb_labels[2], "British Museum (IT)", "Hans Sloane inherits step 2")
     T.eq(sp_hs.opts.breadcrumb_labels[3], "Hans Sloane", "Hans Sloane shows step 3")
@@ -1074,6 +1075,241 @@ T.case("Phase 3 summary card inside full-screen article inherits breadcrumb, rou
     plugin:closeWikiFullpages()
     plugin.lookupSelectedWord = saved_lookup
     CR.createPopup = saved_create
+end)
+
+T.case("Kobo Compact wiki summary always renders dedicated breadcrumb row above title with width > 0", function()
+    local C = requireLocal("modules/constants")
+    local InputContainer = {}
+    function InputContainer:extend(o)
+        o = o or {}
+        setmetatable(o, self)
+        self.__index = self
+        return o
+    end
+    function InputContainer:new(o)
+        o = o or {}
+        setmetatable(o, self)
+        self.__index = self
+        if o.init then o:init() end
+        return o
+    end
+    function InputContainer:getSize()
+        return self.dimen or { w = 0, h = 0 }
+    end
+    local function wsize(w)
+        if type(w) == "table" and type(w.getSize) == "function" then return w:getSize() end
+        return (type(w) == "table" and w.dimen) or { w = 0, h = 0 }
+    end
+    local stubs = {
+        ["ui/widget/container/inputcontainer"] = InputContainer,
+        ["ui/gesturerange"] = { new = function(_, o) return o or {} end },
+        ["ui/geometry"] = { new = function(_, o) return o or {} end },
+        ["ui/widget/textwidget"] = {
+            new = function(_, o)
+                o = o or {}
+                local sz = (o.face and o.face.size) or 20
+                local w = #(o.text or "") * math.floor(sz * 0.6)
+                if o.max_width and w > o.max_width then w = o.max_width end
+                local h = math.floor(sz * 2 * 1.4)
+                o.getSize = function() return { w = w, h = h } end
+                o.free = function() end
+                return o
+            end,
+        },
+        ["ui/widget/iconwidget"] = {
+            new = function(_, o)
+                o = o or {}
+                o.getSize = function() return { w = o.width or 24, h = o.height or 24 } end
+                return o
+            end,
+        },
+        ["ui/widget/container/centercontainer"] = {
+            new = function(_, o)
+                o = o or {}
+                o.getSize = function() return o.dimen or { w = 0, h = 0 } end
+                return o
+            end,
+        },
+        ["ui/widget/container/framecontainer"] = {
+            new = function(_, o)
+                o = o or {}
+                local csz = wsize(o[1])
+                local b = o.bordersize or 0
+                local w, h = csz.w + 2 * b, csz.h + 2 * b
+                o.dimen = { x = 0, y = 0, w = w, h = h }
+                o.getSize = function() return { w = w, h = h } end
+                return o
+            end,
+        },
+        ["ui/widget/horizontalgroup"] = {
+            new = function(_, o)
+                o = o or {}
+                local sw, mh = 0, 0
+                for _, c in ipairs(o) do
+                    local sz = wsize(c)
+                    sw = sw + (sz.w or 0)
+                    if (sz.h or 0) > mh then mh = sz.h or 0 end
+                end
+                o.getSize = function() return { w = sw, h = mh } end
+                return o
+            end,
+        },
+        ["ui/widget/verticalgroup"] = {
+            new = function(_, o)
+                o = o or {}
+                local mw, sh = 0, 0
+                for _, c in ipairs(o) do
+                    local sz = wsize(c)
+                    if (sz.w or 0) > mw then mw = sz.w or 0 end
+                    sh = sh + (sz.h or 0)
+                end
+                o.getSize = function() return { w = mw, h = sh } end
+                return o
+            end,
+        },
+        ["ui/widget/horizontalspan"] = {
+            new = function(_, o)
+                local w = (o and o.width) or 0
+                return { width = w, getSize = function() return { w = w, h = 0 } end }
+            end,
+        },
+        ["ui/widget/verticalspan"] = {
+            new = function(_, o)
+                local h = (o and o.width) or 0
+                return { width = h, getSize = function() return { w = 0, h = h } end }
+            end,
+        },
+        ["ui/widget/linewidget"] = {
+            new = function(_, o)
+                local d = (o and o.dimen) or { w = 0, h = 0 }
+                return { dimen = d, getSize = function() return { w = d.w or 0, h = d.h or 0 } end }
+            end,
+        },
+        ["ui/widget/scrollhtmlwidget"] = {
+            new = function(_, o)
+                o = o or {}
+                o.getSize = function() return { w = o.width or 0, h = o.height or 0 } end
+                return o
+            end,
+        },
+    }
+    local saved_loaded = {}
+    for k, v in pairs(stubs) do
+        saved_loaded[k] = package.loaded[k]
+        package.loaded[k] = v
+    end
+    local saved_bb = package.loaded["ffi/blitbuffer"]
+    saved_bb.Color8 = function(v) return v end
+    local saved_font = package.loaded["ui/font"]
+    saved_font.getFace = function(_, _, sz) return { size = sz } end
+
+    local real_popup = assert(dofile(T.plugin .. "/modules/popup_widget.lua"))
+
+    local function findRowWithText(vg, needle)
+        local function containsText(node)
+            if type(node) ~= "table" then return false end
+            if type(node.text) == "string" and node.text:find(needle, 1, true) then
+                return true
+            end
+            for i = 1, #node do
+                if containsText(node[i]) then return true end
+            end
+            return false
+        end
+        for idx, row in ipairs(vg or {}) do
+            if containsText(row) then
+                return idx, row
+            end
+        end
+        return nil, nil
+    end
+
+    local function makeSevenActions()
+        local list = {}
+        for i = 1, 7 do
+            list[i] = { id = "act_" .. i, spec = { text = "B" .. i }, callback = function() end }
+        end
+        return list
+    end
+
+    -- 4-step trail + 7 icons + breadcrumb_above_header = true
+    local p4 = real_popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.5,
+        html_body = "<p>Fisico inglese.</p>",
+        header_word = "Isaac Newton",
+        breadcrumb_labels = { "British Museum (Wiki)", "British Museum (IT)", "Hans Sloane", "Isaac Newton" },
+        breadcrumb_callback = function() end,
+        breadcrumb_above_header = true,
+        actions = makeSevenActions(),
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.eq(p4._inline_breadcrumb, false, "4-step Kobo Compact wiki summary does not use inline breadcrumb")
+    local bc_idx, bc_row = findRowWithText(p4.container[1], "British Museum")
+    local hdr_idx = findRowWithText(p4.container[1], "Isaac Newton")
+    -- Note: current step is also in breadcrumb row; verify dedicated header row exists below it
+    T.check(bc_idx ~= nil and bc_row ~= nil, "dedicated breadcrumb row exists in Kobo Compact")
+    T.check(hdr_idx ~= nil and hdr_idx == bc_idx, "first row containing Isaac Newton is the breadcrumb row")
+    local bc_sz = bc_row:getSize()
+    T.check((bc_sz.w or 0) > 0 and (bc_sz.h or 0) > 0, "breadcrumb row has width > 0 and height > 0")
+    local found_header_below = false
+    for i = bc_idx + 1, #p4.container[1] do
+        local r = p4.container[1][i]
+        local has_word = false
+        local function scan(n)
+            if type(n) ~= "table" then return end
+            if n.text == "Isaac Newton" then has_word = true end
+            for j = 1, #n do scan(n[j]) end
+        end
+        scan(r)
+        if has_word then
+            found_header_below = true
+            break
+        end
+    end
+    T.check(found_header_below, "title header row sits below the dedicated breadcrumb row")
+
+    -- Short 2-step trail that would fit inline still stays on dedicated top row for wiki summary
+    local p2 = real_popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.5,
+        html_body = "<p>Medico.</p>",
+        header_word = "Hans Sloane",
+        breadcrumb_labels = { "BM", "HS" },
+        breadcrumb_callback = function() end,
+        breadcrumb_above_header = true,
+        actions = { { id = "act_1", spec = { text = "W" }, callback = function() end } },
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    T.eq(p2._inline_breadcrumb, false, "short 2-step wiki summary stays on dedicated top row in Kobo Compact")
+    local p2_bc_idx, p2_bc_row = findRowWithText(p2.container[1], "BM")
+    T.check(p2_bc_idx ~= nil and (p2_bc_row:getSize().w or 0) > 0, "2-step breadcrumb row has width > 0")
+
+    -- Single-step trail hides breadcrumb row
+    local p1 = real_popup:new({
+        style_id = C.POPUP_STYLE_KOBO_COMPACT,
+        border_thickness = 2,
+        card_height_ratio = 0.5,
+        html_body = "<p>Museo.</p>",
+        header_word = "British Museum",
+        breadcrumb_labels = { "British Museum" },
+        breadcrumb_callback = function() end,
+        breadcrumb_above_header = true,
+        actions = {},
+        anchor_top = false,
+        popup_position_mode = C.POPUP_POSITION_SCREEN_EDGE,
+    })
+    local p1_bc_idx = findRowWithText(p1.container[1], "\xE2\x86\x92")
+    T.eq(p1_bc_idx, nil, "single-step trail renders no breadcrumb row")
+
+    -- Restore package.loaded stubs cleanly
+    for k, v in pairs(saved_loaded) do
+        package.loaded[k] = v
+    end
 end)
 
 plugin:unpatchWikipedia()
