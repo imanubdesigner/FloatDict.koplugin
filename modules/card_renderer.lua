@@ -216,6 +216,26 @@ end
 -- article HTML/text). Only the last WIKI_CACHE_TEXT_LIMIT summary extracts
 -- retain their short text for instant back-navigation; older steps re-fetch.
 
+-- True when a text selection inside a Wikipedia card/article must open the
+-- Dictionary (else Wikipedia):
+--   1 word:    short hold -> Dictionary, long hold (>= 3s) -> Wikipedia
+--   2+ words:  short hold -> Wikipedia,  long hold (>= 3s) -> Dictionary
+function CardRenderer.selectionGoesToDictionary(text, long_hold)
+	local multi = type(text) == "string" and U.trim(text):find("%s") ~= nil
+	return (long_hold and true or false) == multi
+end
+
+function CardRenderer.isLongWikiHold(hold_duration)
+	if hold_duration == nil then
+		return false
+	end
+	local ok_t, time = pcall(require, "ui/time")
+	if ok_t and time and type(time.s) == "function" then
+		return hold_duration >= time.s(3)
+	end
+	return type(hold_duration) == "number" and hold_duration >= 3
+end
+
 local function copyShallowBoxes(boxes)
 	if type(boxes) ~= "table" or #boxes == 0 then
 		return nil

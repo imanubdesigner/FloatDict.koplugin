@@ -949,5 +949,132 @@ T.case("Phase 3 child summary inside full-screen article preserves parent on clo
     CR.createPopup = saved_create
 end)
 
+T.case("Phase 3 summary card inside full-screen article inherits breadcrumb, routes selections, and preserves parent", function()
+    local CR = requireLocal("modules/card_renderer")
+    plugin:closeWikiFullpages()
+    events = {}
+    local saved_create = CR.createPopup
+    local saved_lookup = plugin.lookupSelectedWord
+    local summary_popups = {}
+    local dict_lookups = {}
+    CR.createPopup = function(_, _payload, opts)
+        local p = { opts = opts }
+        table.insert(summary_popups, p)
+        return p
+    end
+    plugin.lookupSelectedWord = function(_, _dict_self, text)
+        table.insert(dict_lookups, text)
+        return true
+    end
+    plugin.isBreadcrumbsEnabled = function() return true end
+
+    local root_cb_calls = 0
+    local child_clear_calls = 0
+    local base = #fake_widgets
+
+    -- 1. British Museum (Wiki) -> British Museum (IT)
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "British Museum", {
+        { dict = "Wikipedia IT", word = "British Museum", definition = "Museo londinese.", lang = "it", rtl_lang = false },
+    }, { { x = 10 } }, function() root_cb_calls = root_cb_calls + 1 end)
+    local sp_bm = summary_popups[#summary_popups]
+    local full_act
+    for _, a in ipairs(sp_bm.opts.actions or {}) do
+        if a.id == "wiki_full" then full_act = a end
+    end
+    T.check(full_act ~= nil, "Full action on British Museum summary")
+    full_act.callback()
+    plugin.ui.wikipedia:showDict("British Museum", article({ word = "British Museum", lang = "it" }), { { x = 10 } })
+    local w_bm = fake_widgets[base + 1]
+    T.eq(w_bm.opts.breadcrumb_labels[1], "British Museum (Wiki)", "article step 1")
+    T.eq(w_bm.opts.breadcrumb_labels[2], "British Museum (IT)", "article step 2")
+
+    -- 2. Select "Hans Sloane" (2 words, short hold) inside British Museum article
+    w_bm.opts.on_select("Hans Sloane", false, function() child_clear_calls = child_clear_calls + 1 end)
+    local hs_results = {
+        { dict = "Wikipedia IT", word = "Hans Sloane", definition = "Medico nato a Killyleagh, amico di Isaac Newton.", lang = "it", rtl_lang = false },
+    }
+    for i = 2, 5 do
+        hs_results[i] = { dict = "Wikipedia IT", word = "Extra " .. i, definition = "Extra", lang = "it", rtl_lang = false }
+    end
+    plugin.ui.wikipedia:showDict("Hans Sloane", hs_results)
+    local sp_hs = summary_popups[#summary_popups]
+    local wp_hs = plugin.wiki_popup
+    T.eq(#plugin._wiki_cascade, 3, "BM(Wiki) -> BM(IT) -> Hans Sloane")
+    T.eq(sp_hs.opts.breadcrumb_labels[1], "British Museum (Wiki)", "Hans Sloane inherits step 1")
+    T.eq(sp_hs.opts.breadcrumb_labels[2], "British Museum (IT)", "Hans Sloane inherits step 2")
+    T.eq(sp_hs.opts.breadcrumb_labels[3], "Hans Sloane", "Hans Sloane shows step 3")
+
+    -- 3a. 1-word short hold -> Dictionary; parent Hans Sloane stays open (safe on No results)
+    sp_hs.opts.lookup_word_callback("medico", 0.6)
+    T.eq(#dict_lookups, 1, "1-word short hold routed to Dictionary")
+    T.eq(dict_lookups[1], "medico", "exact word sent to Dictionary")
+    T.eq(plugin.wiki_popup, wp_hs, "Hans Sloane kept open during Dictionary lookup")
+    T.eq(child_clear_calls, 0, "parent article highlight not cleared")
+
+    -- 3b. 2-word long hold (>= 3s) -> Dictionary; parent Hans Sloane stays open
+    sp_hs.opts.lookup_word_callback("Isaac Newton", 3.5)
+    T.eq(#dict_lookups, 2, "2-word long hold routed to Dictionary")
+    T.eq(plugin.wiki_popup, wp_hs, "Hans Sloane kept open during long-hold Dictionary lookup")
+
+    -- 3c. 1-word long hold (>= 3s) -> Wikipedia; parent Hans Sloane stays open until result arrives
+    local ev_before = #events
+    sp_hs.opts.lookup_word_callback("Killyleagh", 3.2)
+    T.eq(#dict_lookups, 2, "1-word long hold did NOT go to Dictionary")
+    T.eq(#events, ev_before + 1, "1-word long hold fired Wikipedia event")
+    T.eq(events[#events].name, "LookupWikipedia", "event is LookupWikipedia")
+    T.eq(events[#events].args[1], "Killyleagh", "event queries Killyleagh")
+    T.eq(events[#events].args[4], false, "event requests summary card")
+    T.eq(events[#events].args[5], "it", "event preserves article language")
+    T.eq(plugin.wiki_popup, wp_hs, "Hans Sloane kept open before Wikipedia response arrives")
+    T.eq(child_clear_calls, 0, "article clear_cb not called on child Wikipedia lookup")
+
+    -- 3d. 2-word short hold ("Isaac Newton") -> Wikipedia, opens with 4-step breadcrumb
+    ev_before = #events
+    sp_hs.opts.lookup_word_callback("Isaac Newton", 0.5)
+    T.eq(#dict_lookups, 2, "2-word short hold did NOT go to Dictionary")
+    T.eq(#events, ev_before + 1, "2-word short hold fired LookupWikipedia")
+    T.eq(events[#events].args[1], "Isaac Newton", "event queries Isaac Newton")
+    plugin.ui.wikipedia:showDict("Isaac Newton", {
+        { dict = "Wikipedia IT", word = "Isaac Newton", definition = "Fisico inglese.", lang = "it", rtl_lang = false },
+    })
+    local sp_newton = summary_popups[#summary_popups]
+    T.eq(#plugin._wiki_cascade, 4, "4 steps in trail")
+    T.eq(sp_newton.opts.breadcrumb_labels[3], "Hans Sloane", "child keeps Hans Sloane in breadcrumb")
+    T.eq(sp_newton.opts.breadcrumb_labels[4], "Isaac Newton", "child shows Isaac Newton as current")
+
+    -- 3e. Closing child summary reopens Hans Sloane from cache without network or clear_cb
+    ev_before = #events
+    local sp_before = #summary_popups
+    sp_newton.opts.close_preview_callback()
+    T.eq(#events, ev_before, "reopening Hans Sloane uses cache (no network)")
+    T.eq(#summary_popups, sp_before + 1, "Hans Sloane summary reopened")
+    T.eq(#plugin._wiki_cascade, 3, "trail back to Hans Sloane")
+    T.eq(summary_popups[#summary_popups].opts.breadcrumb_labels[3], "Hans Sloane", "reopened Hans Sloane breadcrumb intact")
+    T.eq(child_clear_calls, 0, "article highlight still alive while Hans Sloane is open")
+    T.check(not w_bm._closed, "British Museum article stays live")
+
+    -- 3f. Reopen child summary and jump straight back to British Museum (IT): clears highlight once
+    summary_popups[#summary_popups].opts.lookup_word_callback("Isaac Newton", 0.4)
+    plugin.ui.wikipedia:showDict("Isaac Newton", {
+        { dict = "Wikipedia IT", word = "Isaac Newton", definition = "Fisico inglese.", lang = "it", rtl_lang = false },
+    })
+    summary_popups[#summary_popups].opts.breadcrumb_callback(2)
+    T.eq(#plugin._wiki_cascade, 2, "trail jumped straight back to BM(IT)")
+    T.eq(child_clear_calls, 1, "Hans Sloane child_close_cb fired once when skipped")
+    T.check(not w_bm._closed, "British Museum article remains live")
+    T.eq(root_cb_calls, 0, "root callback still untouched")
+
+    -- 3g. Breadcrumbs disabled hides inherited breadcrumb on summary card
+    plugin.isBreadcrumbsEnabled = function() return false end
+    w_bm.opts.on_select("Hans Sloane", false, function() end)
+    plugin.ui.wikipedia:showDict("Hans Sloane", hs_results)
+    T.eq(summary_popups[#summary_popups].opts.breadcrumb_labels, nil, "summary breadcrumb hidden when disabled")
+    plugin.isBreadcrumbsEnabled = function() return true end
+
+    plugin:closeWikiFullpages()
+    plugin.lookupSelectedWord = saved_lookup
+    CR.createPopup = saved_create
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")

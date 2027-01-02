@@ -492,7 +492,8 @@ function FloatingDictionary:popCard()
 	self:closeAllCards()
 	self.cascade_history = {}
 	self.cascade_dict_self = nil
-	if not (type(self._wiki_fullpages) == "table" and #self._wiki_fullpages > 0) then
+	if not (type(self._wiki_fullpages) == "table" and #self._wiki_fullpages > 0)
+		and not self.wiki_popup then
 		self.selection_snapshot = nil
 		self:scheduleClearOriginalHighlight(dict_self)
 	end

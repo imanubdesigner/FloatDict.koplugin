@@ -2642,13 +2642,14 @@ function FloatingDictionaryPopup:onHoldReleaseText(_arg, ges)
 		return false
 	end
 
-	local selected_text
-	local ok = box:onHoldReleaseText(function(text)
+	local selected_text, hold_duration
+	local ok = box:onHoldReleaseText(function(text, duration)
 		selected_text = text
+		hold_duration = duration
 	end, ges)
 
 	if selected_text and selected_text ~= "" and self.lookup_word_callback then
-		self.lookup_word_callback(selected_text)
+		self.lookup_word_callback(selected_text, hold_duration)
 	end
 
 	return ok

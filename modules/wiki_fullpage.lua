@@ -240,10 +240,7 @@ function M.shouldPackCompactHeaderSingleRow(word_natural_w, buttons_sum_w, gap_c
 end
 
 -- True when a text selection must open the Dictionary (else Wikipedia).
-function M.selectionGoesToDictionary(text, long_hold)
-	local multi = type(text) == "string" and U.trim(text):find("%s") ~= nil
-	return (long_hold and true or false) == multi
-end
+M.selectionGoesToDictionary = CardRenderer.selectionGoesToDictionary
 
 -- Adaptive breadcrumb window selector (pure helper, matches popup_widget.lua).
 -- Walks backwards from the last (current, bold) label so the active step is
@@ -2728,14 +2725,25 @@ function FloatingDictionary:onWikiBreadcrumbSelect(index)
 	local stack = plugin._wiki_fullpages or {}
 
 	local function closeSummaryIfOpen()
-		local tail = trail[#trail]
 		if type(plugin.closeWikipediaPopup) == "function" then
 			plugin:closeWikipediaPopup()
 		end
-		if type(tail) == "table" and tail.kind == "wiki_summary" and tail.child_close_cb then
-			local cb = tail.child_close_cb
-			tail.child_close_cb = nil
-			pcall(cb)
+		for i = #trail, index + 1, -1 do
+			local step = trail[i]
+			if type(step) == "table" and step.kind == "wiki_summary" and step.child_close_cb then
+				local shared = false
+				for j = 1, index do
+					if trail[j] and trail[j].child_close_cb == step.child_close_cb then
+						shared = true
+						break
+					end
+				end
+				local cb = step.child_close_cb
+				step.child_close_cb = nil
+				if not shared then
+					pcall(cb)
+				end
+			end
 		end
 	end
 
@@ -2972,7 +2980,7 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 			plugin._pending_bridge_ctx = {
 				boxes = boxes,
 				cascade_ctx = plugin._wiki_root_cascade_ctx,
-				wiki_trail = plugin._wiki_cascade,
+				wiki_trail = CardRenderer.copyWikiTrail(plugin._wiki_cascade),
 				from_wiki_fullpage = true,
 			}
 			plugin.ui:handleEvent(Event:new("LookupWikipedia", query, is_sane, boxes, get_fullpage, lang, nil))
@@ -3016,7 +3024,7 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 				plugin._pending_bridge_ctx = {
 					boxes = boxes,
 					cascade_ctx = plugin._wiki_root_cascade_ctx,
-					wiki_trail = plugin._wiki_cascade,
+					wiki_trail = CardRenderer.copyWikiTrail(plugin._wiki_cascade),
 					from_wiki_fullpage = true,
 					close_callback = clear_cb,
 				}
