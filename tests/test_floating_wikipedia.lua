@@ -427,6 +427,7 @@ do
         C.ACTION_HIGHLIGHT,
         C.ACTION_SEARCH_BOOK,
         C.ACTION_EDIT_WORD,
+        C.ACTION_COPY,
         C.ACTION_LOOKUP_HISTORY,
         C.ACTION_OPEN_VOCAB,
         C.ACTION_SETTINGS,
@@ -454,6 +455,7 @@ do
         highlightSelection = function() called.hl = true; return true end,
         showSearchDialog = function(_, txt) called.search = txt; return true end,
         showEditWordDialog = function(_, _, txt) called.edit = txt; return true end,
+        copyTextToClipboard = function(_, txt) called.copy = txt; return true end,
         showLookupHistory = function() called.history = true; return true end,
         openVocabBuilder = function() called.vocab = true; return true end,
         onFloatDictOpenMenu = function() called.settings = true; return true end,
@@ -469,18 +471,19 @@ do
     captured_popups = {}
     custom_plugin:showFloatingWikipedia(nil, "Rome", multi, nil, nil)
     local acts = captured_popups[1].actions
-    T.check(#acts == 11
+    T.check(#acts == 12
         and acts[1].id == C.ACTION_VOCABULARY
         and acts[2].id == C.ACTION_WIKI_FULL
         and acts[3].id == C.SMALL_MENU_ACTION_ADD_NOTE
         and acts[4].id == C.ACTION_HIGHLIGHT
         and acts[5].id == C.ACTION_SEARCH_BOOK
         and acts[6].id == C.ACTION_EDIT_WORD
-        and acts[7].id == C.ACTION_LOOKUP_HISTORY
-        and acts[8].id == C.ACTION_OPEN_VOCAB
-        and acts[9].id == C.ACTION_SETTINGS
-        and acts[10].id == C.ACTION_SEARCH_DICT
-        and acts[11].id == C.ACTION_CLOSE_POPUP,
+        and acts[7].id == C.ACTION_COPY
+        and acts[8].id == C.ACTION_LOOKUP_HISTORY
+        and acts[9].id == C.ACTION_OPEN_VOCAB
+        and acts[10].id == C.ACTION_SETTINGS
+        and acts[11].id == C.ACTION_SEARCH_DICT
+        and acts[12].id == C.ACTION_CLOSE_POPUP,
         "wikipedia card wires all compatible inherited actions and omits tr_copy")
     T.check(acts[2].spec and acts[2].spec.icon_file == "floatingdictionary-images/Full.svg",
         "wikipedia Full button uses Full.svg icon spec in Icons mode")
@@ -491,7 +494,9 @@ do
     acts[7].callback()
     acts[8].callback()
     acts[9].callback()
+    acts[10].callback()
     T.check(called.note and called.hl and called.search == "Rome" and called.edit == "Rome"
+        and called.copy == "Rome" and acts[7].keep_open == true
         and called.history and called.vocab and called.settings,
         "wikipedia inherited action callbacks invoke plugin handlers")
 

@@ -1620,3 +1620,15 @@ msgstr "Choose which buttons appear in full-screen Wikipedia articles, their ord
 
 msgid "Inherit from Wikipedia"
 msgstr "Inherit from Wikipedia"
+
+msgid "Copy selected text"
+msgstr "Copy selected text"
+
+msgid "Selection copied to clipboard."
+msgstr "Selection copied to clipboard."
+
+msgid "No text to copy."
+msgstr "No text to copy."
+
+msgid "Clipboard not available."
+msgstr "Clipboard not available."

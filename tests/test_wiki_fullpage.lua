@@ -486,6 +486,7 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
                 { id = C.SMALL_MENU_ACTION_ADD_NOTE },
                 { id = C.ACTION_SEARCH_BOOK },
                 { id = C.ACTION_EDIT_WORD },
+                { id = C.ACTION_COPY },
                 { id = C.ACTION_LOOKUP_HISTORY },
                 { id = C.ACTION_OPEN_VOCAB },
                 { id = C.ACTION_SETTINGS },
@@ -507,6 +508,7 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
         addNoteForSelection = function() table.insert(calls, { "note" }) end,
         showSearchDialog = function(_, w) table.insert(calls, { "search_book", w }) end,
         showEditWordDialog = function(_, _d, w) table.insert(calls, { "edit", w }) end,
+        copyTextToClipboard = function(_, w) table.insert(calls, { "copy", w }) end,
         showLookupHistory = function() table.insert(calls, { "history" }) end,
         openVocabBuilder = function() table.insert(calls, { "vocab" }) end,
         onFloatDictOpenMenu = function() table.insert(calls, { "settings" }) end,
@@ -538,7 +540,13 @@ T.case("buildActions shares logic, excludes Full/Lang/Close, swaps Translate ico
     T.eq(by_id[C.ACTION_NAV_NEXT], nil, "Next excluded")
     T.eq(by_id[C.ACTION_SEARCH_BOOK], nil, "Search-in-book excluded (title lens searches Wikipedia)")
     T.eq(by_id[C.ACTION_SEARCH_DICT], nil, "Search-in-dictionary excluded (title lens already in header)")
-    T.eq(#actions, 9, "all 9 full-wiki actions (including EPUB) present when enabled with selection")
+    T.eq(#actions, 10, "all 10 full-wiki actions (including EPUB and Copy) present when enabled with selection")
+
+    T.eq(by_id[C.ACTION_COPY].label, "Copy", "Copy action label in full-wiki")
+    by_id[C.ACTION_COPY].callback()
+    T.eq(calls[#calls][1], "copy", "copy called")
+    T.eq(calls[#calls][2], "Rome", "full-wiki copy sends article title")
+    T.eq(#closed_all_args, 0, "Copy keeps full-wiki open")
 
     T.eq(by_id[C.ACTION_WIKI_EPUB].label, "EPUB", "EPUB label distinct from Save")
     T.eq(by_id[C.ACTION_VOCABULARY].label, "Save", "Vocabulary label stays Save")

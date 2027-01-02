@@ -1010,12 +1010,21 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 			return true
 		end
 
+		local has_clipboard = type(plugin.hasClipboard) ~= "function" or plugin:hasClipboard()
 		local spec_by_id = {
 			[C.ACTION_WIKI_FULL] = show_full and { label = _("Full"), needs_network = true, callback = openFullArticle } or nil,
 			[C.ACTION_WIKI_LANG] = { label = _("Language"), keep_open = true, callback = showWikiLanguagesMenu },
 			[C.ACTION_SEARCH_DICT] = { label = _("Dict"), callback = openDictPivot },
 			[C.ACTION_TRANSLATE] = { label = _("Translate"), needs_network = true, callback = openTranslatePivot },
 			[C.ACTION_VOCABULARY] = { label = _("Save"), keep_open = true, callback = runSave },
+			[C.ACTION_COPY] = {
+				label = _("Copy"),
+				keep_open = true,
+				disabled = (not has_clipboard) or nil,
+				callback = function()
+					return plugin:copyTextToClipboard(title)
+				end,
+			},
 			[C.ACTION_HIGHLIGHT] = can_highlight and { label = _("Highlight"), callback = runHighlight } or nil,
 			[C.SMALL_MENU_ACTION_ADD_NOTE] = can_highlight and { label = _("Note"), callback = runAddNote } or nil,
 			[C.ACTION_SEARCH_BOOK] = { label = _("Search"), callback = runSearchBook },
@@ -1088,6 +1097,7 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 							label = def.label,
 							icon_file = ic_file,
 							icon = ic_name,
+							disabled = def.disabled or nil,
 							callback = cb,
 						})
 					end
@@ -1124,9 +1134,13 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 				else
 					local def = spec_by_id[action_id]
 					if def then
+						local spec = CardRenderer.getActionSpec(plugin, action_id, def.label)
+						if def.disabled then
+							spec.disabled = true
+						end
 						table.insert(actions, {
 							id = action_id,
-							spec = CardRenderer.getActionSpec(plugin, action_id, def.label),
+							spec = spec,
 							needs_network = def.needs_network or nil,
 							keep_open = def.keep_open or nil,
 							callback = def.callback,

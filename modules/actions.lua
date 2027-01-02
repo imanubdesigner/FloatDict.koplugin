@@ -1,3 +1,4 @@
+local Device = require("device")
 local Event = require("ui/event")
 local InputDialog = require("ui/widget/inputdialog")
 local Notification = require("ui/widget/notification")
@@ -389,6 +390,24 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		local has_card = (self.current_popup ~= nil)
 			or (self.popup_stack ~= nil and #self.popup_stack > 0)
 		local result = self:addSelectionToWordReview(review_word or word, review_definition)
+		if not has_card then
+			self.selection_snapshot = nil
+			self:scheduleClearOriginalHighlight(dict_self)
+			if dict_close_callback then
+				pcall(dict_close_callback)
+			end
+		end
+		return result
+	elseif action_id == C.ACTION_COPY then
+		self:closeActionMenu()
+		local has_card = (self.current_popup ~= nil)
+			or (self.popup_stack ~= nil and #self.popup_stack > 0)
+		local snap_text = self.selection_snapshot
+			and self.selection_snapshot.selected_text
+			and self.selection_snapshot.selected_text.text
+		local text_to_copy = (type(snap_text) == "string" and U.trim(snap_text) ~= "")
+			and snap_text or word
+		local result = self:copyTextToClipboard(text_to_copy)
 		if not has_card then
 			self.selection_snapshot = nil
 			self:scheduleClearOriginalHighlight(dict_self)
@@ -809,7 +828,6 @@ function FloatingDictionary:showCompactNoteDialog(highlight, index, is_new_note,
 	end
 
 	local CenterContainer = require("ui/widget/container/centercontainer")
-	local Device = require("device")
 	local Geom = require("ui/geometry")
 	local TopContainer = require("ui/widget/container/topcontainer")
 	local VerticalGroup = require("ui/widget/verticalgroup")
@@ -1360,6 +1378,30 @@ function FloatingDictionary:notify(message)
 	return true
 end
 
+function FloatingDictionary:hasClipboard()
+	return type(Device.hasClipboard) == "function"
+		and Device:hasClipboard() == true
+		and type(Device.input) == "table"
+		and type(Device.input.setClipboardText) == "function"
+end
+
+function FloatingDictionary:copyTextToClipboard(text, success_message)
+	if not self:hasClipboard() then
+		return self:notify(_("Clipboard not available."))
+	end
+	local cleaned = type(text) == "string" and text or ""
+	if util and type(util.cleanupSelectedText) == "function" then
+		cleaned = util.cleanupSelectedText(cleaned)
+	else
+		cleaned = U.trim(cleaned)
+	end
+	if cleaned == "" then
+		return self:notify(_("No text to copy."))
+	end
+	Device.input.setClipboardText(cleaned)
+	return self:notify(success_message or _("Selection copied to clipboard."))
+end
+
 function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 	local highlight = self:restoreSelection(dict_self)
 
@@ -1750,6 +1792,9 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		-- Builder confirmation dialog (e.g. "Vocabulary exists").
 		self:closeActionMenu()
 		return self:addSelectionToWordReview(search_text, definition_text)
+	elseif action_id == C.ACTION_COPY then
+		self:closeActionMenu()
+		return self:copyTextToClipboard(search_text)
 	end
 
 	-- The card that triggered this was already closed by onActionButton;

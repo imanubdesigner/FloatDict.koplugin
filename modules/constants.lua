@@ -342,6 +342,7 @@ Constants.ACTION_TRANSLATE = "translate"
 Constants.ACTION_BILINGUAL = "bilingual"
 Constants.ACTION_EDIT_WORD = "edit_word"
 Constants.ACTION_SEARCH_DICT = "search_dict"
+Constants.ACTION_COPY = "copy"
 Constants.ACTION_LOOKUP_HISTORY = "lookup_history"
 Constants.ACTION_OPEN_VOCAB = "open_vocab"
 Constants.ACTION_CLOSE_POPUP = "close_popup"
@@ -370,6 +371,7 @@ Constants.ACTIONS = {
 	{ id = Constants.ACTION_TRANSLATE_DETAILS, label = _("Details"), short_label = _("Details"), kind = "context_button", card_context = "translate" },
 	{ id = Constants.ACTION_EDIT_WORD, label = _("Edit word"), short_label = _("Edit"), default_hidden = true },
 	{ id = Constants.ACTION_SEARCH_DICT, label = _("Search dictionary"), short_label = _("Dict"), default_hidden = true },
+	{ id = Constants.ACTION_COPY, label = _("Copy selected text"), short_label = _("Copy"), default_hidden = true },
 	{ id = Constants.ACTION_LOOKUP_HISTORY, label = _("Lookup history"), short_label = _("History"), default_hidden = true },
 	{ id = Constants.ACTION_OPEN_VOCAB, label = _("Vocabulary Builder"), short_label = _("Vocab"), default_hidden = true },
 	{ id = Constants.SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note"), default_hidden = true },
@@ -421,6 +423,7 @@ Constants.WIKIPEDIA_ALLOWED_ACTIONS = {
 	[Constants.ACTION_TRANSLATE] = true,
 	[Constants.ACTION_EDIT_WORD] = true,
 	[Constants.ACTION_SEARCH_DICT] = true,
+	[Constants.ACTION_COPY] = true,
 	[Constants.ACTION_LOOKUP_HISTORY] = true,
 	[Constants.ACTION_OPEN_VOCAB] = true,
 	[Constants.ACTION_SETTINGS] = true,
@@ -459,6 +462,7 @@ Constants.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS = {
 	[Constants.ACTION_VOCABULARY] = true,
 	[Constants.ACTION_TRANSLATE] = true,
 	[Constants.ACTION_EDIT_WORD] = true,
+	[Constants.ACTION_COPY] = true,
 	[Constants.ACTION_LOOKUP_HISTORY] = true,
 	[Constants.ACTION_OPEN_VOCAB] = true,
 	[Constants.ACTION_SETTINGS] = true,
@@ -496,6 +500,7 @@ Constants.DEFAULT_BUNDLE_ICONS = {
 	[Constants.ACTION_BILINGUAL] = "Bilingual",
 	[Constants.ACTION_EDIT_WORD] = "Edit",
 	[Constants.ACTION_SEARCH_DICT] = "Dictionary",
+	[Constants.ACTION_COPY] = "Copy",
 	[Constants.ACTION_LOOKUP_HISTORY] = "History",
 	[Constants.ACTION_OPEN_VOCAB] = "Vocabulary",
 	[Constants.ACTION_CLOSE_POPUP] = "Close",

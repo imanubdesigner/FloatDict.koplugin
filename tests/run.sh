@@ -18,7 +18,7 @@ if [ ! -f "$PLUGIN/main.lua" ]; then
     exit 1
 fi
 
-for name in dictzip stardict engine utf8 wordreview presets pinned_dictionaries bilingual_dictionaries edit_word custom_icons nearby_results dict_compat_and_nav kindle_customization popup_layout popup_font_size dict_css_scaling fastdict_fix_html morph_stemmer minimal_mode default_icons external_plugins highlight_styles button_bar_editor step2_pickers step3_appearance dispatcher updater xray_bridge floating_translate floating_wikipedia wiki_fullpage user_reports_650 l10n; do
+for name in dictzip stardict engine utf8 wordreview presets pinned_dictionaries bilingual_dictionaries edit_word custom_icons nearby_results dict_compat_and_nav kindle_customization popup_layout popup_font_size dict_css_scaling fastdict_fix_html morph_stemmer minimal_mode default_icons external_plugins highlight_styles button_bar_editor step2_pickers step3_appearance dispatcher updater xray_bridge floating_translate floating_wikipedia wiki_fullpage copy_selected_text user_reports_650 l10n; do
     echo "=== test_${name}"
     "$LUA" "test_${name}.lua"
 done

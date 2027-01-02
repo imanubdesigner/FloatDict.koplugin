@@ -1620,3 +1620,15 @@ msgstr "Escolha que botões aparecem nos artigos da Wikipédia em ecrã inteiro,
 
 msgid "Inherit from Wikipedia"
 msgstr "Herdar da Wikipédia"
+
+msgid "Copy selected text"
+msgstr "Copiar texto selecionado"
+
+msgid "Selection copied to clipboard."
+msgstr "Seleção copiada para a área de transferência."
+
+msgid "No text to copy."
+msgstr "Sem texto para copiar."
+
+msgid "Clipboard not available."
+msgstr "Área de transferência não disponível."
