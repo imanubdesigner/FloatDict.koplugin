@@ -1628,4 +1628,18 @@ do
     package.loaded["floatingdictionary.modules/card_renderer"] = saved_cr_mod
 end
 
+-- ACTION_COPY: hidden by default, allowed in Dictionary/Wikipedia/Full-screen,
+-- excluded from Translate (where ACTION_TRANSLATE_COPY remains the sole Copy).
+do
+    local copy_def = C.ACTION_BY_ID[C.ACTION_COPY]
+    T.check(copy_def ~= nil, "ACTION_COPY registered in C.ACTIONS")
+    T.check(copy_def.default_hidden == true, "ACTION_COPY is hidden by default")
+    T.check(copy_def.kind == nil, "ACTION_COPY has no kind so it joins Dictionary and Small Menu candidates")
+    T.check(C.WIKIPEDIA_ALLOWED_ACTIONS[C.ACTION_COPY] == true, "ACTION_COPY allowed in Wikipedia")
+    T.check(C.WIKIPEDIA_FULLPAGE_ALLOWED_ACTIONS[C.ACTION_COPY] == true, "ACTION_COPY allowed in Wikipedia full-screen")
+    T.check(C.TRANSLATE_ALLOWED_ACTIONS[C.ACTION_COPY] == nil, "ACTION_COPY excluded from Translate to avoid duplicate Copy")
+    T.check(C.TRANSLATE_ALLOWED_ACTIONS[C.ACTION_TRANSLATE_COPY] == true, "ACTION_TRANSLATE_COPY remains sole Copy in Translate")
+    T.check(C.DEFAULT_BUNDLE_ICONS[C.ACTION_COPY] == "Copy", "ACTION_COPY maps to bundled Copy SVG")
+end
+
 T.finish("test_button_bar_editor")

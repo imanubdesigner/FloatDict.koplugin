@@ -1095,6 +1095,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
 		local search_text = self:getSearchText(word, result)
+		local copy_text = (type(word) == "string" and word ~= "") and word or result.word or search_text
 		local bilingual_link_href, bilingual_link_text
 		if can_toggle_bilingual and isBilingualInlineLinkSafe(self) then
 			if is_bilingual_view then
@@ -1315,12 +1316,15 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				local icon_spec = kindle_tab_icons and self:getActionIconSpec(action.id) or nil
 				if not action.kind then
 					local tab_action_id = action.id
-					local tab_disabled = (tab_action_id == C.ACTION_VOCABULARY and result._is_xray) or nil
+					local tab_disabled = (tab_action_id == C.ACTION_VOCABULARY and result._is_xray)
+						or (tab_action_id == C.ACTION_COPY and not self:hasClipboard())
+						or nil
 					local tab_callback = function()
 						local definition_text = (tab_action_id == C.ACTION_VOCABULARY and not result._bilingual_empty_primary)
 							and U.htmlToPlainText(result.definition, 500) or nil
+						local action_text = (tab_action_id == C.ACTION_COPY) and copy_text or search_text
 						return self:runAction(
-							tab_action_id, dict_self, search_text, dict_close_callback, definition_text)
+							tab_action_id, dict_self, action_text, dict_close_callback, definition_text)
 					end
 					if tab_action_id == C.ACTION_CLOSE_POPUP and pin_close_right then
 						local close_spec, is_custom = getPinnedCloseIconInfo(self)
@@ -1534,7 +1538,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 				end
 			else
 				local spec = self:getActionIconSpec(action.id)
-				if action.id == C.ACTION_VOCABULARY and result._is_xray then
+				if (action.id == C.ACTION_VOCABULARY and result._is_xray)
+					or (action.id == C.ACTION_COPY and not self:hasClipboard()) then
 					spec.disabled = true
 				end
 				local pinned_icon_file, pinned_icon_custom
@@ -1558,6 +1563,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 					keep_open = (action.id == C.ACTION_EDIT_WORD
 						or action.id == C.ACTION_SEARCH_DICT
 						or action.id == C.ACTION_VOCABULARY
+						or action.id == C.ACTION_COPY
 						or action.id == C.ACTION_CLOSE_POPUP) or nil,
 					callback = function()
 						-- Only "Save for review" actually uses this; computed
@@ -1567,7 +1573,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward, animate)
 						-- entry when that plugin is installed.
 						local definition_text = (action.id == C.ACTION_VOCABULARY and not result._bilingual_empty_primary)
 							and U.htmlToPlainText(result.definition, 500) or nil
-						return self:runAction(action.id, dict_self, search_text, dict_close_callback, definition_text)
+						local action_text = (action.id == C.ACTION_COPY) and copy_text or search_text
+						return self:runAction(action.id, dict_self, action_text, dict_close_callback, definition_text)
 					end,
 				})
 			end

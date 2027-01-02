@@ -671,6 +671,10 @@ function FloatingDictionary:destroy()
 			self.patched_dictionary.showDict = self.original_showDict
 			self.patched_dictionary._floatingdictionary_patched = nil
 		end
+		if self.original_showNoResultsDialog and self.patched_dictionary._floatingdictionary_noresults_patched then
+			self.patched_dictionary.showNoResultsDialog = self.original_showNoResultsDialog
+			self.patched_dictionary._floatingdictionary_noresults_patched = nil
+		end
 		if self.original_addToDictButtons and self.patched_dictionary._floatingdictionary_addbuttons_patched then
 			self.patched_dictionary.addToDictButtons = self.original_addToDictButtons
 			self.patched_dictionary._floatingdictionary_addbuttons_patched = nil
@@ -700,6 +704,7 @@ function FloatingDictionary:destroy()
 	end
 
 	self.original_showDict = nil
+	self.original_showNoResultsDialog = nil
 	self.original_addToDictButtons = nil
 	self.patched_dictionary = nil
 	self.original_onHoldRelease = nil

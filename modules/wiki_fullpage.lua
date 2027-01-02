@@ -447,6 +447,7 @@ function M.buildActions(plugin, ctx)
 		end
 	end
 
+	local has_clipboard = type(plugin.hasClipboard) ~= "function" or plugin:hasClipboard()
 	local spec_by_id = {
 		[C.ACTION_TRANSLATE] = {
 			label = _("Translate"),
@@ -459,6 +460,13 @@ function M.buildActions(plugin, ctx)
 			label = _("Save"),
 			callback = function()
 				return plugin:addSelectionToWordReview(title, intro)
+			end,
+		},
+		[C.ACTION_COPY] = {
+			label = _("Copy"),
+			disabled = (not has_clipboard) or nil,
+			callback = function()
+				return plugin:copyTextToClipboard(title)
 			end,
 		},
 		[C.ACTION_HIGHLIGHT] = can_highlight and {
@@ -569,10 +577,14 @@ function M.buildActions(plugin, ctx)
 		else
 			local def = spec_by_id[action_id]
 			if def then
+				local spec = M.resolveActionSpec(plugin, action_id, def.label)
+				if def.disabled then
+					spec.disabled = true
+				end
 				table.insert(actions, {
 					id = action_id,
 					label = def.label,
-					spec = M.resolveActionSpec(plugin, action_id, def.label),
+					spec = spec,
 					needs_network = def.needs_network or nil,
 					callback = def.callback,
 				})

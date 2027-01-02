@@ -1620,3 +1620,15 @@ msgstr "Scegli quali pulsanti mostrare negli articoli Wikipedia a schermo intero
 
 msgid "Inherit from Wikipedia"
 msgstr "Eredita da Wikipedia"
+
+msgid "Copy selected text"
+msgstr "Copia testo selezionato"
+
+msgid "Selection copied to clipboard."
+msgstr "Selezione copiata negli appunti."
+
+msgid "No text to copy."
+msgstr "Nessun testo da copiare."
+
+msgid "Clipboard not available."
+msgstr "Appunti non disponibili."
