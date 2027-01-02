@@ -1612,6 +1612,9 @@ msgstr "Scegli angoli quadrati (predefiniti) o tondi per gli articoli Wikipedia 
 msgid "Full-screen bar buttons"
 msgstr "Pulsanti barra a schermo intero"
 
+msgid "Full-screen breadcrumbs"
+msgstr "Percorso parole a schermo intero"
+
 msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
 msgstr "Scegli quali pulsanti mostrare negli articoli Wikipedia a schermo intero, il loro ordine e le loro icone."
 

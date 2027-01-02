@@ -1612,6 +1612,9 @@ msgstr "Choose square (default) or rounded corners for full-screen Wikipedia art
 msgid "Full-screen bar buttons"
 msgstr "Full-screen bar buttons"
 
+msgid "Full-screen breadcrumbs"
+msgstr "Full-screen breadcrumbs"
+
 msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
 msgstr "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
 

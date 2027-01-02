@@ -2987,7 +2987,12 @@ function FloatingDictionary:showWikiFullpage(wiki_self, word, results, boxes, di
 		end
 	end
 
-	local show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+	local show_bc
+	if type(plugin.isWikipediaFullpageBreadcrumbsEnabled) == "function" then
+		show_bc = plugin:isWikipediaFullpageBreadcrumbsEnabled()
+	else
+		show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+	end
 	local bc_labels, bc_callback
 	if show_bc and type(plugin._wiki_cascade) == "table" and #plugin._wiki_cascade > 1 then
 		bc_labels = CardRenderer.formatWikiBreadcrumbLabels(plugin._wiki_cascade)

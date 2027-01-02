@@ -1612,6 +1612,9 @@ msgstr "Escolha cantos quadrados (padrão) ou arredondados para artigos da Wikip
 msgid "Full-screen bar buttons"
 msgstr "Botões da barra em tela cheia"
 
+msgid "Full-screen breadcrumbs"
+msgstr "Trilha de palavras em tela cheia"
+
 msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
 msgstr "Escolha quais botões aparecem nos artigos da Wikipédia em tela cheia, sua ordem e seus ícones."
 

@@ -240,6 +240,7 @@ Constants.SETTING_FLOATING_WIKIPEDIA_ENABLED = "floatingdictionary_floating_wiki
 Constants.SETTING_WIKIPEDIA_FULLPAGE_ENABLED = "floatingdictionary_wikipedia_fullpage_enabled"
 Constants.SETTING_WIKIPEDIA_FULLPAGE_STYLE = "floatingdictionary_wikipedia_fullpage_style"
 Constants.SETTING_WIKIPEDIA_FULLPAGE_CORNERS = "floatingdictionary_wikipedia_fullpage_corners"
+Constants.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS = "floatingdictionary_wikipedia_fullpage_breadcrumbs"
 Constants.WIKIPEDIA_FULLPAGE_STYLE_DEFAULT = "kobo"
 Constants.WIKIPEDIA_FULLPAGE_CORNERS_DEFAULT = Constants.POPUP_CORNERS_SQUARE
 Constants.VALID_WIKIPEDIA_FULLPAGE_CORNERS = {

@@ -119,6 +119,21 @@ function FloatingDictionary:setWikipediaFullpageCorners(mode)
 	return mode
 end
 
+function FloatingDictionary:isWikipediaFullpageBreadcrumbsEnabled()
+	local saved = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS)
+	if saved ~= nil then
+		return saved == true
+	end
+	return type(self.isBreadcrumbsEnabled) ~= "function" or self:isBreadcrumbsEnabled()
+end
+
+function FloatingDictionary:setWikipediaFullpageBreadcrumbsEnabled(enabled)
+	G_reader_settings:saveSetting(C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS, enabled and true or false)
+	if G_reader_settings.flush then
+		G_reader_settings:flush()
+	end
+end
+
 function FloatingDictionary:isWikipediaShowFullButtonEnabled()
 	local wiki_vis = G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_VISIBLE_BUTTONS)
 	if G_reader_settings:readSetting(C.SETTING_WIKIPEDIA_INHERIT_BUTTONS) == false
@@ -1122,7 +1137,12 @@ function FloatingDictionary:showFloatingWikipedia(wiki_self, word, results, boxe
 		end
 
 		local function buildPopup(thumb_widget, thumb_bb)
-			local show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+			local show_bc
+			if is_child_of_fullpage and type(plugin.isWikipediaFullpageBreadcrumbsEnabled) == "function" then
+				show_bc = plugin:isWikipediaFullpageBreadcrumbsEnabled()
+			else
+				show_bc = type(plugin.isBreadcrumbsEnabled) ~= "function" or plugin:isBreadcrumbsEnabled()
+			end
 			local bc_labels, bc_callback
 			if show_bc and type(summary_trail) == "table" and #summary_trail > 1
 				and type(plugin.onWikiBreadcrumbSelect) == "function" then
@@ -1627,6 +1647,22 @@ function FloatingDictionary:genWikipediaMenu()
 			callback = function(touchmenu_instance)
 				self._ext_actions = nil
 				self:showWikiFullpageButtonBarEditor(touchmenu_instance)
+			end,
+		},
+		{
+			text_func = function() return _("Full-screen breadcrumbs") end,
+			enabled_func = function()
+				return self:isWikipediaFullpageEnabled()
+			end,
+			keep_menu_open = true,
+			checked_func = function()
+				return self:isWikipediaFullpageBreadcrumbsEnabled()
+			end,
+			callback = function(touchmenu_instance)
+				self:setWikipediaFullpageBreadcrumbsEnabled(not self:isWikipediaFullpageBreadcrumbsEnabled())
+				if touchmenu_instance and touchmenu_instance.updateItems then
+					touchmenu_instance:updateItems()
+				end
 			end,
 		},
 	}

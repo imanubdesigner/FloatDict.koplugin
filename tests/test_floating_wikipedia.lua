@@ -338,14 +338,17 @@ plugin:setWikipediaShowFullButtonEnabled(true)
 
 -- Wikipedia submenu symmetry & live callbacks (no separate Buttons entry)
 local wiki_menu = plugin:genWikipediaMenu()
-T.check(#wiki_menu == 9, "genWikipediaMenu exposes 9 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height, Full-screen articles, Full-screen style, Full-screen corners, Full-screen bar buttons)")
-for idx = 1, 9 do
+T.check(#wiki_menu == 10, "genWikipediaMenu exposes 10 items (Floating Wikipedia, Show Full button, Show images, Image size, Max card height, Full-screen articles, Full-screen style, Full-screen corners, Full-screen bar buttons, Full-screen breadcrumbs)")
+for idx = 1, 10 do
     local item = wiki_menu[idx]
     T.check(type(item.text_func()) == "string" and item.text_func() ~= "", "wiki menu item " .. idx .. " has text_func")
     T.check(item.text_func() ~= "Buttons", "wiki menu omits separate Buttons entry")
 end
 T.check(wiki_menu[9].text_func() == "Full-screen bar buttons", "wiki menu item 9 is Full-screen bar buttons")
 T.check(wiki_menu[9].enabled_func() == true, "Full-screen bar buttons enabled when full-screen articles ON")
+T.check(wiki_menu[10].text_func() == "Full-screen breadcrumbs", "wiki menu item 10 is Full-screen breadcrumbs")
+T.check(wiki_menu[10].enabled_func() == true, "Full-screen breadcrumbs enabled when full-screen articles ON")
+T.check(wiki_menu[10].checked_func() == true, "Full-screen breadcrumbs defaults ON")
 T.check(wiki_menu[1].checked_func() == true, "Floating Wikipedia defaults ON")
 T.check(wiki_menu[2].checked_func() == true, "Show Full button defaults ON")
 T.check(wiki_menu[3].text_func() == "Show images" and wiki_menu[3].checked_func() == false, "Show images defaults OFF")

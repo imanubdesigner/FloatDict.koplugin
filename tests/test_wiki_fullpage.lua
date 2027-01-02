@@ -1312,5 +1312,95 @@ T.case("Kobo Compact wiki summary always renders dedicated breadcrumb row above 
     end
 end)
 
+T.case("Full-screen breadcrumbs toggle is independent from dictionary breadcrumbs", function()
+    local C = requireLocal("modules/constants")
+    local CR = requireLocal("modules/card_renderer")
+    local saved_create = CR.createPopup
+    local saved_dict_bc = plugin.isBreadcrumbsEnabled
+    local saved_fp_bc = settings[C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS]
+    local saved_fp_en = settings[C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED]
+    local summary_popups = {}
+    CR.createPopup = function(_, _payload, opts)
+        local p = { opts = opts }
+        table.insert(summary_popups, p)
+        return p
+    end
+
+    -- Unset: inherits dictionary breadcrumb preference (defaults true)
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS] = nil
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED] = true
+    plugin.isBreadcrumbsEnabled = function() return true end
+    T.eq(plugin:isWikipediaFullpageBreadcrumbsEnabled(), true, "unset full-screen breadcrumbs defaults ON")
+    plugin.isBreadcrumbsEnabled = function() return false end
+    T.eq(plugin:isWikipediaFullpageBreadcrumbsEnabled(), false, "unset full-screen breadcrumbs inherits dict OFF")
+    plugin.isBreadcrumbsEnabled = function() return true end
+
+    -- Menu entry placement, enabled state, toggle persistence and flush
+    local menu = plugin:genWikipediaMenu()
+    T.eq(#menu, 10, "genWikipediaMenu exposes 10 items")
+    local bc_item = menu[10]
+    T.eq(bc_item.text_func(), "Full-screen breadcrumbs", "item 10 label")
+    T.eq(bc_item.enabled_func(), true, "enabled when full-screen articles ON")
+    T.eq(bc_item.checked_func(), true, "checked when inherited ON")
+
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED] = false
+    T.eq(bc_item.enabled_func(), false, "disabled when full-screen articles OFF")
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED] = true
+
+    local flushes_before = flush_count
+    local updated = 0
+    bc_item.callback({ updateItems = function() updated = updated + 1 end })
+    T.eq(settings[C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS], false, "callback saves false")
+    T.eq(bc_item.checked_func(), false, "checked updates to false")
+    T.eq(updated, 1, "callback refreshes menu")
+    T.check(flush_count > flushes_before, "callback flushes settings")
+
+    -- OFF hides breadcrumbs on full-screen article and its child summary while dict stays ON
+    plugin:closeWikiFullpages()
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), { { x = 10 } })
+    plugin.ui.wikipedia:showDict("Roma", article({ word = "Roma", lang = "it" }), { { x = 10 } })
+    T.eq(fake_widgets[#fake_widgets].opts.breadcrumb_labels, nil, "full-screen article hides breadcrumbs when OFF")
+    fake_widgets[#fake_widgets].opts.on_select("Tevere", false)
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "Tevere", {
+        { dict = "Wikipedia EN", word = "Tevere", definition = "River in Italy.", lang = "en", rtl_lang = false },
+    })
+    T.eq(summary_popups[#summary_popups].opts.breadcrumb_labels, nil, "child summary inside full-screen hides breadcrumbs when OFF")
+    T.eq(plugin:isBreadcrumbsEnabled(), true, "dictionary breadcrumbs remain ON")
+    plugin:closeWikiFullpages()
+
+    -- Standalone floating summary (not inside full-screen) still follows dict breadcrumbs ON
+    plugin._pending_bridge_ctx = {
+        cascade_ctx = { cascade_history = { { word = "Latium" } } },
+        boxes = { { x = 10 } },
+    }
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "Tevere", {
+        { dict = "Wikipedia EN", word = "Tevere", definition = "River in Italy.", lang = "en", rtl_lang = false },
+    })
+    T.check(type(summary_popups[#summary_popups].opts.breadcrumb_labels) == "table", "non-fullpage summary still follows dict breadcrumbs ON")
+    plugin:closeWikipediaPopup()
+
+    -- Explicit ON shows breadcrumbs on full-screen article and child summary even when dict is OFF
+    plugin.isBreadcrumbsEnabled = function() return false end
+    bc_item.callback({ updateItems = function() updated = updated + 1 end })
+    T.eq(settings[C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS], true, "second callback saves true")
+    T.eq(bc_item.checked_func(), true, "checked updates to true")
+    plugin:closeWikiFullpages()
+    plugin.ui.wikipedia:showDict("Rome", article({ word = "Rome", lang = "en" }), { { x = 10 } })
+    plugin.ui.wikipedia:showDict("Roma", article({ word = "Roma", lang = "it" }), { { x = 10 } })
+    T.eq(#(fake_widgets[#fake_widgets].opts.breadcrumb_labels or {}), 2, "full-screen article shows breadcrumbs when explicit ON")
+    fake_widgets[#fake_widgets].opts.on_select("Tevere", false)
+    plugin:showFloatingWikipedia(plugin.ui.wikipedia, "Tevere", {
+        { dict = "Wikipedia EN", word = "Tevere", definition = "River in Italy.", lang = "en", rtl_lang = false },
+    })
+    T.eq(#(summary_popups[#summary_popups].opts.breadcrumb_labels or {}), 3, "child summary inside full-screen shows breadcrumbs when explicit ON")
+    plugin:closeWikiFullpages()
+
+    -- Restore state
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_BREADCRUMBS] = saved_fp_bc
+    settings[C.SETTING_WIKIPEDIA_FULLPAGE_ENABLED] = saved_fp_en
+    plugin.isBreadcrumbsEnabled = saved_dict_bc
+    CR.createPopup = saved_create
+end)
+
 plugin:unpatchWikipedia()
 T.finish("test_wiki_fullpage")

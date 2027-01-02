@@ -1612,6 +1612,9 @@ msgstr "Elige esquinas cuadradas (predeterminadas) o redondeadas para los artíc
 msgid "Full-screen bar buttons"
 msgstr "Botones de barra a pantalla completa"
 
+msgid "Full-screen breadcrumbs"
+msgstr "Ruta de palabras a pantalla completa"
+
 msgid "Choose which buttons appear in full-screen Wikipedia articles, their order, and their icons."
 msgstr "Elige qué botones aparecen en los artículos de Wikipedia a pantalla completa, su orden y sus iconos."
 
